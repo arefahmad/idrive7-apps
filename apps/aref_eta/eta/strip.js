@@ -222,7 +222,16 @@ class Strip {
             this.modeHoldUntil = Date.now() + hold;
             this.note('drive mode ' + (was || '?') + ' -> ' + (mode || '?') + ': ' + (tm[mode] ? 'another app draws here, ETA Bar steps aside now' : 'waiting ' + (hold / 1000) + ' s for the cluster'));
             this._changed();
-        } else this.note('drive mode ' + (was || '?') + ' -> ' + (mode || '?') + ': no other app here');
+        } else {
+            // a mode with no theme: back at once, not after the renderer's status shows the theme's layers gone
+            // (Aref, Dec 1: the map came back fast, the ETA and the music widget ~2 s later); its teardown is ignored
+            if (tm[mode] === false && (this.foreignOn || Date.now() < (this.modeHoldUntil || 0))) {
+                this.foreignOn = false; this.foreignOffAt = 0; this.foreignNames = ''; this.modeHoldUntil = 0;
+                this.ignoreForeignUntil = Date.now() + 1500;
+                this._changed();
+            }
+            this.note('drive mode ' + (was || '?') + ' -> ' + (mode || '?') + ': no other app here');
+        }
     }
     _learn(mode, drawn) {
         if (!mode) return;
@@ -238,6 +247,7 @@ class Strip {
      */
     _foreignFrom(text) {
         if (!this.yielding()) return;
+        if (Date.now() < (this.ignoreForeignUntil || 0)) return;     // a theme leaving after a mode without one (modeChanged)
         const apps = {}, now = Date.now();
         this.foreignReadAt = now;
         text.split('\n').forEach((line) => {
@@ -327,6 +337,26 @@ class Strip {
         if (!first) this.preview();
     }
 
+    /**
+     * The ETA on the HUD while another app's cluster theme is up (Aref, Dec 1: in Sport the Rally cluster hides the
+     * ETA strip; the map is on the HUD then, maphud.js). The strip's own picture, smaller, just under the HUD map
+     * (Maps on cluster centres it; at 78 % of the HUD's width it ends at y ~377). Settings > ETA on the HUD in a theme.
+     */
+    _hudEta(route, p) {
+        const want = !!(route && p && this.cfg.on && this.foreign() && this.ctx.settings.get('hud_eta') !== false);
+        if (want && !this.hudRef) {
+            const w = Math.round(IW * 0.6), h = Math.round(IH * 0.6);
+            this.hudRef = this.cr.image({ target: 'hud', klass: 'overlay', z: 1, x: Math.round((800 - w) / 2), y: 384, w: w, h: h, iw: IW, ih: IH,
+                sampling: 'bilinear', fps: 2, visible: false });
+            this.hudPixels = null;
+            this.note('ETA on the HUD: layer made');
+        }
+        if (!this.hudRef) return;
+        if (want && this.pixels && this.hudPixels !== this.pixels) { try { this.cr.pixels(this.hudRef, null, this.pixels); this.hudPixels = this.pixels; } catch (e) { /* next */ } }
+        const show = want && this.hudPixels === this.pixels;
+        if (show !== !!this.hudShown) { this.hudShown = show; this.cr.set(this.hudRef, { visible: show }); this.note('ETA on the HUD: ' + (show ? 'shown' : 'hidden')); }
+    }
+
     /** The island's layers, made the first time the island preset is on (not at all with the bottom strip). */
     _ensureIsland() {
         if (this.island || !this.cr || this.style.preset !== 'island') return;
@@ -355,6 +385,7 @@ class Strip {
                 if (this.cr && this.ref) this.cr.pixels(this.ref, null, this.pixels);
             }
             if (!this.cr || !this.ref) return;
+            this._hudEta(route, p);
             // in step with the cluster's map: while it's coming up (acquiring, up to MAP_WAIT_MS), the ETA waits and
             // then fades in with it; the panel's own 250 ms fade plus a short rise make the entrance
             const mapComing = this.map.state === 'acquiring' && Date.now() - this.map.at < MAP_WAIT_MS;

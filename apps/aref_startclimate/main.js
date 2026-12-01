@@ -59,7 +59,7 @@ mgu.run({
         // seat) and Climate2 (front temperatures, remote engine start). ClimateMaster (0.1.x) isn't running on this
         // car: "Service unavailable" for every request (Dec 1).
         let c2 = null;
-        watch(C1, 'c1', ['statusSeatAutoClimateDR', 'statusSeatAutoClimatePS', 'statusSeatHeatingDR', 'statusSeatHeatingPS']).then((sub) => { if (sub && sub.proxy) cm = sub.proxy; });
+        watch(C1, 'c1', ['statusSeatAutoClimateDR', 'statusSeatAutoClimatePS', 'statusSeatHeatingDR', 'statusSeatHeatingPS', 'statusACFront']).then((sub) => { if (sub && sub.proxy) cm = sub.proxy; });
         let sw = null;
         watch('de.bmw.body.steeringwheelcomfort.SteeringWheelClimate', 'sw', ['heatingState']).then((sub) => { if (sub && sub.proxy) sw = sub.proxy; });
         watch(C2, 'c2', ['statusAirConditionParkFunctions', 'statusTemperatureInside', 'statusAirConditionDRStatus', 'statusAirConditionPSStatus'])
@@ -114,9 +114,27 @@ mgu.run({
             DR: () => { const s = val('c1.statusSeatAutoClimateDR'); return s && stageOf(s.statusSeatHeaterStageDRS) === level('seat_driver') && isOn(s.statusSeatHeaterActivationDRS, 'SITZHEIZUNGSFUNKTION_AN') === (level('seat_driver') > 0) && isOn(s.statusSteeringWheelActivationDRS, 'LENKRADHEIZUNGSFUNKTION_AN') === (level('wheel') > 0); },
             PS: () => { const s = val('c1.statusSeatAutoClimatePS'); return s && stageOf(s.statusSeatHeaterStagePSS) === level('seat_passenger') && isOn(s.statusSeatHeaterActivationPSS, 'SITZHEIZUNGSFUNKTION_AN') === (level('seat_passenger') > 0); },
             res: () => { const s = val('c2.statusAirConditionParkFunctions'); return s && isOn(s.statusSetupRemoteStart, 'REMOTE_ENGINE_START_EIN') === ((settings.get('res') || 'on') === 'on'); },
-            temp: () => { const s = val('c2.statusAirConditionDRStatus'), c = tempCode(); return s && c && s.temperatureTargetDRIHKA === (c === 'F' ? tempF() : Math.round(toC(tempF()) * 2)); },
+            temp: () => targetNow() === codeOf(tempF()),
         };
-        async function apply(why) {
+        /**
+         * Both front target temperatures to f (F), with Sync on so the passenger side follows the driver's after
+         * (Aref, Dec 1: after a remote start at 79 he lowered his side and had to turn Sync on for the other side).
+         * Only once the car has reported its target (its coding: half degrees C or whole F).
+         */
+        const codeOf = (f) => (tempCode() === 'F' ? f : Math.round(toC(f) * 2));
+        const targetNow = () => { const v = val('c2.statusAirConditionDRStatus'); return v ? v.temperatureTargetDRIHKA : null; };
+        async function setTemp(f, why) {
+            if (!tempCode() || !c2 || !cm) { note('temperature (' + why + '): the car hasn\'t reported its target yet, not sent'); return false; }
+            const K = 'KEINE_AUSWAHL', t = codeOf(f);
+            await setField(cm, 'acSpecialFunction', { operationScentSelectionSmell: K, controlScentIntensity: 'KEINE_AKTION', operationAUCFront: K, operationScent: K, operationSync: 'SYNCH_AN' });
+            await setField(c2, 'operationAirConditioningFront', { operationOnDR: K, operationOnPS: K, operationAircon: K, operationModeAirConditioningDR: K,
+                operationModeAirConditioningPS: K, operationTemperatureTargetDR: t, operationTemperatureTargetPS: t, operationIntensityDR: K, operationIntensityPS: K,
+                requestAICPIA: 'KEINE_ANFORDERUNG', operationDefrost: K, operationMaximumAirCondition: K, operationManualBlowerLevelDR: K, operationManualBlowerLevelPS: K,
+                operationAirdistributionProgramDR: K, operationAirdistributionProgramPS: K });
+            note('temperature (' + why + '): ' + f + ' F (' + t + '), Sync on');
+            return true;
+        }
+        async function apply(why, withTemp) {
             if (busy) return;
             if (!cm || !c2) { say('The climate unit isn\'t connected yet.', 'warn'); note('apply (' + why + '): climate not connected'); return; }
             if (!stopped()) { say('Only while stopped.', 'warn'); return; }
@@ -133,15 +151,7 @@ mgu.run({
                     operationParkFunctionAutoMode: 'KEINE_AKTION__S__NICHT_VERFUEGBAR', operationRemoteStart: res === 'on' ? 'REMOTE_ENGINE_START_EIN' : 'REMOTE_ENGINE_START_AUS' });
                 tried.push('res');
             }
-            if (code) {
-                const t = code === 'F' ? f : Math.round(toC(f) * 2);
-                const K = 'KEINE_AUSWAHL';
-                await setField(c2, 'operationAirConditioningFront', { operationOnDR: K, operationOnPS: K, operationAircon: K, operationModeAirConditioningDR: K,
-                    operationModeAirConditioningPS: K, operationTemperatureTargetDR: t, operationTemperatureTargetPS: t, operationIntensityDR: K, operationIntensityPS: K,
-                    requestAICPIA: 'KEINE_ANFORDERUNG', operationDefrost: K, operationMaximumAirCondition: K, operationManualBlowerLevelDR: K, operationManualBlowerLevelPS: K,
-                    operationAirdistributionProgramDR: K, operationAirdistributionProgramPS: K });
-                tried.push('temp');
-            } else note('temperature: the car hasn\'t reported its target yet, not sent');
+            if (withTemp) { if (await setTemp(f, why)) tried.push('temp'); }
             // the car's answer: its status a few seconds later
             await new Promise((ok) => setTimeout(ok, 4000));
             const got = tried.filter((k) => { try { return took[k](); } catch (e) { return false; } });
@@ -162,7 +172,7 @@ mgu.run({
             const t = insideF(), lim = Number(settings.get('heat_below')) || 60;
             return t !== null && t < lim;             // the car reports the cabin in its units (F here)
         };
-        let heatedThisStart = false, wasRunning = false, startSeenAt = 0;
+        let heatedThisStart = false, wasRunning = false, startSeenAt = 0, droveOff = true;
         async function heatNow(why) {
             const dn = level('seat_driver'), pn = level('seat_passenger'), wh = level('wheel') > 0;
             note('heat (' + why + '): inside ' + insideF() + ', seats ' + dn + '/' + pn + ', wheel ' + (wh ? 'on' : 'off'));
@@ -191,11 +201,24 @@ mgu.run({
         setInterval(guard('start', () => {
             const d = car.data(), running = (d.rpm || 0) > 300;
             if (running && !wasRunning) {
-                startSeenAt = Date.now();
+                startSeenAt = Date.now(); droveOff = false;
                 note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
                 heatedThisStart = false;
             }
-            if (!running && wasRunning) heatedThisStart = false;
+            if (!running && wasRunning) {
+                heatedThisStart = false;
+                // the engine off: the warm-up temperature for the next remote start (the car keeps its last target)
+                if (settings.get('res') !== 'off') setTemp(tempF(), 'engine off').catch(() => {});
+                droveOff = false;
+            }
+            // driving off after a start: the driving temperature, unless the target isn't the warm-up one any more
+            // (he set his own)
+            if (running && !droveOff && (d.speed || 0) > 8) {
+                droveOff = true;
+                const dt = Number(settings.get('drive_temp')) || 72;
+                if (targetNow() === codeOf(tempF()) && dt !== tempF()) setTemp(dt, 'driving off').catch(() => {});
+                else note('driving off: target ' + targetNow() + ' isn\'t the warm-up ' + codeOf(tempF()) + ', left as is');
+            }
             wasRunning = running;
             if (running && !heatedThisStart && Date.now() - startSeenAt > 2000 && (cm || sw)) {
                 heatedThisStart = true;
@@ -213,7 +236,7 @@ mgu.run({
                 apply('parked');
             }
         }), 1000);
-        ui.onClick('BTN_SAVE', guard('save', () => { apply('button'); }));
+        ui.onClick('BTN_SAVE', guard('save', () => { apply('button', !wasRunning); }));
 
         /* ---------- the screen: a climate panel you set by touch (Apple's dark look, as ETA Bar's) ---------- */
         const fs2 = require('fs'), pack = require('./kit/pack'), fonts = require('./kit/fonts'), FS = require('./kit/fullscreen');
@@ -285,12 +308,16 @@ mgu.run({
             // row 1: cabin temperature, both seats, the wheel
             const ty = y0 + 70, th = 250, gap = 16, tw = Math.round((w0 - 3 * gap) * 0.4), sw2 = Math.round((w0 - 3 * gap - tw) / 3);
             tile(cv, 'temp', x0, ty, tw, th, null);
-            cv.text('Cabin', x0 + 28, ty + 46, 24, C.dim, M);
-            const f = tempF(), frac = (f - 62) / 22, cx = x0 + tw / 2;
+            cv.text('Warm-up', x0 + 28, ty + 46, 24, C.dim, M);
+            const f = tempF(), cx = x0 + tw / 2;
             const shown = settings.get('units') === 'C' ? String(toC(f)) : String(f);
             cv.text(shown + '°', cx, ty + 158, 104, C.text, Object.assign({ align: 'center' }, B()));
-            cv.rampRect(x0 + 70, ty + 196, tw - 140, 10, 5, [C.cool, '#ffffff', C.heat], 0, tw - 140);
-            cv.circle(x0 + 70 + (tw - 140) * frac, ty + 201, 12, '#ffffff');
+            // then, when you drive off: the driving temperature (tap to change)
+            const dtv = Number(settings.get('drive_temp')) || 72, dtl = 'Then ' + (settings.get('units') === 'C' ? toC(dtv) : dtv) + '\u00b0 when you drive';
+            const dw = cv.textWidth(dtl, 22, B()) + 40, dx = cx - dw / 2, dy = ty + 182;
+            cv.roundRect(dx, dy, dw, 44, 22, lit('drive') ? C.line : C.tile2);
+            cv.text(dtl, cx, dy + 30, 22, C.text, Object.assign({ align: 'center' }, B()));
+            FS.button(cv, 'drive', dx, dy, dw, 44, press('drive', () => { const n = dtv >= 76 ? 68 : dtv + 1; settings.set('drive_temp', String(n)); }), { r: 22 });
             [[-1, x0 + 22], [1, x0 + tw - 22 - 72]].forEach((d) => {
                 const k = d[0] < 0 ? 'minus' : 'plus', bx = d[1], by = ty + 80;
                 cv.circle(bx + 36, by + 36, 36, lit(k) ? C.line : C.tile2);
@@ -329,7 +356,7 @@ mgu.run({
             const sx = x0 + w0 - bw, ok = cm && stopped() && !busy;
             cv.roundRect(sx, ry, bw, rh, rh / 2, lit('save') ? '#409cff' : ok ? C.blue : C.tile2);
             cv.text(busy ? 'Saving…' : 'Save now', sx + bw / 2, ry + 60, 30, ok || busy ? '#ffffff' : C.faint, Object.assign({ align: 'center' }, B()));
-            FS.button(cv, 'save', sx, ry, bw, rh, press('save', () => apply('button')), { r: rh / 2 });
+            FS.button(cv, 'save', sx, ry, bw, rh, press('save', () => apply('button', !wasRunning)), { r: rh / 2 });
             if (toast && Date.now() < toast.until) {
                 const tc = toast.tone === 'ok' ? C.green : toast.tone === 'warn' ? C.heat : C.dim;
                 cv.text(toast.text, x0 + w0 / 2, ry + rh + 44, 24, tc, Object.assign({ align: 'center' }, M));

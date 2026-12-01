@@ -1,7 +1,7 @@
 {
   "id": "aref_startclimate",
   "title": "Start Climate",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "vendor": "aref",
   "loggingId": "OARC",
   "description": "Choose what remote start warms: cabin temperature, automatic heat for each front seat and the steering wheel. Sets the car's own automatic seat and wheel heating (which a start, remote start included, uses when it's cold) and its target temperature, and keeps remote start climate on. Put back every time you park. Only while stopped.",
@@ -33,7 +33,9 @@
       "seatAutoClimatePS": "w",
       "statusSeatHeatingDR": "rs",
       "statusSeatHeatingPS": "rs",
-      "operationStratificationSeatHeating": "w"
+      "operationStratificationSeatHeating": "w",
+      "acSpecialFunction": "w",
+      "statusACFront": "rs"
     },
     "de.bmw.body.steeringwheelcomfort.SteeringWheelClimate": {
       "_optional": "steering-wheel heating at the start",
@@ -69,7 +71,7 @@
   "settings": [
     {
       "key": "temp",
-      "label": "Cabin temperature",
+      "label": "Warm-up temperature (set when the engine goes off, for the next remote start)",
       "type": "choice",
       "default": "72",
       "options": [
@@ -122,7 +124,64 @@
           "84 F"
         ]
       ],
-      "short": "Temp"
+      "short": "Warm-up"
+    },
+    {
+      "key": "drive_temp",
+      "label": "Driving temperature (set when you drive off)",
+      "type": "choice",
+      "default": "72",
+      "options": [
+        [
+          "66",
+          "66 F"
+        ],
+        [
+          "67",
+          "67 F"
+        ],
+        [
+          "68",
+          "68 F"
+        ],
+        [
+          "69",
+          "69 F"
+        ],
+        [
+          "70",
+          "70 F"
+        ],
+        [
+          "71",
+          "71 F"
+        ],
+        [
+          "72",
+          "72 F"
+        ],
+        [
+          "73",
+          "73 F"
+        ],
+        [
+          "74",
+          "74 F"
+        ],
+        [
+          "75",
+          "75 F"
+        ],
+        [
+          "76",
+          "76 F"
+        ],
+        [
+          "77",
+          "77 F"
+        ]
+      ],
+      "short": "Driving"
     },
     {
       "key": "seat_driver",
@@ -284,6 +343,7 @@
       "Remote start climate",
       [
         "temp",
+        "drive_temp",
         "seat_driver",
         "seat_passenger",
         "wheel"
