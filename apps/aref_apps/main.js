@@ -24,6 +24,14 @@ const REFRESH_MS = 3000, ARM_MS = 4000, GRACE_MS = 5000, ROWS = 6;
 mgu.run({
     async start(ctx) {
         const { ui, log } = ctx;
+        // Apple's dark look (as ETA Bar's): the kit paints the back column and the HMI's own picture in this black
+        try {
+            const base = require('./kit/themes').theme('m_tricolour');
+            const DARK = Object.assign({}, base, { name: 'CarPlay', bg: '#000000', panelTop: '#1c1c1e', panelBottom: '#1c1c1e', panelEdge: '#38383a',
+                track: '#2c2c2e', tick: '#636366', text: '#ffffff', dim: '#98989f', accent: '#0a84ff', accent2: '#64d2ff', ok: '#30d158', warn: '#ff9f0a',
+                crit: '#ff453a', sel: '#0a84ff', selText: '#ffffff', marker: '#0a84ff', glow: '#0a84ff40', stripes: ['#0a84ff'] });
+            if (ctx.setTheme) ctx.setTheme(() => DARK);
+        } catch (e) { /* the kit's own theme */ }
         const guard = (name, fn) => function () {
             try { return fn.apply(this, arguments); } catch (e) { log.error('error in ' + name + ': ' + (e && e.stack || e)); return undefined; }
         };

@@ -26,8 +26,14 @@ const tone = (t) => (t === 'warn' ? C.amber : t === 'off' ? C.dim : C.green);
 function drawWarm(cv, o, t) {
     const x = 20, w = W - 40, max = Math.max(o.redline, 1000);
     const ty = lerp(40, 26, t), ts = lerp(30, 22, t), y = lerp(78, 40, t), h = lerp(16, 10, t);
+    // 'Warming up 52%' and, at the right, the oil and the time left (Aref, Dec 1: how far along it is)
+    const tw = cv.textWidth('Warming up', ts, B);
     cv.text('Warming up', x, ty, ts, C.white, B);
-    cv.text(o.oilText || '', W - 20, ty, lerp(26, 20, t), C.dim, Object.assign({ align: 'right' }, M));
+    if (o.pct !== undefined) cv.text(o.pct + '%', x + tw + 12, ty, ts, C.green, B);
+    const info = [o.oilText || '', o.eta || ''].filter(Boolean).join('  \u00b7  ');
+    // full size: the oil and time left under the bar (the title's line is full); made smaller: at the right
+    if (t < 0.5) cv.text(info, x, lerp(78, 40, t) + lerp(16, 10, t) + 30, 20, A(C.dim, 1 - t * 2), M);
+    else cv.text(info, W - 20, ty, 18, A(C.dim, (t - 0.5) * 2), Object.assign({ align: 'right' }, M));
     cv.roundRect(x, y, w, h, h / 2, C.track);
     const f = Math.max(0, Math.min(1, o.rpm / max)), lim = Math.max(0, Math.min(1, o.limit / max));
     const col = o.rpm > o.limit ? C.red : o.rpm > o.limit * 0.85 ? C.amber : C.green;
@@ -89,8 +95,39 @@ function frame(o) {
     return cv;
 }
 
+/**
+ * The small column beside the HUD map (SW x SH): while another app shows on the HUD (Maps on cluster's map in Sport),
+ * the HUD app keeps out of its way and shows the same in a few words: warm-up %, then the info rows as dots and numbers.
+ */
+const SW = 96, SH = 330;
+function side(o) {
+    const cv = new Canvas(SW, SH);
+    let y = 8;
+    if (o.top && o.top.kind === 'warm') {
+        cv.text('OIL', SW / 2, y + 18, 16, C.dim, Object.assign({ align: 'center' }, M));
+        cv.text((o.top.pct || 0) + '%', SW / 2, y + 56, 34, C.green, Object.assign({ align: 'center' }, B));
+        cv.roundRect(12, y + 68, SW - 24, 8, 4, C.track);
+        cv.roundRect(12, y + 68, Math.max(8, (SW - 24) * (o.top.pct || 0) / 100), 8, 4, C.green);
+        if (o.top.eta) cv.text(o.top.eta, SW / 2, y + 100, 16, C.dim, Object.assign({ align: 'center' }, M));
+        y += 118;
+    } else if (o.top && o.top.kind === 'ready') {
+        cv.circle(SW / 2, y + 28, 18, C.green);
+        cv.text('Warm', SW / 2, y + 74, 18, C.white, Object.assign({ align: 'center' }, B));
+        y += 96;
+    }
+    (o.rows || []).slice(0, 3).forEach((r) => {
+        if (y > SH - 50) return;
+        const short = r.label === 'Wi-Fi' || r.label === 'Network' ? (r.tone === 'off' ? 'off' : 'on') : r.text;
+        cv.circle(SW / 2, y + 10, 6, tone(r.tone));
+        cv.text(r.label === 'Network' ? 'Net' : r.label, SW / 2, y + 34, 15, C.dim, Object.assign({ align: 'center' }, M));
+        cv.text(String(short).slice(0, 6), SW / 2, y + 58, 20, C.white, Object.assign({ align: 'center' }, B));
+        y += 64;
+    });
+    return cv;
+}
+
 const warm = (o) => frame({ top: Object.assign({ kind: 'warm' }, o) });
 const ready = () => frame({ top: { kind: 'ready' } });
 const parked = (rows) => frame({ rows: rows });
 
-module.exports = { frame, warm, ready, parked, setFonts, W, H };
+module.exports = { frame, side, warm, ready, parked, setFonts, W, H, SW, SH };

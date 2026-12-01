@@ -1,7 +1,7 @@
 {
   "id": "aref_apps",
   "title": "App Manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "aref",
   "loggingId": "OARA",
   "description": "Every app running on the head unit, biggest first, with its memory and CPU, and a Close button for the Store apps (BMW's own apps and the Store are locked). Closing goes through BMW's own app controller, which gives the app a few seconds to finish; open it again from the menu to start it.",

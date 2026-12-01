@@ -25,6 +25,14 @@ const SLIDE_MS = 450, FRAME_MS = 70;    // the warm-up and the info making room 
 mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        // Apple's dark look (as ETA Bar's): the kit paints the back column and the HMI's own picture in this black
+        try {
+            const base = require('./kit/themes').theme('m_tricolour');
+            const DARK = Object.assign({}, base, { name: 'CarPlay', bg: '#000000', panelTop: '#1c1c1e', panelBottom: '#1c1c1e', panelEdge: '#38383a',
+                track: '#2c2c2e', tick: '#636366', text: '#ffffff', dim: '#98989f', accent: '#0a84ff', accent2: '#64d2ff', ok: '#30d158', warn: '#ff9f0a',
+                crit: '#ff453a', sel: '#0a84ff', selText: '#ffffff', marker: '#0a84ff', glow: '#0a84ff40', stripes: ['#0a84ff'] });
+            if (ctx.setTheme) ctx.setTheme(() => DARK);
+        } catch (e) { /* the kit's own theme */ }
         const guard = (name, fn) => function () { try { return fn.apply(this, arguments); } catch (e) { log.error('error in ' + name + ': ' + (e && e.stack || e)); return undefined; } };
         const car = new Car(ctx, ['rpm', 'temps', 'speed', 'gear'], { demo: false });
         const store = new Store(log); store.start();
@@ -35,6 +43,7 @@ mgu.run({
 
         // the HUD layer
         let cr = null, ref = null, shownKey = null, visible = false, lastDraw = 0, lastPic = null, lastView = null;
+        let sideRef = null, sideKey = null, sideVisible = false, others = '';
         const c = CR.loadClient();
         if (c.error) log.warn('hud: ' + c.text);
         else {
@@ -42,11 +51,25 @@ mgu.run({
             cr.on('ready', () => { log.info('hud: connected'); shownKey = null; });
             cr.on('refused', (op, r, why) => log.warn('hud: refused ' + op + ': ' + why));
             ref = cr.image({ target: 'hud', klass: 'overlay', z: 3, x: SLOT.x, y: SLOT.y, w: D.W, h: D.H, iw: D.W, ih: D.H, sampling: 'bilinear', fps: 15, visible: false });
+            // the small column beside the map (Maps on cluster on the HUD in Sport): the right edge, clear of a map
+            // up to 78 % of the HUD's width (it ends at x ~712)
+            sideRef = cr.image({ target: 'hud', klass: 'overlay', z: 3, x: 800 - D.SW - 4, y: 90, w: D.SW, h: D.SH, iw: D.SW, ih: D.SH, sampling: 'bilinear', fps: 4, visible: false });
+            cr.on('status', (text) => {
+                const apps = {};
+                String(text || '').split('\n').forEach((line) => {
+                    const m = /^layer \d+ \w+ of (\S+) on hud, \w+ z -?\d+: (\w+)/.exec(line);
+                    if (m && !/^aref_(hud|carlyrics)/.test(m[1]) && m[2] !== 'hidden') apps[m[1].replace(/_\d+$/, '')] = true;
+                });
+                const o = Object.keys(apps).sort().join(', ');
+                if (o !== others) { others = o; log.info('hud: ' + (o ? 'another app on the HUD (' + o + '): the small column' : 'the HUD is ours again')); }
+            });
+            setInterval(() => { try { cr.status(); } catch (e) { /* next */ } }, 1000);
             cr.connect();
         }
 
         // this drive's warm-up: 'cold' while warming, 'ready' (until READY_MS), 'done'
         let phase = null, readyAt = 0, previewUntil = 0, stillSince = 0;
+        const oilHist = [];
         const num = (k, d) => Number(settings.get(k)) || d;
         const temp = (cDeg) => (settings.get('units') === 'C' ? Math.round(cDeg) + ' C' : Math.round(cDeg * 9 / 5 + 32) + ' F');
 
@@ -66,7 +89,15 @@ mgu.run({
                 const f = Math.max(0, Math.min(1, (oil - 40) / Math.max(1, warmAt - 40)));
                 const limit = Math.round((cold + (red - cold) * f) / 100) * 100;
                 const r = Math.round(rpm / RPM_STEP) * RPM_STEP;
-                top = { kind: 'warm', rpm: r, limit: limit, redline: red, oilText: 'Oil ' + temp(oil), key: 'w' + r + '|' + limit + '|' + Math.round(oil) };
+                // how far along: 40 C = 0 %, the warm mark = 100 %; time left from the last 2 minutes' rise
+                const pct = Math.max(0, Math.min(99, Math.round(f * 100)));
+                oilHist.push([now, oil]); while (oilHist.length && now - oilHist[0][0] > 120000) oilHist.shift();
+                let eta = '';
+                if (oilHist.length > 5 && now - oilHist[0][0] > 30000) {
+                    const perMin = (oil - oilHist[0][1]) / ((now - oilHist[0][0]) / 60000);
+                    if (perMin > 0.2) { const m = Math.ceil((warmAt - oil) / perMin); eta = m <= 1 ? 'under 1 min' : 'about ' + m + ' min'; }
+                }
+                top = { kind: 'warm', rpm: r, limit: limit, redline: red, oilText: 'Oil ' + temp(oil), pct: pct, eta: eta, key: 'w' + r + '|' + limit + '|' + Math.round(oil) + '|' + pct + '|' + eta };
             } else if (phase === 'ready') top = { kind: 'ready', key: 'ready' };
             // Settings > Show the Store, network and battery: when stopped (speed ~0 for STOP_MS: red lights too), only
             // in Park, always, or never. It shows together with the warm-up: the two make room for each other.
@@ -100,9 +131,22 @@ mgu.run({
         setInterval(guard('hud', () => {
             if (!cr || !ref) return;
             const now = Date.now(), v0 = view(now);
-            if (!v0) { if (visible) { visible = false; cr.set(ref, { visible: false }); shownKey = null; } mix = 0; mixAt = 0; return; }
+            if (!v0) { if (visible) { visible = false; cr.set(ref, { visible: false }); shownKey = null; } if (sideVisible) { sideVisible = false; cr.set(sideRef, { visible: false }); sideKey = null; } mix = 0; mixAt = 0; return; }
             const v = step(now, v0);
             lastView = v;
+            // another app on the HUD (the map in Sport): it comes first; ours goes to the small column beside it
+            if (others && sideRef) {
+                if (visible) { visible = false; cr.set(ref, { visible: false }); shownKey = null; }
+                const sk = 's' + v.key;
+                if (sk !== sideKey && now - lastDraw >= TICK_MS) {
+                    lastDraw = now;
+                    const d = D.side(v).d;
+                    try { cr.pixels(sideRef, null, Buffer.from(d.buffer, d.byteOffset, d.length)); sideKey = sk; } catch (e) { log.warn('hud: side picture not sent: ' + e.message); return; }
+                }
+                if (!sideVisible && sideKey === sk) { sideVisible = true; cr.set(sideRef, { visible: true }); }
+                return;
+            }
+            if (sideVisible) { sideVisible = false; cr.set(sideRef, { visible: false }); sideKey = null; }
             // while sliding: every tick (~14 fps); otherwise at most every TICK_MS
             if (v.key !== shownKey && (v.moving || now - lastDraw >= TICK_MS)) {
                 lastDraw = now;

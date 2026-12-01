@@ -830,7 +830,7 @@ class Display {
             const hx0 = HMI.left - pl.x, by0 = H - this.barH();
             const btns0 = this.buttons().map((b) => ({ id: b.id, label: b.label, x: b.x - this.barOff - pl.x, w: b.w }));
             if (btns0.length && this.barH()) G.menuBar(c, t, 0, by0, W, FULL.barH, btns0, btns0.findIndex((b) => b.id === this.focused), 'slim', -1);
-            const arrow0 = this.screen.backArrow !== false && !(this.settings && this.settings.get('hide_back_arrow'));
+            const arrow0 = this._arrow();
             if (hx0 > 0 && arrow0) c.clip(0, HMI.back.y - pl.y, hx0, HMI.back.h).clear(0).noclip();
             // peekStatus(): the HMI's title strip shows through for a moment (its volume bar, say), the page untouched
             if (Date.now() < (this.peekUntil || 0)) c.clip(0, 0, W, FULL.headH - pl.y).clear(0).noclip();
@@ -882,7 +882,7 @@ class Display {
         // of the column: the home button's strip and the back arrow (the rest shows the page's background)
         // (an app can hide the arrow: app.json screen "backArrow": false, or its setting "hide_back_arrow"; the spot still
         // goes back when touched, and the controller's back does too)
-        const arrow = this.screen.backArrow !== false && !(this.settings && this.settings.get('hide_back_arrow'));
+        const arrow = this._arrow();
         if (hx > 0) { c.clip(0, 0, hx, FULL.headH - pl.y).clear(0).noclip(); if (arrow) c.clip(0, HMI.back.y - pl.y, hx, HMI.back.h).clear(0).noclip(); }
         drawCredit(c, W - 18, FULL.headH + 17);
         r.xf(1, 0, 0);
@@ -898,10 +898,27 @@ class Display {
      * clipped to the column (the renderer clips before shading: a few pixels' work). Called in screen px
      * (xf(1, 0, 0)); leaves that transform on.
      */
+    /**
+     * BMW's < tab over the back column: hidden unless the app asks for it (screen "backArrow": true) or its setting
+     * hide_back_arrow is false (Dec 1: every app looked like Car Lyrics before 0.5.4, a light bar down the left). The
+     * spot still goes back when touched, and the controller's back does too.
+     */
+    _arrow() {
+        if (this.screen && this.screen.backArrow === true) return true;
+        return !!(this.settings && this.settings.get('hide_back_arrow') === false);
+    }
+
     _bleed(r, y0, y1) {
         const pl = this.place, a = this.app, bl = a && a.bleeds;
         const x1 = Math.min(pl.ox, HMI.left - pl.x);
-        if (!bl || !bl.length || !(x1 > 0) || !(y1 > y0)) return;
+        if (!(x1 > 0) || !(y1 > y0)) return;
+        // a page that marks no background of its own: the column in the app's background colour, not the HMI's
+        // plain picture under BMW's side bar (that showed as a light strip)
+        if (!bl || !bl.length) {
+            let bg = '#000000'; try { bg = this.theme().bg || bg; } catch (e) { /* the default */ }
+            r.clip(0, y0, x1, y1 - y0).fillRect(0, y0, x1, y1 - y0, bg).noclip();
+            return;
+        }
         const n = a.words.length;
         r.clip(0, y0, x1, y1 - y0);
         for (const [from, to, edge, own] of bl) {
