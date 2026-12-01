@@ -145,7 +145,7 @@ mgu.run({
             if (page >= pages) page = pages - 1;
             const fy = ry + ROWS * (rh + 8) + 4;
             if (pages > 1) {
-                [['prev', '‹ Bigger', page > 0, -1], ['next', 'Smaller ›', page < pages - 1, 1]].forEach((b, i) => {
+                [['prev', 'Previous', page > 0, -1], ['next', 'More', page < pages - 1, 1]].forEach((b, i) => {
                     const bx = x0 + i * 200;
                     cv.roundRect(bx, fy, 184, 44, 22, b[2] ? C.tile2 : C.tile);
                     cv.text(b[1], bx + 92, fy + 30, 20, b[2] ? C.text : C.faint, Object.assign({ align: 'center' }, B));
