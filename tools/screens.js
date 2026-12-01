@@ -490,9 +490,27 @@ async function cabinLight() {
     for (const [i, n] of [[1, 'animations'], [2, 'modes'], [3, 'favourites']]) { h.ctx.tab(i); await new Promise((r) => setTimeout(r, 100)); await h.shot('MAIN', n + '.png'); }
 }
 
+async function appManager() {
+    const running = [[11, 144000, 3], [12, 98000, 1], [13, 87000, 2], [14, 77000, 0], [15, 69000, 0], [16, 58000, 4], [17, 41000, 0], [18, 37000, 0]];
+    const uids = { 12257: 12, 12267: 14, 12208: 11, 12225: 13, 12274: 16, 12232: 17, 12229: 18, 12273: 15 };
+    const files = { 'apps.json': { 12257: { id: 'aref_carlyrics', title: 'Car Lyrics', lock: false }, 12267: { id: 'aref_eta', title: 'ETA Bar', lock: false },
+        12208: { id: 'x_call', title: 'X Call', lock: true }, 12225: { id: 'robertn_store', title: 'Store', lock: true }, 12274: { id: 'aref_carwatch', title: 'Car Watch', lock: false },
+        12232: { id: 'parked_games', title: 'Parked Games', lock: false }, 12229: { id: 'dtc_scanner', title: 'DTC Scanner', lock: false }, 12273: { id: 'aref_hud', title: 'HUD', lock: false } } };
+    const signals = {
+        proxy: async () => ({}),
+        call: async (p, m, a) => m === 'getMemoryAndCPUStatus' ? { GetMemoryAndCPUStatusError: 'NO_ERROR', memCPUAppList: running.map((r) => ({ appHandle: r[0], memory: r[1], cpuUsage: r[2] })) }
+            : m === 'getAppHandle' ? (uids[a.uid] ? { GetAppHandleError: 'NO_ERROR', appHandle: uids[a.uid] } : { GetAppHandleError: 'APP_NOT_RUNNING' }) : {},
+        watch: () => Promise.resolve({ available: false }), loadConfig: () => { throw new Error('PC'); },
+    };
+    const h = harness('aref_apps', { signals, files, own: { scale: 1.165, ox: 70, oy: 36, extra: 53 } });
+    await h.ready();
+    await new Promise((r) => setTimeout(r, 200));
+    await h.shot('MAIN', 'main.png');
+}
+
 (async () => {
     const only = process.argv[2];
-    const all = { carcare: carCare, drivelog: driveLog, faultwatch: faultWatch, carlyrics: carLyrics, explorer, misfire, carwatch: carWatch, eta, tires, startclimate: startClimate, hud: hudApp, ambient: cabinLight };
+    const all = { carcare: carCare, drivelog: driveLog, faultwatch: faultWatch, carlyrics: carLyrics, explorer, misfire, carwatch: carWatch, eta, tires, startclimate: startClimate, hud: hudApp, ambient: cabinLight, apps: appManager };
     for (const k of Object.keys(all)) if (!only || only === k) await all[k]();
     Date.now = realNow;
     setTimeout(() => process.exit(0), 100);
