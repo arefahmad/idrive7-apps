@@ -159,11 +159,12 @@ mgu.run({
                     // after a 171 s song, 221 s after a 224 s one; it is 214 s): it counts once it differs from the last
                     // song's or comes with this song's first time update (below)
                     const last = cur ? cur.duration : 0;
-                    cur = { key: key, title: t.title, artist: t.artist, album: t.album, duration: t.duration && t.duration !== last ? t.duration : 0, playing: true, since: Date.now(), lastLen: last };
+                    cur = { key: key, title: t.title, artist: t.artist, album: t.album, duration: t.duration && t.duration !== last ? t.duration : 0, playing: true, since: Date.now(), lastLen: last, from: t.from };
                     if (cur.duration) log.info('track length: "' + cur.title + '" by "' + cur.artist + '" = ' + cur.duration + ' ms');
                     clk = null; startAt = Date.now();
                     log.info('track: "' + t.title + '" by "' + t.artist + '" on "' + (t.album || '') + '" (' + Math.round((t.duration || 0) / 1000) + ' s) from ' + t.from);
                 }
+                if (t.from && /MediaPlayer\//.test(t.from)) cur.from = t.from;
                 if (t.duration && t.duration !== cur.duration) {
                     const fresh = t.duration !== cur.lastLen || (t.position != null && t.position < 20000 && (t.positionAt || Date.now()) > cur.since);
                     if (fresh) { cur.duration = t.duration; log.info('track length: "' + cur.title + '" by "' + cur.artist + '" = ' + t.duration + ' ms'); }   // (the homelab's pack uses it)
@@ -305,6 +306,8 @@ mgu.run({
                 cv.text(fit(cv, cur.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
                 cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
                 moreButton(cv, A);
+                // back, play / pause, forward: a glass pill beside the (...) button, top right
+                if (controlsOn()) controls(cv, A.right - 24 - 64 - 24 - 110, A.y + 24 + 32, 30, 74, true);
                 // progress: a slim glass pill with the times
                 const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, pw = Math.min(760, A.w - 96), px = A.x + (A.w - pw) / 2, py = A.bottom - 50;
                 glassRect(cv, px, py, pw, 36, 18);
@@ -322,9 +325,10 @@ mgu.run({
             }
 
             function geo(A) {
-                const S = Math.round(Math.max(200, Math.min(480, (A.h - 150) * (COVER_SIZES[settings.get('cover_size')] || 1))));
+                const extra = controlsOn() ? 78 : 0;
+                const S = Math.round(Math.max(200, Math.min(480, (A.h - 150 - extra) * (COVER_SIZES[settings.get('cover_size')] || 1))));
                 const half = A.x + Math.round(A.w * 0.46);
-                const colH = S + 150, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
+                const colH = S + 150 + extra, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
                 const LX = half + 20;
                 return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - 56 - LX };
             }
@@ -436,6 +440,51 @@ mgu.run({
                 cv.fillRect(x0, -OVER, W - x0, OVER, G.withAlpha('#000000', 0.3)); cv.fillRect(x0, fullH, W - x0, OVER, G.withAlpha('#000000', 0.4));
             }
 
+            /* ---------- back, play / pause, forward (Settings > Screen > Playback buttons) ---------- */
+            // BMW's media player takes the same presses as the steering wheel's: MediaPlayer.sendButtonEvent on the
+            // source that's playing (CarPlay's or a Bluetooth phone's), a PRESS then a RELEASE
+            const mpProxies = {};
+            async function mediaPress(btn) {
+                const m = /MediaPlayer\/(\w+)/.exec((cur && cur.from) || ''), inst = m ? m[1] : 'CarPlayMedia';
+                try {
+                    if (!mpProxies[inst]) mpProxies[inst] = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst);
+                    const p = mpProxies[inst];
+                    const r1 = await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'PRESS' }, 3000);
+                    await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'RELEASE' }, 3000);
+                    log.info('button ' + btn + ' on ' + inst + ' -> ' + JSON.stringify(r1));
+                } catch (e) { log.warn('button ' + btn + ' on ' + inst + ': ' + (e && e.message || e)); delete mpProxies[inst]; }
+            }
+            const ctlPressed = {};
+            const ctlLit = (k) => Date.now() - (ctlPressed[k] || 0) < 220;
+            const controlsOn = () => settings.get('controls') !== false;
+            // the three glyphs, Apple Music's: two triangles and a bar each way, a triangle or two bars in the middle
+            function glyph(cv, kind, cx, cy, sz, col) {
+                if (kind === 'play') { cv.quad([[cx - sz * 0.32, cy - sz * 0.42], [cx + sz * 0.46, cy], [cx + sz * 0.46, cy], [cx - sz * 0.32, cy + sz * 0.42]], col); return; }
+                if (kind === 'pause') { cv.roundRect(cx - sz * 0.34, cy - sz * 0.4, sz * 0.22, sz * 0.8, sz * 0.05, col); cv.roundRect(cx + sz * 0.12, cy - sz * 0.4, sz * 0.22, sz * 0.8, sz * 0.05, col); return; }
+                const d = kind === 'next' ? 1 : -1;
+                for (let k = 0; k < 2; k++) {
+                    const ox = cx + d * (k * sz * 0.36 - sz * 0.2);
+                    cv.quad([[ox - d * sz * 0.2, cy - sz * 0.3], [ox + d * sz * 0.2, cy], [ox + d * sz * 0.2, cy], [ox - d * sz * 0.2, cy + sz * 0.3]], col);
+                }
+                cv.roundRect(cx + d * sz * 0.42 - sz * 0.04, cy - sz * 0.3, sz * 0.08, sz * 0.6, sz * 0.03, col);
+            }
+            /** the row: centred at cx, cy; gap between the centres; glass: a pill behind it (the full-width look) */
+            function controls(cv, cx, cy, sz, gap, glass) {
+                if (!cv.own) return;
+                const items = [['prev', 'ITEM_PREV'], [cur.playing ? 'pause' : 'play', cur.playing ? 'PAUSE' : 'PLAY'], ['next', 'ITEM_NEXT']];
+                if (glass) glassRect(cv, cx - gap - sz * 1.1, cy - sz * 0.95, 2 * gap + sz * 2.2, sz * 1.9, sz * 0.95);
+                items.forEach((it, i) => {
+                    const x = cx + (i - 1) * gap, big = i === 1, s2 = big ? sz * 1.15 : sz * 0.9, hit = sz * 1.6;
+                    if (ctlLit(it[0])) cv.circle(x, cy, hit / 2, G.withAlpha(WHITE, 0.16));
+                    glyph(cv, it[0], x, cy, s2, G.withAlpha(WHITE, 0.95));
+                    FS.button(cv, 'media-' + it[0], x - hit / 2, cy - hit / 2, hit, hit, guard('media', () => {
+                        ctlPressed[it[0]] = Date.now(); busy(Date.now() + 300);
+                        if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.at = Date.now(); clk.playing = cur.playing; } }
+                        mediaPress(it[1]);
+                    }), { r: hit / 2, slop: 8 });
+                });
+            }
+
             function coverColumn(cv, Q, a, P, now) {
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
                 // a soft shadow under the cover
@@ -462,8 +511,9 @@ mgu.run({
                 if (dur) cv.text('-' + mmss(dur - pos), x + s, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
                 const state = !cur.playing ? 'Paused' : !clk ? 'Timed from the song change' : '';
                 if (state) cv.text(state, x + s / 2, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
+                if (controlsOn()) controls(cv, x + s / 2, py + 80, 40, Math.max(96, Math.min(150, s * 0.3)), false);
                 // no time from the car: the Sync button (here where the kit runs the screen, the bar's elsewhere)
-                if (!clk && cv.own) {
+                if (!clk && cv.own && !controlsOn()) {
                     const bw = 220, bx = x + (s - bw) / 2, bt = py + 44;
                     cv.roundRect(bx, bt, bw, 46, 23, G.withAlpha(WHITE, 0.14));
                     cv.strokeRoundRect(bx, bt, bw, 46, 23, 1, G.withAlpha(WHITE, 0.3));
