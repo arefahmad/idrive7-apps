@@ -62,7 +62,11 @@ const LEAD_MS = 250;              // a line lights up this much before its time 
 const GLIDE_MS = 620;             // the lyrics glide to the next line over this long
 const STAGGER_MS = 45;            // ... each line below a little after the one above (Apple Music's ripple)
 const FADE_MS = 320;              // a line brightens (and the last one fades) over this long
-const NUDGE = 0.3;                // share of the gap to a new time from the car that the clock takes at once
+const NUDGE = 0.3;                // share of a big gap to a new time from the car that the clock takes (over SLEW_MS)
+// the car's time comes in ~0.45 s steps (Dec 2: elapsed 9473 / 9925 / 10372 / 10826): a smaller gap is that rounding,
+// not drift, so the clock takes only a little of it, and every correction is spread over SLEW_MS (an instant nudge
+// made the word light shudder a few times a second)
+const NOISE_MS = 600, NOISE_NUDGE = 0.08, SLEW_MS = 1200;
 const SNAP_MS = 1500;             // a gap bigger than this (a seek, a skip back) is jumped, not glided
 const HOLD_MS = 4000;             // the clock runs at most this far past the car's last time
 const IDLE_MS = 60000;            // off screen this long: the app goes idle (no subscriptions, no timers)
@@ -150,7 +154,9 @@ mgu.run({
             let clk = null;           // { pos, at, playing, last }: the song's time pos (ms) at at (ms epoch)
             let idle = false;         // off screen a minute: subscriptions closed (see "idle off screen" below)
             let startAt = Date.now(); // a source with no time of its own: when the song (probably) began
-            const clockAt = (now) => clk.pos + (clk.playing ? Math.min(now - clk.at, HOLD_MS) : 0);
+            const slewOf = (now) => (clk.slew ? clk.slew.amt * Math.max(0, Math.min(1, (now - clk.slew.at) / SLEW_MS)) : 0);
+            const clockAt = (now) => clk.pos + (clk.playing ? Math.min(now - clk.at, HOLD_MS) : 0) + slewOf(now);
+            const clkStats = { n: 0, gap: 0, at: Date.now() };
             const follow = () => {
                 const t = np.track();
                 if (!t) return;
@@ -181,9 +187,19 @@ mgu.run({
                 if (t.position === clk.last && playing === clk.playing) return;
                 const predicted = clockAt(at), gap = t.position - predicted;
                 // a seek, a skip back, a pause or a resume: jump; else glide toward the car's time
-                if (!playing || !clk.playing || Math.abs(gap) > SNAP_MS) clk.pos = t.position;
-                else clk.pos = predicted + gap * NUDGE;
+                if (!playing || !clk.playing || Math.abs(gap) > SNAP_MS) { clk.pos = t.position; clk.slew = null; }
+                else {
+                    // fold what's already applied, then glide the share of this gap in
+                    clk.pos = predicted;
+                    clk.slew = { amt: gap * (Math.abs(gap) < NOISE_MS ? NOISE_NUDGE : NUDGE), at: at };
+                }
                 clk.at = at; clk.playing = playing; clk.last = t.position;
+                // how often the car's time comes and how far off it is (once a minute)
+                clkStats.n++; clkStats.gap += Math.abs(gap);
+                if (Date.now() - clkStats.at > 60000) {
+                    log.info('clock: ' + clkStats.n + ' time updates in ' + Math.round((Date.now() - clkStats.at) / 1000) + ' s, mean gap ' + Math.round(clkStats.gap / clkStats.n) + ' ms');
+                    clkStats.n = 0; clkStats.gap = 0; clkStats.at = Date.now();
+                }
             };
             np.onChange(guard('change', follow));
             // the song's lyrics: looked up once its real length is known (it picks LRCLIB's version), or after 3 s without one
@@ -515,7 +531,7 @@ mgu.run({
                     glyph(cv, it[0], cx, by, sz, WHITE);
                     FS.button(cv, 'media-' + it[0], x, top + d * i, d, d, guard('media', () => {
                         ctlPressed[it[0]] = Date.now(); busy(Date.now() + 300);
-                        if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.at = Date.now(); clk.playing = cur.playing; } }
+                        if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.slew = null; clk.at = Date.now(); clk.playing = cur.playing; } }
                         mediaPress(it[1]);
                     }), { r: d / 2, slop: 4 });
                 });
@@ -691,7 +707,10 @@ mgu.run({
             }
             const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
             let wordLay = { key: null, rows: null };
+            let edgeSm = { line: null, v: 0, t: 0 };
+            const EDGE_TAU = 45;
             /** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (held) */
+            function lineSpan(chars, gap) { const c = chars * CHAR_MS; return Math.max(Math.min(c, gap - 250), Math.min(gap * 0.75, gap - 250, c * 2.5)); }
             function holdEnd(start, letters, next) {
                 const est = letters * CHAR_MS + 250;
                 return Math.max(start + est, Math.min(next - 150, start + Math.max(est, (next - start) * 0.75)));
@@ -726,8 +745,11 @@ mgu.run({
                 {
                     const flat0 = [].concat.apply([], wordLay.rows), last = flat0[flat0.length - 1];
                     if (last) {
-                        const tPre = t0 + Math.min(last.c0 * CHAR_MS, (next - t0) * 0.5);
-                        const endL = holdEnd(tPre, last.w.length, next);
+                        // the line sung over most of its time (Dec 2: 75 ms a letter ran far ahead in slow songs), at least
+                        // 75 ms a letter and at most 2.5x that (a long gap is often a break, not singing)
+                        const S = lineSpan(wordLay.chars, next - t0);
+                        const tPre = t0 + S * last.c0 / Math.max(1, wordLay.chars);
+                        const endL = Math.max(t0 + S, holdEnd(tPre, last.w.length, next));
                         done = p < tPre ? Math.max(0, (p - t0) / Math.max(1, tPre - t0)) * last.c0
                             : last.c0 + Math.max(0, Math.min(1, (p - tPre) / Math.max(60, endL - tPre))) * (last.c1 - last.c0);
                     }
@@ -753,6 +775,13 @@ mgu.run({
                             done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
                         }
                     }
+                }
+                // the light follows that point smoothly (time constant EDGE_TAU): word times a few tens of ms apart in fast
+                // rap moved it in jerks; a new line, or the singing going back, jumps
+                {
+                    const tn = Date.now();
+                    if (edgeSm.line !== lines[i] || done < edgeSm.v - 0.5 || tn - edgeSm.t > 250) edgeSm = { line: lines[i], v: done, t: tn };
+                    else { edgeSm.v += (done - edgeSm.v) * (1 - Math.exp(-(tn - edgeSm.t) / EDGE_TAU)); edgeSm.t = tn; done = edgeSm.v; }
                 }
                 // the word being sung and how far through it (the pronunciation line follows the same word)
                 const flatW = [].concat.apply([], wordLay.rows);
