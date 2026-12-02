@@ -25,6 +25,11 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { Diag } = require('./kit/diag');
 const Car = require('./kit/car');
+// BMW's vehicle state (VehicleCondition.statusConditionVehicle, names or wire numbers) -> 1-12; from kit-cmg's car.js,
+// which our kit lacks (Dec 2: "Car.conditionOf is not a function" ~11,000 times a day, parked/away never worked)
+const CONDITIONS = { PARKEN_BN_NIO: 1, PARKEN_BN_IO: 2, STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG: 3, WOHNEN: 5,
+    PRUEFEN_ANALYSE_DIAGNOSE: 7, FAHRBEREITSCHAFT_HERSTELLEN: 8, FAHREN: 10, FAHRBEREITSCHAFT_BEENDEN: 12 };
+const conditionOf = (x) => { const n = typeof x === 'number' ? x : CONDITIONS[x]; return n >= 1 && n <= 12 ? n : undefined; };
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
 const { Control } = require('./control');
@@ -136,11 +141,11 @@ async function background(bg) {
     // the state from either of the car's two copies (some cars send only the one without a CRC); without one, the
     // partial networks it keeps awake, numbered the same (KOM_PARKEN... = 1-3, no communication = parked)
     const conditionFrom = (v) => {
-        const n = Car.conditionOf(v && v.statusConditionVehicle);
+        const n = conditionOf(v && v.statusConditionVehicle);
         if (n !== undefined) return n;
         const p = v && v.controlBasePartialNetworks;
         if (p === 0 || p === 'KEINE_KOMMUNIKATION') return 1;
-        return Car.conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
+        return conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
     };
     const sources = new Set();
     const onCondition = (field) => (v) => {
