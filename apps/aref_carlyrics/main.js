@@ -439,12 +439,32 @@ mgu.run({
                 cv.fillRect(x0, -OVER, W - x0, OVER, G.withAlpha('#000000', 0.3)); cv.fillRect(x0, fullH, W - x0, OVER, G.withAlpha('#000000', 0.4));
             }
 
+            /* ---------- the next song, loaded ahead: its cover and lyrics are ready when it starts ---------- */
+            let nextTrack = null;
+            const onNext = guard('next song', (v) => {
+                const t = NP.trackIn('nextItemMetadata', v);
+                if (!t || !t.title || (nextTrack && nextTrack.title === t.title && nextTrack.artist === t.artist)) return;
+                nextTrack = { title: t.title, artist: t.artist, album: t.album };
+                log.info('next song: "' + t.title + '" by "' + t.artist + '"');
+            });
+            ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'].forEach((inst) => {
+                ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst, { nextItemMetadata: onNext }, log, { pollMs: 20000 })
+                    .catch((e) => log.warn('next song (' + inst + '): ' + e.message));
+            });
+            // every few seconds while a song plays: the next one's cover (when nothing else loads) and its lyrics
+            setInterval(guard('prefetch', () => {
+                if (!nextTrack || !cur || (nextTrack.title === cur.title && nextTrack.artist === cur.artist)) return;
+                artwork.prefetch(nextTrack);
+                lyrics.get(nextTrack);
+            }), 4000);
+
             /* ---------- back, play / pause, forward (Settings > Screen > Playback buttons) ---------- */
             // BMW's media player takes the same presses as the steering wheel's: MediaPlayer.sendButtonEvent on the
             // source that's playing (CarPlay's or a Bluetooth phone's), a PRESS then a RELEASE
             const mpProxies = {};
             async function mediaPress(btn) {
                 const m = /MediaPlayer\/(\w+)/.exec((cur && cur.from) || ''), inst = m ? m[1] : 'CarPlayMedia';
+                log.info('button ' + btn + ' pressed (' + inst + ')');
                 try {
                     if (!mpProxies[inst]) mpProxies[inst] = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst);
                     const p = mpProxies[inst];

@@ -260,6 +260,23 @@ class Artwork {
         return e || { state: 'loading' };
     }
 
+    /**
+     * The next song's cover ahead of time (Dec 2, Aref: skips took long to show the cover): looked up and decoded
+     * into the cache while nothing else loads, so a skip finds it ready. The car's own file is the current song's
+     * only, so this goes by the disk, the homelab's pack and iTunes.
+     */
+    prefetch(track) {
+        if (!track || !track.title) return;
+        const k = Artwork.key(track), e = this.cache.get(k);
+        if ((e && (e.state === 'ready' || e.state === 'missing')) || this.busy.has(k) || this.busy.size > 0) return;
+        this.busy.add(k);
+        const t0 = Date.now();
+        this._load(Object.assign({}, track, { cover: null })).then((v) => {
+            if (!this.cache.has(k) || this.cache.get(k).state !== 'ready') this._put(k, v);
+            this.log.info('artwork: next song ready ahead in ' + (Date.now() - t0) + ' ms ("' + track.title + '")');
+        }, (err) => this.log.info('artwork: next song not loaded ahead: ' + (err && err.message))).then(() => this.busy.delete(k));
+    }
+
     _put(k, v) {
         if (v.state === 'ready') v.ver = ++this.ver;
         this.cache.delete(k);

@@ -451,6 +451,8 @@ class Display {
             const tgt = !bar && !tab && !this.sheet ? (this.pageTargets || []).find(inside) : null;
             const key = bar ? 'bar:' + bar.id : tab ? 'tab:' + tab.i : tgt ? 'tgt:' + tgt.key : this.sheet ? 'sheet:' + (this.sheetTargets || []).findIndex(inside) : null;
             if (phase === 3 && this.dragging && !this.sheet) { this.dragging = false; this.ownDown = null; return; }
+            // every tap's end and what it landed on (Dec 2: Car Lyrics' playback buttons did nothing and the log was silent)
+            if (phase === 3) this.log.info('tap at ' + Math.round(x) + ',' + Math.round(y) + ': ' + (key || 'nothing') + (key && key !== this.ownDown ? ' (went down on ' + this.ownDown + ')' : ''));
             if (phase === 3 && !this.dragging && key && key === this.ownDown && (tab || tgt)) {
                 this.ownDown = null;
                 if (tab) this._openTab(tab.i);
@@ -855,6 +857,19 @@ class Display {
             if (hx0 > 0 && arrow0) c.clip(0, HMI.back.y - pl.y, hx0, HMI.back.h).clear(0).noclip();
             // peekStatus(): the HMI's title strip shows through for a moment (its volume bar, say), the page untouched
             if (Date.now() < (this.peekUntil || 0)) c.clip(0, 0, W, FULL.headH - pl.y).clear(0).noclip();
+            // the page button the knob is on, and one just pressed (Dec 2, Aref: in Car Lyrics' bare full screen there
+            // was no mark at all): a soft white glow and a white ring, as Apple's focus on glass
+            {
+                const k = pl.scale, onPage = (key) => !this.sheet && key && (this.pageTargets || []).find((q) => 'tgt:' + q.key === key);
+                const pt = onPage(this.focusKey), pp = Date.now() - this.pressedT < 300 && onPage(this.pressed);
+                const box = (q, g) => { const rr = (q.r != null ? q.r : q.h / 2) * k; return [q.x * k + pl.ox - g, q.y * k + pl.oy - g, q.w * k + 2 * g, q.h * k + 2 * g, rr + g]; };
+                if (pp && !pp.quiet) { const b = box(pp, 0); c.roundRect(b[0], b[1], b[2], b[3], b[4], G.withAlpha('#ffffff', 0.3)); }
+                if (pt) {
+                    const b = box(pt, 4);
+                    c.roundRect(b[0], b[1], b[2], b[3], b[4], G.withAlpha('#ffffff', 0.16));
+                    c.strokeRoundRect(b[0], b[1], b[2], b[3], b[4], 3, G.withAlpha('#ffffff', 0.92));
+                }
+            }
             r.xf(1, 0, 0);
             this._bleed(r, 0, H);
             r.append(c).xf();
