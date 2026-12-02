@@ -276,7 +276,7 @@ mgu.run({
              * a slim glass progress pill at the bottom, a round ⋯ glass button top right (Settings). */
             function geoGlass(A) {
                 const top = A.y + 120, bottom = A.bottom - 64;
-                return { A: A, glass: true, LX: A.x + 48, LW: A.w - 96, top: top, bottom: bottom };
+                return { A: A, glass: true, LX: A.x + 48, LW: A.w - (controlsOn() ? 152 : 96), top: top, bottom: bottom };
             }
             function glassRect(cv, x, y, w, h, r) {
                 // Liquid Glass on a blurred backdrop: a light frosted fill, a brighter rim, a highlight along the top;
@@ -307,7 +307,7 @@ mgu.run({
                 cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
                 moreButton(cv, A);
                 // back, play / pause, forward: a glass pill beside the (...) button, top right
-                if (controlsOn()) controls(cv, A.right - 24 - 64 - 14, A.y + 24, 64);
+                if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
                 // progress: a slim glass pill with the times
                 const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, pw = Math.min(760, A.w - 96), px = A.x + (A.w - pw) / 2, py = A.bottom - 50;
                 glassRect(cv, px, py, pw, 36, 18);
@@ -329,7 +329,7 @@ mgu.run({
                 const half = A.x + Math.round(A.w * 0.46);
                 const colH = S + 150, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
                 const LX = half + 20;
-                return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - 56 - LX };
+                return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - (controlsOn() ? 112 : 56) - LX };
             }
 
             /** The blurred artwork behind everything (or the song's colours), drifting slowly while it plays. */
@@ -468,21 +468,24 @@ mgu.run({
                     tri(cv, [[base, cy - h], [tip, cy], [base, cy + h]], col);
                 }
             }
-            /** one Liquid Glass capsule, as the (...) button beside it: back, play / pause, forward */
-            function controls(cv, right, top, h) {
+            /**
+             * back, play / pause, forward: one Liquid Glass capsule standing under the (...) button, as wide as it (the
+             * knob moves (...), then the three, top to bottom, as they're page targets)
+             */
+            function controls(cv, x, top, d) {
                 if (!cv.own) return;
-                const w = Math.round(h * 3.3), x = right - w, cy = top + h / 2, step = w / 3;
-                glassRect(cv, x, top, w, h, h / 2);
+                const h = d * 3, cx = x + d / 2;
+                glassRect(cv, x, top, d, h, d / 2);
                 const items = [['prev', 'ITEM_PREV'], [cur.playing ? 'pause' : 'play', cur.playing ? 'PAUSE' : 'PLAY'], ['next', 'ITEM_NEXT']];
                 items.forEach((it, i) => {
-                    const bx = x + step * i + step / 2, sz = h * (i === 1 ? 0.5 : 0.44);
-                    if (ctlLit(it[0])) cv.circle(bx, cy, h * 0.42, G.withAlpha(WHITE, 0.18));
-                    glyph(cv, it[0], bx, cy, sz, WHITE);
-                    FS.button(cv, 'media-' + it[0], x + step * i, top, step, h, guard('media', () => {
+                    const by = top + d * i + d / 2, sz = d * (i === 1 ? 0.5 : 0.44);
+                    if (ctlLit(it[0])) cv.circle(cx, by, d * 0.42, G.withAlpha(WHITE, 0.18));
+                    glyph(cv, it[0], cx, by, sz, WHITE);
+                    FS.button(cv, 'media-' + it[0], x, top + d * i, d, d, guard('media', () => {
                         ctlPressed[it[0]] = Date.now(); busy(Date.now() + 300);
                         if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.at = Date.now(); clk.playing = cur.playing; } }
                         mediaPress(it[1]);
-                    }), { r: h / 2, slop: 6 });
+                    }), { r: d / 2, slop: 4 });
                 });
             }
 
@@ -779,7 +782,7 @@ mgu.run({
                     // (0.16.x let go after 4 s and showed the song's own colours: with slow covers that was the "green screen")
                     if (a || !back.a || artState !== 'loading') setBack(a, P, now);
                     backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(a, P); hmiBg(a, P);
-                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64 - 14, A.y + 24, 64); }
+                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64); }
                     const lyr = lyricsNow();
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());

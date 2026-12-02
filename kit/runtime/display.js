@@ -181,6 +181,7 @@ class Display {
         gpu.on('state', (st) => {
             if (this.gpu !== gpu) return;
             if (st.front) {
+                this._ctlRetry(gpu);
                 if (this.blocked) { this.blocked = false; this.log.info('display: renderer has the app in front again'); this.lastWords = null; this._syncVisible(); this._grab(); this._hmiBar(); }
                 return;
             }
@@ -201,6 +202,19 @@ class Display {
         G.onLayerDrop((id) => { if (this.gpu) this.gpu.dropLayer(id); });
         gpu.connect();
         if (this.grabbing) gpu.grab(true);
+    }
+
+    /**
+     * In front without the controller: mgu-render offers it only if no other renderer held it when this app connected
+     * (seen on Aref's car Dec 2: "controller": false, the knob didn't reach Car Lyrics). Connected again, at most
+     * CTL_RETRIES times, CTL_RETRY_MS apart, so it asks again (as cauliflowermossgrape's kit does); a head unit whose HMI
+     * has no gate at all stays without after those.
+     */
+    _ctlRetry(gpu) {
+        const now = Date.now(), CTL_RETRIES = 3, CTL_RETRY_MS = 30000;
+        if (!gpu.native || !gpu.info || gpu.info.controller || !this.ownable() || (this.ctlTries || 0) >= CTL_RETRIES || now - (this.ctlTryT || 0) < CTL_RETRY_MS) return;
+        this.ctlTries = (this.ctlTries || 0) + 1; this.ctlTryT = now;
+        if (gpu.reconnect && gpu.reconnect()) this.log.info('display: in front without the controller, connecting to the renderer again (' + this.ctlTries + '/' + CTL_RETRIES + ')');
     }
 
     /** the iDrive controller to this app alone while on (GPU renderer + mgu-inputgate.so needed) */
