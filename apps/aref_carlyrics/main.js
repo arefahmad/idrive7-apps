@@ -702,7 +702,12 @@ mgu.run({
                             // the line's last word: singers hold it (Dec 2, Aref: it lit to the end while she was still
                             // singing), so it lasts at least its letters' time and up to 3/4 of the gap to the next line
                             const est = flat[k].w.length * CHAR_MS + 250;
-                            const end = k + 1 < wt.length ? wt[k + 1] : Math.max(wt[k] + est, Math.min(next - 150, wt[k] + Math.max(est, (next - wt[k]) * 0.75)));
+                            let end = k + 1 < wt.length ? wt[k + 1] : Math.max(wt[k] + est, Math.min(next - 150, wt[k] + Math.max(est, (next - wt[k]) * 0.75)));
+                            // when the homelab heard the word end (wordEnds, Dec 2): that, so a held note lights as long
+                            // as it's held and a short word doesn't drag into the pause after it
+                            const we = lines[i].we, he = we && we[k];
+                            // (the line's last word: only longer, never shorter: Whisper caps a word at ~1 s at a line's end)
+                            if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? Math.min(he, wt[k + 1]) : Math.max(end, Math.min(he, next - 100));
                             const f = Math.max(0, Math.min(1, (p - wt[k]) / Math.max(60, end - wt[k])));
                             done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
                         }

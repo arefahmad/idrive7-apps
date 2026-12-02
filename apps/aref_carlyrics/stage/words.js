@@ -69,7 +69,11 @@ class Words {
             const k = l.k || String(l.t);
             l.k = k;
             const w = wt[k];
-            if (Array.isArray(w) && w.length === l.text.split(' ').filter(Boolean).length) { l.w = w; n++; }
+            if (Array.isArray(w) && w.length === l.text.split(' ').filter(Boolean).length) {
+                l.w = w; n++;
+                const e = (r.wordEnds || {})[k];
+                if (Array.isArray(e) && e.length === w.length) l.we = e;
+            }
             const real = typeof st[k] === 'number' ? st[k] : Number(k) + shift;
             l.t = Math.max(real, prev + 50);
             prev = l.t;
@@ -84,7 +88,7 @@ class Words {
         try {
             const f = path.join(this.lyricsDir, this.diskKey(track) + '.json');
             const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
-            rec.wordTimes = r.wordTimes || {}; rec.lineStarts = r.lineStarts || {};
+            rec.wordTimes = r.wordTimes || {}; rec.wordEnds = r.wordEnds || {}; rec.lineStarts = r.lineStarts || {};
             if (typeof r.lineShift === 'number') rec.lineShift = r.lineShift;
             rec.wordTimesBy = 'homelab live';
             fs.writeFileSync(f + '.tmp', JSON.stringify(rec)); fs.renameSync(f + '.tmp', f);

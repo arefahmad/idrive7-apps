@@ -104,7 +104,12 @@ function entryOf(rec) {
         // the homelab's forced alignment (lyric_align.py): each word's moment, for lines it matched
         if (rec.wordTimes) lines.forEach((l) => {
             const w = rec.wordTimes[String(l.t)];
-            if (Array.isArray(w) && w.length === l.text.split(' ').filter(Boolean).length) l.w = w;
+            if (Array.isArray(w) && w.length === l.text.split(' ').filter(Boolean).length) {
+                l.w = w;
+                // when each word was heard to end (a held note): null where not heard
+                const e = rec.wordEnds && rec.wordEnds[String(l.t)];
+                if (Array.isArray(e) && e.length === w.length) l.we = e;
+            }
         });
         // the homelab's translation (lyric_translate.py): English and the pronunciation in Latin letters, per line
         const tr = rec.translation || {}, ro = rec.romanization || {};
@@ -239,7 +244,7 @@ class Lyrics {
         if (!this.dir || !rec) return;
         try {
             const keep = { trackName: rec.trackName, artistName: rec.artistName, duration: rec.duration || null, syncedLyrics: rec.syncedLyrics || null, plainLyrics: rec.plainLyrics || null, instrumental: !!rec.instrumental };
-            ['translation', 'romanization', 'translationLanguage', 'translatedFrom', 'wordTimes'].forEach((k) => { if (rec[k] !== undefined && rec.syncedLyrics) keep[k] = rec[k]; });
+            ['translation', 'romanization', 'translationLanguage', 'translatedFrom', 'wordTimes', 'wordEnds', 'lineShift', 'lineStarts'].forEach((k) => { if (rec[k] !== undefined && rec.syncedLyrics) keep[k] = rec[k]; });
             // a new file renamed over the old: it works even where the old one can't be written (a copy from the homelab)
             const f = require('path').join(this.dir, Lyrics.diskKey(track) + '.json'), tmp = f + '.' + process.pid + '.tmp';
             require('fs').writeFileSync(tmp, JSON.stringify(keep));

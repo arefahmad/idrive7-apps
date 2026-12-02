@@ -197,7 +197,9 @@ class HudLyrics {
         const wt = lines[i].w, pts = [];
         if (wt && wt.length === words.length) {
             words.forEach((o, k) => {
-                const end = k + 1 < wt.length ? wt[k + 1] : Math.min(next, wt[k] + o.w.length * CHAR_MS + 250);
+                let end = k + 1 < wt.length ? wt[k + 1] : Math.min(next, wt[k] + o.w.length * CHAR_MS + 250);
+                const he = lines[i].we && lines[i].we[k];   // the heard end (held notes), as in the app
+                if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? Math.min(he, wt[k + 1]) : Math.max(end, Math.min(he, next - 100));
                 pts.push([wt[k], o.cum], [Math.max(wt[k] + 60, end), o.cum + o.width]);
             });
         } else {
