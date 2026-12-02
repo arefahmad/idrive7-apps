@@ -266,7 +266,8 @@ async function carLyrics() {
     const signals = {
         loadConfig: (iface) => (/MediaPlayer$/.test(iface) ? { instances: ['CarPlayMedia'], fields: { currentItemMetadata: {}, currentItemTime: {}, playerState: {}, playbackSpeed: {} } } : { instances: [], fields: {} }),
         watch: (iface, inst, h) => {
-            if (inst === 'CarPlayMedia') { h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
+            if (inst === 'CarPlayMedia' && h.currentItemMetadata) { h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
+            if (inst === 'CarPlayMedia' && h.nextItemMetadata) h.nextItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
             return Promise.resolve({ available: true, error: null });
         },
     };

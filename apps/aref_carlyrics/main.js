@@ -448,8 +448,10 @@ mgu.run({
                 log.info('next song: "' + t.title + '" by "' + t.artist + '"');
             });
             ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'].forEach((inst) => {
-                ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst, { nextItemMetadata: onNext }, log, { pollMs: 20000 })
-                    .catch((e) => log.warn('next song (' + inst + '): ' + e.message));
+                try {
+                    Promise.resolve(ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst, { nextItemMetadata: onNext }, log, { pollMs: 20000 }))
+                        .catch((e) => log.warn('next song (' + inst + '): ' + e.message));
+                } catch (e) { log.warn('next song (' + inst + '): ' + e.message); }
             });
             // every few seconds while a song plays: the next one's cover (when nothing else loads) and its lyrics
             setInterval(guard('prefetch', () => {
