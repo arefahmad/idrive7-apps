@@ -290,7 +290,9 @@ class Artwork {
         const fs = require('fs'), f = this._file(Artwork.key(track)), t0 = Date.now();
         // decoded before: its pixels, no decode
         const fAlt = this._file(norm(track.title) + '|' + norm(track.artist) + '|');
-        for (const g of [f, fAlt]) {
+        // the homelab's pack first: both apps (Car Lyrics, ETA Bar) get it the same, while each app's own cache may hold an
+        // older iTunes pick (Dec 2, Aref: ETA's music widget showed other covers than Car Lyrics)
+        for (const g of [fAlt, f]) {
             const v = g && this._raw(g);
             if (v) { v.src = 'disk'; this.log.info('artwork: decoded cover' + (g === f ? '' : ' from the pack') + ' in ' + (Date.now() - t0) + ' ms'); return v; }
         }

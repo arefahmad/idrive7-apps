@@ -699,7 +699,10 @@ mgu.run({
                         while (k + 1 < wt.length && wt[k + 1] <= p) k++;
                         if (k < 0) done = 0;
                         else {
-                            const end = k + 1 < wt.length ? wt[k + 1] : Math.min(next, wt[k] + flat[k].w.length * CHAR_MS + 250);
+                            // the line's last word: singers hold it (Dec 2, Aref: it lit to the end while she was still
+                            // singing), so it lasts at least its letters' time and up to 3/4 of the gap to the next line
+                            const est = flat[k].w.length * CHAR_MS + 250;
+                            const end = k + 1 < wt.length ? wt[k + 1] : Math.max(wt[k] + est, Math.min(next - 150, wt[k] + Math.max(est, (next - wt[k]) * 0.75)));
                             const f = Math.max(0, Math.min(1, (p - wt[k]) / Math.max(60, end - wt[k])));
                             done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
                         }
@@ -711,8 +714,22 @@ mgu.run({
                     row.forEach((wd) => {
                         const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
                         if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
-                        cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1);
-                        if (f > 0) sweep(cv, wd.w, x0 + wd.x, by, size, o, wd.width, wd.width * f, a * (1 - WORD_DIM), wd.rtl, clip);
+                        if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
+                        if (wd.rtl) {
+                            // joined letters (Arabic) can't be drawn one by one: the word dims, the sung part sweeps over it
+                            cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1);
+                            sweep(cv, wd.w, x0 + wd.x, by, size, o, wd.width, wd.width * f, a * (1 - WORD_DIM), wd.rtl, clip);
+                            return;
+                        }
+                        // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
+                        // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
+                        if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
+                        const n = wd.cx.length, pos = f * n;
+                        wd.cx.forEach(([ch, cx], j) => {
+                            const lit = Math.max(0, Math.min(1, pos - j)), e = lit * lit * (3 - 2 * lit);
+                            cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by, size, WHITE, o);
+                        });
+                        cv.alpha(1);
                     });
                 });
             }
