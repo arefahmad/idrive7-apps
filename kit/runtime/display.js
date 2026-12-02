@@ -523,8 +523,15 @@ class Display {
 
     /** The HMI's own bar buttons: hidden where the kit runs the screen (its bar, tabs and page buttons
      *  take their place), so none shows around an HMI popup; shown for every other path. */
+    /**
+     * The kit's own chrome (no HMI bar): with the controller gate, or for a full-screen app ("fullscreen": true) even
+     * without it (Dec 2, Aref: BMW's bar came back on a start whose renderer had no gate; he never wants it). Touch
+     * still works then; the knob only reaches the app again once the gate is back.
+     */
+    _ownChrome() { return this.ctl() || !!(this.screen && this.screen.fullscreen); }
+
     _hmiBar() {
-        const hide = this.ownable() && !this.blocked && this.ctl();
+        const hide = this.ownable() && !this.blocked && this._ownChrome();
         if (this.hmiBarHidden === hide) return;
         this.hmiBarHidden = hide;
         (this.screen.buttons || []).forEach((b) => { if (this.ui.visible) this.ui.visible(b[0], !hide); });
@@ -581,7 +588,7 @@ class Display {
         this._hmiBar();
         this.recorders.clear();             // text sizes depend on the scale
         this.app = null; this.outRec = null;
-        this.log.info('display: renderer placement ' + JSON.stringify(pl) + ' (layout ' + v + (this.ctl() ? '' : ', no controller gate: the knob goes through the HMI bar') + ')');
+        this.log.info('display: renderer placement ' + JSON.stringify(pl) + ' (layout ' + v + (this.ctl() ? '' : this._ownChrome() ? ', no controller gate: touch only, the HMI bar stays hidden' : ', no controller gate: the knob goes through the HMI bar') + ')');
         // (only a real change: hideButton places again for every button it hides)
         const key = JSON.stringify([pl, this.own(), this.screen ? this.buttons().map((b) => b.id) : []]);
         if (key !== this.layoutKey) { this.layoutKey = key; this._layoutChanged(); }
@@ -997,7 +1004,7 @@ class Display {
      * with the controller, turn the pages); they stay in the HMI's bar for the other paths.
      */
     buttons() {
-        const own = this.ownable() && this.ctl();
+        const own = this.ownable() && this._ownChrome();
         if (this._btns && this._btnsOwn === own) return this._btns;
         this._btnsOwn = own;
         const m = new Recorder(1, 1);

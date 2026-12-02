@@ -307,7 +307,7 @@ mgu.run({
                 cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
                 moreButton(cv, A);
                 // back, play / pause, forward: a glass pill beside the (...) button, top right
-                if (controlsOn()) controls(cv, A.right - 24 - 64 - 24 - 110, A.y + 24 + 32, 30, 74, true);
+                if (controlsOn()) controls(cv, A.right - 24 - 64 - 14, A.y + 24, 64);
                 // progress: a slim glass pill with the times
                 const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, pw = Math.min(760, A.w - 96), px = A.x + (A.w - pw) / 2, py = A.bottom - 50;
                 glassRect(cv, px, py, pw, 36, 18);
@@ -325,10 +325,9 @@ mgu.run({
             }
 
             function geo(A) {
-                const extra = controlsOn() ? 78 : 0;
-                const S = Math.round(Math.max(200, Math.min(480, (A.h - 150 - extra) * (COVER_SIZES[settings.get('cover_size')] || 1))));
+                const S = Math.round(Math.max(200, Math.min(480, (A.h - 150) * (COVER_SIZES[settings.get('cover_size')] || 1))));
                 const half = A.x + Math.round(A.w * 0.46);
-                const colH = S + 150 + extra, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
+                const colH = S + 150, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
                 const LX = half + 20;
                 return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - 56 - LX };
             }
@@ -457,31 +456,33 @@ mgu.run({
             const ctlPressed = {};
             const ctlLit = (k) => Date.now() - (ctlPressed[k] || 0) < 220;
             const controlsOn = () => settings.get('controls') !== false;
-            // the three glyphs, Apple Music's: two triangles and a bar each way, a triangle or two bars in the middle
+            // a solid triangle (anti-aliased by the renderer)
+            const tri = (cv, p, col) => cv.quad([p[0], p[1], p[2], p[2]], col);
+            // backward.fill / play.fill / pause.fill / forward.fill, as in Apple Music's player
             function glyph(cv, kind, cx, cy, sz, col) {
-                if (kind === 'play') { cv.quad([[cx - sz * 0.32, cy - sz * 0.42], [cx + sz * 0.46, cy], [cx + sz * 0.46, cy], [cx - sz * 0.32, cy + sz * 0.42]], col); return; }
-                if (kind === 'pause') { cv.roundRect(cx - sz * 0.34, cy - sz * 0.4, sz * 0.22, sz * 0.8, sz * 0.05, col); cv.roundRect(cx + sz * 0.12, cy - sz * 0.4, sz * 0.22, sz * 0.8, sz * 0.05, col); return; }
-                const d = kind === 'next' ? 1 : -1;
+                if (kind === 'play') { tri(cv, [[cx - sz * 0.3, cy - sz * 0.42], [cx + sz * 0.44, cy], [cx - sz * 0.3, cy + sz * 0.42]], col); return; }
+                if (kind === 'pause') { cv.roundRect(cx - sz * 0.3, cy - sz * 0.38, sz * 0.2, sz * 0.76, sz * 0.07, col); cv.roundRect(cx + sz * 0.1, cy - sz * 0.38, sz * 0.2, sz * 0.76, sz * 0.07, col); return; }
+                const d = kind === 'next' ? 1 : -1, w = sz * 0.46, h = sz * 0.36;
                 for (let k = 0; k < 2; k++) {
-                    const ox = cx + d * (k * sz * 0.36 - sz * 0.2);
-                    cv.quad([[ox - d * sz * 0.2, cy - sz * 0.3], [ox + d * sz * 0.2, cy], [ox + d * sz * 0.2, cy], [ox - d * sz * 0.2, cy + sz * 0.3]], col);
+                    const tip = cx + d * (k === 0 ? w * 0.02 : w), base = tip - d * w;
+                    tri(cv, [[base, cy - h], [tip, cy], [base, cy + h]], col);
                 }
-                cv.roundRect(cx + d * sz * 0.42 - sz * 0.04, cy - sz * 0.3, sz * 0.08, sz * 0.6, sz * 0.03, col);
             }
-            /** the row: centred at cx, cy; gap between the centres; glass: a pill behind it (the full-width look) */
-            function controls(cv, cx, cy, sz, gap, glass) {
+            /** one Liquid Glass capsule, as the (...) button beside it: back, play / pause, forward */
+            function controls(cv, right, top, h) {
                 if (!cv.own) return;
+                const w = Math.round(h * 3.3), x = right - w, cy = top + h / 2, step = w / 3;
+                glassRect(cv, x, top, w, h, h / 2);
                 const items = [['prev', 'ITEM_PREV'], [cur.playing ? 'pause' : 'play', cur.playing ? 'PAUSE' : 'PLAY'], ['next', 'ITEM_NEXT']];
-                if (glass) glassRect(cv, cx - gap - sz * 1.1, cy - sz * 0.95, 2 * gap + sz * 2.2, sz * 1.9, sz * 0.95);
                 items.forEach((it, i) => {
-                    const x = cx + (i - 1) * gap, big = i === 1, s2 = big ? sz * 1.15 : sz * 0.9, hit = sz * 1.6;
-                    if (ctlLit(it[0])) cv.circle(x, cy, hit / 2, G.withAlpha(WHITE, 0.16));
-                    glyph(cv, it[0], x, cy, s2, G.withAlpha(WHITE, 0.95));
-                    FS.button(cv, 'media-' + it[0], x - hit / 2, cy - hit / 2, hit, hit, guard('media', () => {
+                    const bx = x + step * i + step / 2, sz = h * (i === 1 ? 0.5 : 0.44);
+                    if (ctlLit(it[0])) cv.circle(bx, cy, h * 0.42, G.withAlpha(WHITE, 0.18));
+                    glyph(cv, it[0], bx, cy, sz, WHITE);
+                    FS.button(cv, 'media-' + it[0], x + step * i, top, step, h, guard('media', () => {
                         ctlPressed[it[0]] = Date.now(); busy(Date.now() + 300);
                         if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.at = Date.now(); clk.playing = cur.playing; } }
                         mediaPress(it[1]);
-                    }), { r: hit / 2, slop: 8 });
+                    }), { r: h / 2, slop: 6 });
                 });
             }
 
@@ -511,9 +512,8 @@ mgu.run({
                 if (dur) cv.text('-' + mmss(dur - pos), x + s, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
                 const state = !cur.playing ? 'Paused' : !clk ? 'Timed from the song change' : '';
                 if (state) cv.text(state, x + s / 2, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
-                if (controlsOn()) controls(cv, x + s / 2, py + 80, 40, Math.max(96, Math.min(150, s * 0.3)), false);
                 // no time from the car: the Sync button (here where the kit runs the screen, the bar's elsewhere)
-                if (!clk && cv.own && !controlsOn()) {
+                if (!clk && cv.own) {
                     const bw = 220, bx = x + (s - bw) / 2, bt = py + 44;
                     cv.roundRect(bx, bt, bw, 46, 23, G.withAlpha(WHITE, 0.14));
                     cv.strokeRoundRect(bx, bt, bw, 46, 23, 1, G.withAlpha(WHITE, 0.3));
@@ -779,7 +779,7 @@ mgu.run({
                     // (0.16.x let go after 4 s and showed the song's own colours: with slow covers that was the "green screen")
                     if (a || !back.a || artState !== 'loading') setBack(a, P, now);
                     backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(a, P); hmiBg(a, P);
-                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); }
+                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64 - 14, A.y + 24, 64); }
                     const lyr = lyricsNow();
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
