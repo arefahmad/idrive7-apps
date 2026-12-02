@@ -592,6 +592,23 @@ mgu.run({
                 const live = wordFrac.line && wordFrac.line === b.line && settings.get('word_highlight') !== false;
                 const roW = live ? b.subs.slice(0, b.nRo || 0).map((r) => cv.textWidth(r, S.size, o)) : [];
                 let left = live ? wordFrac.f * roW.reduce((q, v) => q + v, 0) : 0;
+                // same number of words as the line (most songs): word for word, so it moves with the singing
+                // (Dec 2, Aref: by the share of the Arabic line's letters it sped up and stalled)
+                if (live && wordFrac.n) {
+                    const ck = b.line.k + '|' + S.size;
+                    if (!b.roLay || b.roLay.key !== ck) {
+                        const sp = cv.textWidth(' ', S.size, o), list = [];
+                        let acc = 0;
+                        b.subs.slice(0, b.nRo || 0).forEach((r, row) => {
+                            let x = 0;
+                            r.split(' ').filter(Boolean).forEach((w) => { const ww = cv.textWidth(w, S.size, o); list.push([acc + x, ww]); x += ww + sp; });
+                            acc += roW[row];
+                        });
+                        b.roLay = { key: ck, list: list };
+                    }
+                    const L2 = b.roLay.list;
+                    if (L2.length === wordFrac.n) left = wordFrac.k < 0 ? 0 : L2[wordFrac.k][0] + L2[wordFrac.k][1] * wordFrac.fk;
+                }
                 b.subs.forEach((r, k) => {
                     const by = y0 + k * S.lh + Math.round(S.size * 0.8);
                     if (live && k < (b.nRo || 0)) {
@@ -737,7 +754,14 @@ mgu.run({
                         }
                     }
                 }
-                wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))) };
+                // the word being sung and how far through it (the pronunciation line follows the same word)
+                const flatW = [].concat.apply([], wordLay.rows);
+                let wk = -1;
+                while (wk + 1 < flatW.length && flatW[wk + 1].c0 <= done) wk++;
+                const wf = wk < 0 ? 0 : Math.max(0, Math.min(1, (done - flatW[wk].c0) / Math.max(1, flatW[wk].c1 - flatW[wk].c0)));
+                // a word is lighting: 60 frames a second, so it moves smoothly (30 looked steppy)
+                if (done > 0 && done < wordLay.chars - 1) busy(Date.now() + 120);
+                wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
                 wordLay.rows.forEach((row, k) => {
                     const by = y + k * LYR.lh + Math.round(size * 0.8);
                     row.forEach((wd) => {
@@ -753,9 +777,10 @@ mgu.run({
                         // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
                         // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
                         if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
-                        const n = wd.cx.length, pos = f * n;
+                        // a soft edge about 2.5 letters wide (Dec 2: one letter wide read as steps)
+                        const n = wd.cx.length, G = 2.5, pos = f * (n + G - 1);
                         wd.cx.forEach(([ch, cx], j) => {
-                            const lit = Math.max(0, Math.min(1, pos - j)), e = lit * lit * (3 - 2 * lit);
+                            const lit = Math.max(0, Math.min(1, (pos - j) / G)), e = lit * lit * (3 - 2 * lit);
                             cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by, size, WHITE, o);
                         });
                         cv.alpha(1);
