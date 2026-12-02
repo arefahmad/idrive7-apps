@@ -1,4 +1,5 @@
 'use strict';
+let lastPlayChange = 0;   // when the car last said play/pause changed (to see if a button press did anything)
 /**
  * Car Lyrics: synced lyrics for whatever the car is playing (Apple Music over CarPlay, Bluetooth, USB),
  * with no Spotify and no phone app. The track and the time in it come from the head unit itself
@@ -172,6 +173,7 @@ mgu.run({
                 if (t.album) cur.album = t.album;
                 if (t.cover) cur.cover = t.cover;
                 const playing = t.direct ? !!t.playing : true;
+                if (cur.playing !== playing) lastPlayChange = Date.now();
                 cur.playing = playing;
                 if (t.position === null || t.position === undefined) return;
                 const at = t.positionAt || Date.now();
@@ -470,9 +472,17 @@ mgu.run({
                 try {
                     if (!mpProxies[inst]) mpProxies[inst] = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst);
                     const p = mpProxies[inst];
+                    // held 200 ms like a real key (Dec 2: PRESS and RELEASE 30 ms apart were answered OK, CarPlay did nothing)
+                    const before = { title: cur && cur.title, at: Date.now() };
                     const r1 = await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'PRESS' }, 3000);
+                    await new Promise((r) => setTimeout(r, 200));
                     await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'RELEASE' }, 3000);
                     log.info('button ' + btn + ' on ' + inst + ' -> ' + JSON.stringify(r1));
+                    // did anything happen? (the song or the play state changing within 2 s)
+                    setTimeout(() => {
+                        const changed = (cur && cur.title) !== before.title || lastPlayChange > before.at;
+                        log.info('button ' + btn + ': ' + (changed ? 'took effect' : 'no effect seen in 2 s'));
+                    }, 2000);
                 } catch (e) { log.warn('button ' + btn + ' on ' + inst + ': ' + (e && e.message || e)); delete mpProxies[inst]; }
             }
             const ctlPressed = {};
@@ -664,6 +674,11 @@ mgu.run({
             }
             const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
             let wordLay = { key: null, rows: null };
+            /** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (held) */
+            function holdEnd(start, letters, next) {
+                const est = letters * CHAR_MS + 250;
+                return Math.max(start + est, Math.min(next - 150, start + Math.max(est, (next - start) * 0.75)));
+            }
             function sungWords(cv, b, lines, i, p, x0, y, a, clip) {
                 const o = { font: F_BOLD, literal: true }, size = LYR.size;
                 const key = i + '|' + size + '|' + b.rows.join('/');
@@ -688,8 +703,18 @@ mgu.run({
                     wordLay.chars = c;
                 }
                 const t0 = lines[i].t, next = lines[i + 1] ? lines[i + 1].t : t0 + 8000;
-                const dur = Math.max(LINE_MIN_MS, Math.min(next - t0 - 100, wordLay.chars * CHAR_MS + LINE_MIN_MS));
-                let done = Math.max(0, Math.min(1, (p - t0) / dur)) * wordLay.chars;
+                // no word times: the words before the last at about 75 ms a letter, the last one held like a sung note
+                // (Dec 2, Aref: Beanie's "So cold, for you": "you" is held for seconds, it lit in one)
+                let done = 0;
+                {
+                    const flat0 = [].concat.apply([], wordLay.rows), last = flat0[flat0.length - 1];
+                    if (last) {
+                        const tPre = t0 + Math.min(last.c0 * CHAR_MS, (next - t0) * 0.5);
+                        const endL = holdEnd(tPre, last.w.length, next);
+                        done = p < tPre ? Math.max(0, (p - t0) / Math.max(1, tPre - t0)) * last.c0
+                            : last.c0 + Math.max(0, Math.min(1, (p - tPre) / Math.max(60, endL - tPre))) * (last.c1 - last.c0);
+                    }
+                }
                 const wt = lines[i].w;
                 if (wt) {
                     // real word times (forced alignment): the word being sung lights across its own length
@@ -701,8 +726,7 @@ mgu.run({
                         else {
                             // the line's last word: singers hold it (Dec 2, Aref: it lit to the end while she was still
                             // singing), so it lasts at least its letters' time and up to 3/4 of the gap to the next line
-                            const est = flat[k].w.length * CHAR_MS + 250;
-                            let end = k + 1 < wt.length ? wt[k + 1] : Math.max(wt[k] + est, Math.min(next - 150, wt[k] + Math.max(est, (next - wt[k]) * 0.75)));
+                            let end = k + 1 < wt.length ? wt[k + 1] : holdEnd(wt[k], flat[k].w.length, next);
                             // when the homelab heard the word end (wordEnds, Dec 2): that, so a held note lights as long
                             // as it's held and a short word doesn't drag into the pause after it
                             const we = lines[i].we, he = we && we[k];

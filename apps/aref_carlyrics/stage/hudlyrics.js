@@ -24,6 +24,8 @@ const { Canvas } = require('./kit/canvas');
 const TARGET_W = 800, TARGET_H = 480, CENTRE_X = 455, TOP_Y = 168;   // the HUD's clear part (as the HUD app's box)
 const GLIDE_MS = 620, STAGGER_MS = 45, FADE_MS = 320, SHOW_MS = 300;
 const CHAR_MS = 75, LINE_MIN_MS = 500;
+/** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (a held note) */
+const holdEnd = (start, letters, next) => { const est = letters * CHAR_MS + 250; return Math.max(start + est, Math.min(next - 150, start + Math.max(est, (next - start) * 0.75))); };
 const WINDOW = 6;                       // lines the shader knows: the one before the line being sung, it, four after
 const MAX_ROWS = 3, MAX_SUBS = 3;
 const RTL = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
@@ -197,13 +199,21 @@ class HudLyrics {
         const wt = lines[i].w, pts = [];
         if (wt && wt.length === words.length) {
             words.forEach((o, k) => {
-                let end = k + 1 < wt.length ? wt[k + 1] : Math.min(next, wt[k] + o.w.length * CHAR_MS + 250);
+                let end = k + 1 < wt.length ? wt[k + 1] : holdEnd(wt[k], o.w.length, next);
                 const he = lines[i].we && lines[i].we[k];   // the heard end (held notes), as in the app
                 if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? Math.min(he, wt[k + 1]) : Math.max(end, Math.min(he, next - 100));
                 pts.push([wt[k], o.cum], [Math.max(wt[k] + 60, end), o.cum + o.width]);
             });
         } else {
-            words.forEach((o) => { pts.push([t0 + dur * o.c0 / Math.max(1, c), o.cum], [t0 + dur * o.c1 / Math.max(1, c), o.cum + o.width]); });
+            // as the app: the words before the last at ~75 ms a letter, the last one held
+            const last = words[words.length - 1];
+            if (last) {
+                const tPre = t0 + Math.min(last.c0 * CHAR_MS, (next - t0) * 0.5);
+                words.forEach((o, k) => {
+                    if (k + 1 < words.length) pts.push([t0 + (tPre - t0) * o.c0 / Math.max(1, last.c0), o.cum], [t0 + (tPre - t0) * o.c1 / Math.max(1, last.c0), o.cum + o.width]);
+                    else pts.push([tPre, o.cum], [holdEnd(tPre, o.w.length, next), o.cum + o.width]);
+                });
+            }
         }
         return { pts: pts, rows: rowsW, total: start + 8 };
     }
