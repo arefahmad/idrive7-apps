@@ -1,7 +1,7 @@
 {
   "id": "aref_startclimate",
   "title": "Start Climate",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "vendor": "aref",
   "loggingId": "OARC",
   "description": "Choose what remote start warms: cabin temperature, automatic heat for each front seat and the steering wheel. Sets the car's own automatic seat and wheel heating (which a start, remote start included, uses when it's cold) and its target temperature, and keeps remote start climate on. Put back every time you park. Only while stopped.",
@@ -71,7 +71,7 @@
   "settings": [
     {
       "key": "temp",
-      "label": "Warm-up temperature (set when the engine goes off, for the next remote start)",
+      "label": "Warm-up temperature (set when the car goes off, for the next remote start)",
       "type": "choice",
       "default": "72",
       "options": [

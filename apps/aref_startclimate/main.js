@@ -172,7 +172,8 @@ mgu.run({
         /* ---------- heat at the start: seats and wheel turned on directly when the car starts and it's cold ---------- */
         // (this car has no automatic seat heating; whether apps run during a remote start is logged: 'start seen')
         const KA = 'KEINE_AKTION';
-        const insideF = () => { const v = val('c2.statusTemperatureInside'), t = v && v.temperatureInside; return typeof t === 'number' && t < 250 ? t : null; };
+        // the car reports the cabin in half degrees (144 with the cabin about 72 F on Dec 1; 97-107 on a cold morning)
+        const insideF = () => { const v = val('c2.statusTemperatureInside'), t = v && v.temperatureInside; return typeof t === 'number' && t < 250 ? t / 2 : null; };
         const coldEnough = () => {
             const w = settings.get('heat_when') || 'cold';
             if (w === 'never') return false;
@@ -213,12 +214,8 @@ mgu.run({
                 note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
                 heatedThisStart = false;
             }
-            if (!running && wasRunning) {
-                heatedThisStart = false;
-                // the engine off: the warm-up temperature for the next remote start (the car keeps its last target)
-                if (settings.get('res') !== 'off') setTemp(tempF(), 'engine off').catch(() => {});
-                droveOff = false;
-            }
+            // (the engine stopping isn't the car going off: auto start-stop stops it at idle - Dec 2, 79 while idling)
+            if (!running && wasRunning) heatedThisStart = false;
             // driving off after a start: the driving temperature, unless the target isn't the warm-up one any more
             // (he set his own)
             if (running && !droveOff && (d.speed || 0) > 8) {
@@ -233,6 +230,14 @@ mgu.run({
                 if (coldEnough()) heatNow('start'); else note('heat: not cold enough (inside ' + insideF() + ', setting ' + (settings.get('heat_when') || 'cold') + ' below ' + (Number(settings.get('heat_below')) || 60) + ')');
             }
         }), 1000);
+
+        // the car going off (the head unit shutting the app down, engine not running, stopped): the warm-up
+        // temperature for the next remote start, with Sync on (the car keeps its last target)
+        if (ctx.onShutdown) ctx.onShutdown(() => {
+            const d = car.data();
+            if ((d.rpm || 0) > 300 || !stopped() || settings.get('res') === 'off') { note('shutdown: engine running or moving, temperature left as is'); return null; }
+            return setTemp(tempF(), 'car off');
+        });
 
         // every park: the settings go back once the car has been parked PARK_HOLD_MS (a drive changed them)
         let parkedSince = 0, appliedThisPark = false;

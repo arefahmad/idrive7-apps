@@ -23,6 +23,8 @@ const path = require('path');
 const { OnlineApp, logging } = require('oap-sdk');
 const themes = require('./themes');
 const { Display } = require('./display');
+// ctx.onShutdown handlers (run, briefly waited for, when MainApp shuts the app down)
+const shutdownFns = [];
 const { HmiText } = require('./hmi-text');
 const { listSheet } = require('./sheet');
 
@@ -634,7 +636,14 @@ async function runInner(impl) {
     const active = () => Promise.resolve().then(() => app.registerActive())
         .then(() => log.info('registered active')).catch((e) => log.warn('registerActive: ' + e));
     app.on('appStatusProxyReady', active);
-    app.on('shutdown', () => { log.info('shutdown requested by MainApp'); setTimeout(() => process.exit(0), 200); });
+    // ctx.onShutdown(fn): fn() (may return a promise) when MainApp shuts the app down (the head unit going to sleep,
+    // an update); the exit waits for them, at most SHUTDOWN_WAIT_MS
+    app.on('shutdown', () => {
+        log.info('shutdown requested by MainApp');
+        const SHUTDOWN_WAIT_MS = 2500;
+        const runs = shutdownFns.map((fn) => Promise.resolve().then(fn).catch((e) => log.warn('on shutdown: ' + (e && e.message || e))));
+        Promise.race([Promise.all(runs), new Promise((ok) => setTimeout(ok, shutdownFns.length ? SHUTDOWN_WAIT_MS : 200))]).then(() => setTimeout(() => process.exit(0), 100));
+    });
     // home-screen widget: MainApp hands it over (now or whenever one is placed)
     const widget = new Widget(SPEC.startWidget);
     if (SPEC.startWidget) {
@@ -682,6 +691,8 @@ async function runInner(impl) {
          * routing), or pressed with the controller after turning onto it.
          */
         onTab(fn) { display.onTab = fn; },
+        /** onShutdown(fn): fn() before the app exits when MainApp shuts it down (2.5 s at most for all of them). */
+        onShutdown(fn) { shutdownFns.push(fn); },
         /** onTap(fn): fn(x, y) for a tap on the page (app drawing px), where the kit runs the screen. */
         onTap(fn) { display.onTap = fn; },
         /**
