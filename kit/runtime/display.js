@@ -183,9 +183,16 @@ class Display {
             if (st.front) {
                 this._ctlRetry(gpu);
                 if (this.blocked) { this.blocked = false; this.log.info('display: renderer has the app in front again'); this.lastWords = null; this._syncVisible(); this._grab(); this._hmiBar(); }
+                // back in front (after the reverse camera, a pop-up): the page fades in, it doesn't cut in (Dec 4)
+                if (this.notFrontT) { this.fadeT = Date.now(); this.notFrontT = 0; }
                 return;
             }
             clearTimeout(this.frontTimer);
+            if (!this.notFrontT) this.notFrontT = Date.now();
+            // just after the screen was hidden (the reverse camera, a pop-up) the renderer takes several seconds to give
+            // it back (Dec 2: 10 s): wait longer before drawing in the HMI's slow image with BMW's bar (Dec 4, Aref:
+            // back from reverse wasn't smooth at all)
+            const recent = this.hiddenT && Date.now() - this.hiddenT < 20000;
             this.frontTimer = setTimeout(() => {
                 if (this.gpu !== gpu || gpu.onScreen || this.blocked || !this._shown()) return;
                 this.blocked = true;
@@ -193,7 +200,7 @@ class Display {
                 this.closeSheet();
                 this._grab();
                 this._lost();                       // (shows the HMI's bar again)
-            }, 1500);
+            }, recent ? 12000 : 1500);
         });
         gpu.on('ccu', (v) => { if (this.gpu !== gpu) return; if (this.onCcu && !this.own()) this.onCcu(v); else this._ccu(v); });
         gpu.on('touch', (phase, x, y) => { if (this.gpu === gpu) this._touch(phase, x, y); });
