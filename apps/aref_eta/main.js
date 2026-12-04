@@ -217,6 +217,8 @@ mgu.run({
                 }
                 const t = kind === 'music' && np ? np.track() : null;
                 const cov = coverFor(t), c = SLOT.content(kind, car.data(), Date.now(), t, cov);
+                // the HUD card's song (hudcard.js)
+                strip.hudMusic = t && t.title ? { title: t.title, artist: t.artist || '', cover: cov ? { px: cov.px, n: cov.n } : null, ver: cov ? cov.n + ':' + (t.title) : '' } : null;
                 if (c && c.music && cov) c.music.bg = cov.big;
                 const SIZE = { small: 110, medium: 140, large: 170, xl: 200 }, BAR = { short: 140, medium: 180, long: 240, full: 300 };
                 const THICK = { thin: 3, medium: 6, thick: 9 };
@@ -251,6 +253,27 @@ mgu.run({
             strip.wantsStatus = () => mapHud.enabled() || !!strip.cfg.mapHudPrev;
             const mapTick = () => mapHud.tick(!!strip.foreignOn && Date.now() - (strip.foreignReadAt || 0) < 10000, strip.mode, strip.cfg.themeModes);
             setInterval(guard('maphud', mapTick), 1000);
+            // the song and the ETA on the HUD while the map is there (hudcard.js; Aref, Dec 4): shown once the renderer
+            // says the map's layer is shown on the HUD, hidden the moment the map is sent back
+            let hudCard = null;
+            const HUD_PCT = { normal: 78, bigger: 70, big: 78, biggest: 85 };
+            const hudPlace = () => {
+                const pct = HUD_PCT[ctx.settings.get('map_hud_size') || 'big'] || 78;
+                const w = Math.round(800 * pct / 100), h = Math.round(w * 480 / 1088), x = Math.round((800 - w) / 2), y = Math.round((480 - h) / 2);
+                return { x: x, y: Math.min(480 - 62, y + h + 6), w: w };
+            };
+            const hudTick = guard('hud card', () => {
+                if (!strip.cr) return;
+                if (!hudCard) hudCard = new (require('./hudcard').HudCard)(strip.cr, note2, strip.fonts);
+                const fresh = Date.now() - (strip.mapOnHudAt || 0) < 3000;
+                const on = ctx.settings.get('hud_card') !== false && strip.cfg.on && !!strip.cfg.mapHudPrev && !!strip.mapOnHud && fresh;
+                hudCard.update(on, { music: ctx.settings.get('hud_card_music') === false ? null : strip.hudMusic, parts: strip.hudParts }, hudPlace());
+            });
+            setInterval(hudTick, 250);
+            strip.onHudMap = () => hudTick();
+            // the map sent to the HUD: the renderer's status read every 250 ms for 4 s, so the card appears with it; sent
+            // back: the card goes at once
+            mapHud.onSent = (toHud) => { strip.fastUntil = Date.now() + 4000; if (!toHud) { strip.mapOnHud = false; if (hudCard) hudCard.hide(); } };
             // the drive mode: the first hint that a cluster theme is about to come or go (strip.modeChanged)
             setInterval(guard('mode', () => { const m = car.data().driveMode; if (m !== strip.mode) { strip.modeChanged(m); mapTick(); } }), 200);
             const placed = () => say('Moved. Showing a preview on the cluster for 30 seconds.');

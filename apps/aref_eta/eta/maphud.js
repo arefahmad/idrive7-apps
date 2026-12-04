@@ -77,11 +77,13 @@ class MapHud {
                 if (pct && pct !== was) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
                 w.pct = was;
                 this.cfg.mapHudPrev = w; this.save();
+                if (this.onSent) this.onSent(true);
                 this.note('map to HUD: another app\'s cluster is up (map was cluster ' + w.cluster + ', HUD ' + w.hud + ', size ' + was + ' %; now ' + (pct || was) + ' %)');
             }
         }
         // the theme gone (or the setting turned off): the map back to where it was
         if (prev && !want && now - this.since >= OFF_MS) {
+            if (this.onSent) this.onSent(false);           // the HUD card leaves with the map, not after
             if (this._send({ cmd: 'cluster', on: String(prev.cluster) }) && this._send({ cmd: 'hud', on: String(prev.hud) })) {
                 if (prev.pct !== undefined) this._send({ cmd: 'hud', hud_width_pct: String(prev.pct) });
                 delete this.cfg.mapHudPrev; this.save();
