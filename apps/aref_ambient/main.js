@@ -90,8 +90,15 @@ function strobeOptions(settings, strobe) {
 async function background(bg) {
     const { settings, signals, log } = bg;
     const ambient = new Ambient({ settings, signals, log });
-    await ambient.start();
-    const diag = await new Diag(signals, log).init();
+    // (Dec 4: on our kit start() waits for this; a wait that never ended left the screen grey and dead, so each step
+    // gets WAIT_MS and says if it ran out)
+    const WAIT_MS = 5000;
+    const within = (what, p) => Promise.race([p, new Promise((r) => setTimeout(() => { log.warn('start: ' + what + ' still waiting after ' + WAIT_MS + ' ms, going on'); r(null); }, WAIT_MS))]);
+    await within('the colour and driving mode', ambient.start());
+    log.info('start: colour and driving mode ready');
+    const diagObj = new Diag(signals, log);
+    const diag = (await within('the diagnostic link', diagObj.init())) || diagObj;
+    log.info('start: diagnostic link step done');
     diag.quiet = true; diag.busyLog = false;
     // the lights found at an earlier start: the colour goes out at once, and the buses are read again after it
     S.setDecor(settings.get('decorWith'));
@@ -298,6 +305,7 @@ mgu.run({
         } catch (e) { /* the kit's own theme */ }
         const { ui, settings, log } = ctx;
         const { ambient, lights, control, active, others, strobe, checks, lookAgain } = ctx.background || await background(ctx);
+        log.info('start: background ready, the screen next');
         // the Strobe tab only with its experimental setting on
         // and Sequencer with it; Stealth only with its own setting as well
         const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Strobe', 'Sequencer'].concat(settings.get('stealth') === true ? ['Stealth'] : []) : []);

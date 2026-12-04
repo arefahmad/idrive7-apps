@@ -503,7 +503,9 @@ mgu.run({
             }
             const ctlPressed = {};
             const ctlLit = (k) => Date.now() - (ctlPressed[k] || 0) < 220;
-            const controlsOn = () => settings.get('controls') !== false;
+            // off by default (Dec 4): the car answers OK to every press but CarPlay never acts on it (no play state or song change
+            // followed any press); a new key, so the earlier 'on' doesn't carry over
+            const controlsOn = () => settings.get('controls_v2') === true;
             // a solid triangle (anti-aliased by the renderer)
             const tri = (cv, p, col) => cv.quad([p[0], p[1], p[2], p[2]], col);
             // backward.fill / play.fill / pause.fill / forward.fill, as in Apple Music's player
