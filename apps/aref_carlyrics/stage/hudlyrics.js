@@ -63,13 +63,12 @@ const FS = [
     '    float ly = px.y - y;',
     '    if (ly < 0.0 || ly >= L.y || L.w < 0.5) continue;',
     '    float al = (u_g.w >= 0.0 && kk < u_g.w) ? PAST_A : NEXT_A;',
-    '    float bl = min(3.6, abs(kk - max(u_g.w, 0.0)) * 1.2) * u_k.x;',
-    '    if (kk == u_g.w) { al = NEXT_A + (1.0 - NEXT_A) * fi; bl = 0.0; }',
-    '    else if (kk == u_ln.x) { al = 1.0 - (1.0 - PAST_A) * fi; bl = 1.2 * u_k.x * fi; }',
+    '    if (kk == u_g.w) { al = NEXT_A + (1.0 - NEXT_A) * fi; }',
+    '    else if (kk == u_ln.x) { al = 1.0 - (1.0 - PAST_A) * fi; }',
     '    al *= clamp(min((y + L.y) / (90.0 * u_k.y), (u_box.y - y) / (140.0 * u_k.y)), 0.0, 1.0);',
-    '    vec2 tp = vec2(px.x, L.x + ly);',
-    '    float c = cov(tp);',
-    '    if (bl > 0.35) c = (c + cov(tp + vec2(bl, 0.0)) + cov(tp - vec2(bl, 0.0)) + cov(tp + vec2(0.0, bl)) + cov(tp - vec2(0.0, bl))) / 5.0;',
+    // one texture read a pixel (Dec 4, Aref: laggy on the HUD; the blur's 5 reads per line ran up to ~30 reads a pixel on
+    // the display's GPU): the lines away from the sung one are only dimmer
+    '    float c = cov(vec2(px.x, L.x + ly));',
     '    if (kk == u_g.w) {',
     '      float row = floor(ly / u_ln.y);',
     '      if (row < u_w.w) {',
@@ -81,6 +80,7 @@ const FS = [
     '      }',
     '    }',
     '    a = max(a, c * al);',
+    '    if (c > 0.02) break;',
     '  }',
     // soft top and bottom edges (a line gliding out fades, it isn't cut): most of a row tall, smoothstep
     "  float edge = smoothstep(0.0, u_ln.y * 0.9, px.y) * smoothstep(u_box.y, u_box.y - u_ln.y * 0.9, px.y);",
@@ -278,7 +278,8 @@ class HudLyrics {
             const rw = this.wd ? this.wd.rows : [0, 0, 0];
             cr.uniform(fx, 'u_l', ul, { type: 'vec4' });
             cr.uniform(fx, 'u_g', [this.glide.from, this.glide.to, anchor, ci]);
-            cr.uniform(fx, 'u_ln', [pi, L.lh, Math.max(12, Math.round(L.size * 0.6)), this.rtl ? 1 : 0]);
+            // the light's soft edge about 2.5 letters wide, as the app's (Dec 4: 0.6 x the text size read as a hard line)
+            cr.uniform(fx, 'u_ln', [pi, L.lh, Math.max(20, Math.round(L.size * 1.4)), this.rtl ? 1 : 0]);
             cr.uniform(fx, 'u_w', [rw[0] || 0, rw[1] || 0, rw[2] || 0, cur ? cur.rows.length : 0]);
             const T = GLIDE_MS + 6 * STAGGER_MS + FADE_MS;
             cr.uniform(fx, 'u_gt', [T]);
