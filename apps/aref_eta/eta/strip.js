@@ -274,6 +274,10 @@ class Strip {
 
     _onStatus(text) {
         this._foreignFrom(text);
+        // Maps on cluster's map shown on the HUD (the HUD card comes and goes with it)
+        this.mapOnHud = /^layer \d+ \w+ of waze-on-cluster\S* on hud, [^\n]*: shown/m.test(text);
+        this.mapOnHudAt = Date.now();
+        if (this.onHudMap) { try { this.onHudMap(this.mapOnHud); } catch (e) { /* next */ } }
         const now = Date.now(), seen = {};
         if (!this.popSince || now - (this.lastStatus || 0) > 3000) this.popSince = {};   // polls paused: start fresh
         this.lastStatus = now;
@@ -385,7 +389,9 @@ class Strip {
                 if (this.cr && this.ref) this.cr.pixels(this.ref, null, this.pixels);
             }
             if (!this.cr || !this.ref) return;
-            this._hudEta(route, p);
+            // (the ETA alone on the HUD gave way to hudcard.js: the song and the ETA together, in step with the map)
+            this._hudEta(null, null);
+            this.hudParts = route ? p : null;
             // in step with the cluster's map: while it's coming up (acquiring, up to MAP_WAIT_MS), the ETA waits and
             // then fades in with it; the panel's own 250 ms fade plus a short rise make the entrance
             const mapComing = this.map.state === 'acquiring' && Date.now() - this.map.at < MAP_WAIT_MS;
