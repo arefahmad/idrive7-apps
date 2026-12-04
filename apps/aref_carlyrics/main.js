@@ -973,7 +973,7 @@ mgu.run({
                     trv: translator.ver, size: HUD_SIZE[settings.get('hud_size')] || 32, width: HUD_W[settings.get('hud_width')] || 520,
                     rows: Number(settings.get('hud_rows')) || 3, lift: HUD_LIFT[settings.get('hud_place')] || 0 };
             }, () => ({ bold: F_BOLD, med: F_MED }));
-            setInterval(guard('hud lyrics', () => hudLyr.tick()), 150);
+            setInterval(guard('hud lyrics', () => hudLyr.tick()), 60);   // (150 ms: a new line came up to 0.15 s late)
 
             /*
              * PROBE: everything the car reports (the Probe tab; the Probe bar button where the kit can't run the
