@@ -29,6 +29,32 @@ class HudCard {
     constructor(cr, note, fonts) {
         this.cr = cr; this.note = note; this.fonts = fonts || { bold: 'bold', med: 'label' };
         this.ref = null; this.key = null; this.shown = false; this.place = null; this.hasPixels = false;
+        this.gridRef = null; this.gridUntil = 0;
+        // what the renderer says about our layers (Dec 5: the card said shown, the HUD showed nothing)
+        if (cr.on) cr.on('layer', (ref, st, why) => {
+            if (ref === this.ref) this.note('HUD card layer: ' + st + (why ? ' (' + why + ')' : ''));
+            if (ref === this.gridRef) this.note('HUD grid layer: ' + st + (why ? ' (' + why + ')' : ''));
+        });
+    }
+
+    /**
+     * A test picture over the whole HUD for `ms`: a frame on the target's edge, lines every 50 px, numbers every 100,
+     * so a photo of the windscreen shows which part of the 800 x 480 target the HUD really shows.
+     */
+    grid(ms) {
+        const W = 800, H = 480, cv = new Canvas(W, H), B = { font: this.fonts.bold, literal: true };
+        const line = (x, y, w, h, c) => cv.roundRect(x, y, w, h, 0, c);
+        for (let x = 0; x <= W; x += 50) line(Math.min(x, W - 2), 0, 2, H, x % 100 ? '#ffffff60' : '#ffffffc0');
+        for (let y = 0; y <= H; y += 50) line(0, Math.min(y, H - 2), W, 2, y % 100 ? '#ffffff60' : '#ffffffc0');
+        line(0, 0, W, 4, '#30d158'); line(0, H - 4, W, 4, '#30d158'); line(0, 0, 4, H, '#30d158'); line(W - 4, 0, 4, H, '#30d158');
+        for (let y = 100; y < H; y += 100) for (let x = 100; x < W; x += 100) cv.text(x + ',' + y, x + 4, y - 6, 16, '#ffd60a', B);
+        if (!this.gridRef) this.gridRef = this.cr.image({ target: 'hud', klass: 'overlay', z: 5, x: 0, y: 0, w: W, h: H, iw: W, ih: H, sampling: 'nearest', fps: 1, visible: false });
+        this.cr.pixels(this.gridRef, null, Buffer.from(cv.d));
+        this.cr.set(this.gridRef, { visible: true });
+        this.gridUntil = Date.now() + ms;
+        this.note('HUD grid: shown for ' + Math.round(ms / 1000) + ' s');
+        clearTimeout(this.gridT);
+        this.gridT = setTimeout(() => { if (this.gridRef) { this.cr.set(this.gridRef, { visible: false }); this.note('HUD grid: hidden'); } }, ms);
     }
 
     _make(place) {

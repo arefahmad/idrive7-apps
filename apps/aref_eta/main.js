@@ -260,11 +260,14 @@ mgu.run({
             const hudPlace = () => {
                 const pct = HUD_PCT[ctx.settings.get('map_hud_size') || 'big'] || 78;
                 const w = Math.round(800 * pct / 100), h = Math.round(w * 480 / 1088), x = Math.round((800 - w) / 2), y = Math.round((480 - h) / 2);
-                return { x: x, y: Math.min(480 - 62, y + h + 6), w: w };
+                // under the map, or over it (Settings > HUD card place; Dec 5: under it showed nothing on Aref's HUD)
+                return ctx.settings.get('hud_card_place') === 'over' ? { x: x, y: Math.max(0, y - 62 - 6), w: w } : { x: x, y: Math.min(480 - 62, y + h + 6), w: w };
             };
             const hudTick = guard('hud card', () => {
                 if (!strip.cr) return;
                 if (!hudCard) hudCard = new (require('./hudcard').HudCard)(strip.cr, note2, strip.fonts);
+                // Settings > "HUD test grid": a numbered grid over the whole HUD for 30 s (then the setting turns itself off)
+                if (ctx.settings.get('hud_grid') === true) { ctx.settings.set('hud_grid', false); hudCard.grid(30000); }
                 const fresh = Date.now() - (strip.mapOnHudAt || 0) < 3000;
                 const on = ctx.settings.get('hud_card') !== false && strip.cfg.on && !!strip.cfg.mapHudPrev && !!strip.mapOnHud && fresh;
                 hudCard.update(on, { music: ctx.settings.get('hud_card_music') === false ? null : strip.hudMusic, parts: strip.hudParts }, hudPlace());
