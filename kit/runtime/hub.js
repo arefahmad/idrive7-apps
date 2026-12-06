@@ -204,6 +204,19 @@ async function start(ctx, apps, opts) {
     };
     wire('BTN_SETTINGS');
 
+    // the apps' settings from before the hub (the homelab sends hub_import.json once: the five apps' last saved
+    // settings, prefixed): taken over before they start, once (Dec 6: the kit's settings.restore.json is skipped once
+    // an app saved its own, and the hub had saved its defaults at its first start)
+    try {
+        const f = path.join(ctx.dataDir, 'hub_import.json');
+        const old = JSON.parse(fs.readFileSync(f, 'utf8'));
+        let n = 0;
+        Object.keys(old || {}).forEach((k) => { if (k[0] !== '_' || k.indexOf('_reset_') === 0) { ctx.settings.values[k] = old[k]; n++; } });
+        if (n) ctx.settings.set(Object.keys(old).find((k) => k[0] !== '_'), old[Object.keys(old).find((k) => k[0] !== '_')]);   // (saved once)
+        fs.renameSync(f, path.join(ctx.dataDir, 'hub_import.done.json'));
+        log.info('hub: took over ' + n + ' settings from the apps before the hub');
+    } catch (e) { if (e.code !== 'ENOENT') log.warn('hub: settings import: ' + e.message); }
+
     // each app: its main.js, then its start() with its own context (one at a time, START_MS each at most)
     for (const m of mods) {
         try {
