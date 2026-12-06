@@ -15,7 +15,10 @@ const net = require('net');
 const SOCK = '/dev/shm/waze-on-cluster/ctl.sock';
 const ON_MS = 1200, OFF_MS = 2500, RETRY_MS = 5000;
 // a drive mode where the theme is known to show (or not): switch at once, no waiting for the renderer's status
-const SIZES = { normal: 0, bigger: 70, big: 78, biggest: 85 };
+const SIZES = { normal: 0, fit: 60, bigger: 70, big: 78, biggest: 85 };
+// 'fit' (Dec 6, from Aref's photo of the HUD test grid: the HUD shows only about x 120-680, y 100-377 of its 800 x 480):
+// the map 60 % wide and moved up to the top of that window, leaving its bottom right for the song and ETA card
+const FIT_Y = -34;
 
 class MapHud {
     constructor(ctx, cfg, save, note) {
@@ -71,11 +74,13 @@ class MapHud {
             if (w.hud === 1 && w.cluster === 0) return;            // already only on the HUD: nothing to do or undo
             // Settings > HUD map size while the theme is up: the map bigger on the HUD (the tool can't crop, so bigger
             // is the zoom); its own size is kept and put back after
-            const pct = SIZES[this.ctx.settings.get('map_hud_size') || 'big'];
+            const size = this.ctx.settings.get('map_hud_size') || 'fit', pct = SIZES[size];
             const st = this.st || {}, was = st.hud_width_pct !== undefined ? Number(st.hud_width_pct) || 0 : 0;
+            const wasY = st.hud_y !== undefined ? Number(st.hud_y) || 0 : 0;
             if (this._send({ cmd: 'hud', on: '1' }) && this._send({ cmd: 'cluster', on: '0' })) {
                 if (pct && pct !== was) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
-                w.pct = was;
+                if (size === 'fit' && wasY !== FIT_Y) this._send({ cmd: 'hud', hud_y: String(FIT_Y) });
+                w.pct = was; w.y = wasY;
                 this.cfg.mapHudPrev = w; this.save();
                 if (this.onSent) this.onSent(true);
                 this.note('map to HUD: another app\'s cluster is up (map was cluster ' + w.cluster + ', HUD ' + w.hud + ', size ' + was + ' %; now ' + (pct || was) + ' %)');
@@ -86,6 +91,7 @@ class MapHud {
             if (this.onSent) this.onSent(false);           // the HUD card leaves with the map, not after
             if (this._send({ cmd: 'cluster', on: String(prev.cluster) }) && this._send({ cmd: 'hud', on: String(prev.hud) })) {
                 if (prev.pct !== undefined) this._send({ cmd: 'hud', hud_width_pct: String(prev.pct) });
+                if (prev.y !== undefined) this._send({ cmd: 'hud', hud_y: String(prev.y) });
                 delete this.cfg.mapHudPrev; this.save();
                 this.note('map back: cluster ' + prev.cluster + ', HUD ' + prev.hud);
             }
