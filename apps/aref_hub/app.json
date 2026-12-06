@@ -1,0 +1,86 @@
+{
+  "id": "aref_hub",
+  "title": "Car Hub",
+  "description": "ETA Bar, HUD, Start Climate, Car Watch and Cabin Light in one app: each runs as it does on its own, with its own settings, but the head unit runs one app instead of five (each app costs ~60 MB on its own). Tap a tile to open one.",
+  "version": "0.1.0",
+  "vendor": "aref",
+  "loggingId": "OARD",
+  "mguAppStartType": "autostart",
+  "memoryKB": 327680,
+  "hub": [
+    "aref_eta",
+    "aref_hud",
+    "aref_startclimate",
+    "aref_carwatch",
+    "aref_ambient"
+  ],
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Car Hub",
+      "fullscreen": true,
+      "settingsTab": false,
+      "buttons": [
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [],
+  "signals": {},
+  "startWidget": {
+    "comment": "Home-screen widget (kit/runtime/homewidget.js): the big size is a 384 x 256 picture main.js draws, the small size two text lines.",
+    "name": "ETA",
+    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
+    "image": "BackgroundImage1",
+    "size": [
+      384,
+      256
+    ],
+    "safe": [
+      0.09,
+      0.1
+    ],
+    "cells": {
+      "ErrorInfo": [
+        false,
+        "Bool"
+      ],
+      "background": [
+        true,
+        "Bool"
+      ],
+      "Title": [
+        "",
+        "Text"
+      ],
+      "ProgressbarVisible": [
+        false,
+        "Bool"
+      ],
+      "Progress": [
+        0,
+        "Float"
+      ],
+      "TextRecordings": [
+        "",
+        "Text"
+      ],
+      "TextCam": [
+        "",
+        "Text"
+      ],
+      "TimeElapsed": [
+        "",
+        "Text"
+      ],
+      "TimeRemaining": [
+        "",
+        "Text"
+      ]
+    }
+  }
+}
