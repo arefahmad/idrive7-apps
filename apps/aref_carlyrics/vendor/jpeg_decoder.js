@@ -360,6 +360,19 @@ var JpegImage = (function jpegImage() {
     return offset - startOffset;
   }
 
+  function buildComponentDC(component) {
+    var lines = [], qt0 = component.quantizationTable[0];
+    for (var row = 0; row < component.blocksPerColumn; row++) {
+      var line = new Uint8Array(component.blocksPerLine), blocks = component.blocks[row];
+      for (var col = 0; col < component.blocksPerLine; col++) {
+        var b = blocks && blocks[col], v = b ? b[0] * qt0 / 8 + 128 : 128;
+        line[col] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+      lines.push(line);
+    }
+    return lines;
+  }
+
   function buildComponentData(frame, component) {
     var lines = [];
     var blocksPerLine = component.blocksPerLine;
@@ -864,15 +877,18 @@ var JpegImage = (function jpegImage() {
         }
       }
 
-      this.width = frame.samplesPerLine;
-      this.height = frame.scanLines;
+      // opts.dcOnly (aref, Dec 6): each 8x8 block's average only (its DC coefficient), no inverse DCT: the picture at
+      // 1/8 of its size, several times faster: a cover to show at once while the full one decodes
+      var dcOnly = !!this.opts.dcOnly;
+      this.width = dcOnly ? Math.ceil(frame.samplesPerLine / 8) : frame.samplesPerLine;
+      this.height = dcOnly ? Math.ceil(frame.scanLines / 8) : frame.scanLines;
       this.jfif = jfif;
       this.adobe = adobe;
       this.components = [];
       for (var i = 0; i < frame.componentsOrder.length; i++) {
         var component = frame.components[frame.componentsOrder[i]];
         this.components.push({
-          lines: buildComponentData(frame, component),
+          lines: dcOnly ? buildComponentDC(component) : buildComponentData(frame, component),
           scaleX: component.h / frame.maxH,
           scaleY: component.v / frame.maxV
         });
