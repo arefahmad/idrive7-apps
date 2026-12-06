@@ -332,10 +332,32 @@ function blurCover(px, n, r) {
 function drawBackdrop(px, n, shape, look) {
     const A = backdropMask(shape, Object.assign({}, DEF_LOOK, look));
     // Settings > Music backdrop blur (BMW's art behind its widget is soft, not a second sharp copy of the cover)
-    px = blurCover(px, n, Math.round(((look && look.blur) || 0) * n / 300));
-    const out = Buffer.alloc(BW * BH * 4);
+    const r = Math.round(((look && look.blur) || 0) * n / 300), k = (look && look.crop) || 1, out = Buffer.alloc(BW * BH * 4);
+    if (r >= 3) {
+        // (Dec 6) a blurred picture has no fine detail: blurred at a third of its size (each 3x3 averaged), a third of
+        // the radius, then read back smoothly (bilinear): ~1/9 of the work, the same soft look
+        const m = Math.floor(n / 3), sm = Buffer.alloc(m * m * 4);
+        for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) for (let c = 0; c < 3; c++) {
+            let t = 0; for (let yy = 0; yy < 3; yy++) for (let xx = 0; xx < 3; xx++) t += px[((y * 3 + yy) * n + x * 3 + xx) * 4 + c];
+            sm[(y * m + x) * 4 + c] = t / 9;
+        }
+        const b = blurCover(sm, m, Math.max(1, Math.round(r / 3)));
+        for (let y = 0; y < BH; y++) {
+            const fy = Math.min(m - 1.001, Math.max(0, (y + 0.5) * m * k / BH - 0.5)), y0 = fy | 0, wy = fy - y0;
+            for (let x = 0; x < BW; x++) {
+                const a = A[y * BW + x];
+                if (!a) continue;
+                const fx = Math.min(m - 1.001, Math.max(0, (x + 0.5) * m * k / BW - 0.5)), x0 = fx | 0, wx = fx - x0;
+                const i0 = (y0 * m + x0) * 4, i1 = i0 + 4, i2 = i0 + m * 4, i3 = i2 + 4, di = (y * BW + x) * 4;
+                for (let c = 0; c < 3; c++) out[di + c] = ((b[i0 + c] * (1 - wx) + b[i1 + c] * wx) * (1 - wy) + (b[i2 + c] * (1 - wx) + b[i3 + c] * wx) * wy) * 0.6;
+                out[di + 3] = a;
+            }
+        }
+        return out;
+    }
+    px = blurCover(px, n, r);
     for (let y = 0; y < BH; y++) {
-        const k = (look && look.crop) || 1, sy = Math.floor(y * n * k / BH) * n;   // crop as the small cover's
+        const sy = Math.floor(y * n * k / BH) * n;   // crop as the small cover's
         for (let x = 0; x < BW; x++) {
             const a = A[y * BW + x];
             if (!a) continue;
