@@ -351,6 +351,8 @@ class Artwork {
                     file = pick.f; st = fs.statSync(file);
                 }
                 if (st.mtime.getTime() < since) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
+                // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
+                if (this.opts.onCarFile) { try { this.opts.onCarFile(track, file); } catch (e) { /* the decode below */ } }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
                     // a soft cover first (Dec 6: each 8x8 block's average, ~2.3x faster to decode than the whole JPEG),

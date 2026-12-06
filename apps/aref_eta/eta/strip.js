@@ -167,7 +167,11 @@ class Strip {
                 if (!fast && (++tick % Math.round(POPUP_POLL_MS / FAST_POLL_MS)) !== 0) return;
                 if (this.cr && this.cr.status && (fast || this.shown || (this.wantsStatus && this.wantsStatus()) || (this.slot && this.slot.shown) || (this.design && this.design.shown) || this.pendingRoute || now < (this.hideUntil || 0) || this.foreign())) { try { this.cr.status(); } catch (e) { /* next */ } }
             }, FAST_POLL_MS);
-            cr.on('refused', (op, ref, reason) => { this.note('cluster: refused ' + op + ': ' + reason); this.state.reason = 'refused: ' + reason; });
+            cr.on('refused', (op, ref, reason) => {
+                this.note('cluster: refused ' + op + ': ' + reason); this.state.reason = 'refused: ' + reason;
+                // the cluster tool couldn't decode the cover file: the app draws covers itself again
+                if (op === 'jpeg' && this.slot) { this.slot.nativeOff = true; this.slot.nativeFor = null; this.slot.key = null; }
+            });
             cr.on('error', (e) => { this.state.client = 'error: ' + (e && e.message || e); });
             const r = this.rect();
             this.ref = cr.image({ target: 'panel', klass: 'content', z: 20, x: r.x, y: r.y, w: r.w, h: r.h, iw: IW, ih: IH,
