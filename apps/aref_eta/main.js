@@ -231,7 +231,8 @@ mgu.run({
                 const THICK = { thin: 3, medium: 6, thick: 9 };
                 strip.slot.setMusic({ size: SIZE[ctx.settings.get('music_cover_size')] || 140, bar: BAR[ctx.settings.get('music_bar')] || 180,
                     thick: THICK[ctx.settings.get('music_bar_thick')] || 3, time: ctx.settings.get('music_time') === 'above' ? 'above' : 'right',
-                    back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back') });
+                    back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back'),
+                    ends: ctx.settings.get('music_bar_ends') || 'round' });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
                 strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);
                 // how long a skip takes to show (measured from the car's first change event): the title, then the cover
