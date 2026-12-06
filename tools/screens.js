@@ -76,6 +76,30 @@ function walk(d) {
 }
 
 /* ---------- a stand-in for the kit's runtime (mgu.run) ---------- */
+/**
+ * BENCH=1: the JS time of an app's draw loop (what the car logs as "loop MAIN: N ms per frame in JS"), over BENCH_N
+ * frames 16 ms apart, per setting variant: avg, p95, and the recorder's words a frame (what goes to the renderer).
+ */
+async function bench(h, screen, name, variants) {
+    const N = Number(process.env.BENCH_N) || 600, out = {};
+    for (const v of (variants || [{ label: 'default' }])) {
+        Object.keys(v.set || {}).forEach((k) => h.ctx.settings.set(k, v.set[k]));
+        for (let k = 0; k < 30; k++) { later += 16; await h.loops[screen](); }      // warm up
+        const ms = [];
+        for (let k = 0; k < N; k++) {
+            later += 16;
+            const t = process.hrtime.bigint();
+            await h.loops[screen]();
+            ms.push(Number(process.hrtime.bigint() - t) / 1e6);
+        }
+        ms.sort((a, b) => a - b);
+        const avg = ms.reduce((a, b) => a + b, 0) / N;
+        out[v.label] = { avg: +avg.toFixed(3), p95: +ms[Math.floor(N * 0.95)].toFixed(3), max: +ms[N - 1].toFixed(3) };
+    }
+    const mem = process.memoryUsage();
+    console.log('BENCH ' + name + ' ' + JSON.stringify(out) + ' heapMB ' + (mem.heapUsed / 1048576).toFixed(1) + ' rssMB ' + (mem.rss / 1048576).toFixed(1));
+}
+
 function harness(id, opts) {
     const spec = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', id, 'app.json'), 'utf8'));
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), id + '-'));
@@ -111,7 +135,7 @@ function harness(id, opts) {
     Object.keys(require.cache).forEach((k) => { if (k.indexOf(appDir) === 0) delete require.cache[k]; });
     require(path.join(appDir, 'main.js'));
     return {
-        ctx, clicks,
+        ctx, clicks, loops,
         ready: () => Promise.resolve(ctx.started).then(() => new Promise((r) => setTimeout(r, 50))),
         async widget(file) {
             const cv = await widgetFn({ spawnId: 1, big: true, visible: true });
@@ -285,6 +309,8 @@ async function carLyrics() {
     await h.shot('MAIN', 'lyrics.png');           // the line lights up: a moment later
     later = 1000;
     await h.shot('MAIN', 'lyrics.png');
+    if (process.env.BENCH) await bench(h, 'MAIN', 'carlyrics');
+    if (process.env.HEAPSNAP) { if (global.gc) global.gc(); require('v8').writeHeapSnapshot(process.env.HEAPSNAP); console.log('heap snapshot ' + process.env.HEAPSNAP); }
     // the other layouts and looks (Settings): big cover beside the lyrics, glass and classic; bigger lyrics
     later = 1000;
     h.ctx.settings.set('arrangement', 'side');
