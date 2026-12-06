@@ -187,6 +187,7 @@ mgu.run({
             const covers = {};          // artwork ver -> { px, n } (150 px)
             let lastCover = null;
             let slotSoon = null;
+            const skip = { at: 0, title: null, covered: false };
             const coverFor = (t) => {
                 if (!artwork || !t || !t.title) return null;
                 const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover });   // cover: the car's own file
@@ -215,7 +216,7 @@ mgu.run({
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));
                     // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
-                    if (np.onChange) np.onChange(() => { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
+                    if (np.onChange) np.onChange(() => { if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
                     const net = http.client(ctx.dataDir);
                     artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers') });
                 }
@@ -230,7 +231,12 @@ mgu.run({
                     thick: THICK[ctx.settings.get('music_bar_thick')] || 3, time: ctx.settings.get('music_time') === 'above' ? 'above' : 'right',
                     back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back') });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
-                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
+                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);
+                // how long a skip takes to show (measured from the car's first change event): the title, then the cover
+                if (skip.at && c && c.music) {
+                    if (c.music.title !== skip.title) { skip.title = c.music.title; skip.covered = false; log.info('skip: title on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); }
+                    if (c.music.cover && !skip.covered) { skip.covered = true; log.info('skip: cover on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); skip.at = 0; }
+                }   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
             });
             setInterval(slotTick, 500);
             // (and when the cover comes in: artwork's ready callback, below)
