@@ -175,10 +175,12 @@ function drawBar(m, fonts, st) {
     const tt = Math.floor(left / 60) + ':' + (left % 60 < 10 ? '0' : '') + (left % 60), tw = cv.textWidth(tt, 20, M);
     // the time to the right stays inside the picture: the bar gives way (still centred)
     const f = Math.max(0, Math.min(1, m.pos / m.dur)), bw = Math.min(st.w, BAR_W - (st.time === 'right' ? 2 * (tw + 40) : 60));
-    const bx = Math.round((BAR_W - bw) / 2), th = st.h, by = BAR_Y - Math.floor(th / 2), r = th / 2;
+    // Settings > progress bar ends (Dec 6, Aref: BMW's are sharper): round (half the height), soft (a quarter), square
+    const bx = Math.round((BAR_W - bw) / 2), th = st.h, by = BAR_Y - Math.floor(th / 2);
+    const r = st.ends === 'square' ? 0 : st.ends === 'soft' ? Math.max(1, th / 4) : th / 2;
     // the soft black behind the bar is in the song's picture (draw(): sent once a song, not every second)
     cv.roundRect(bx, by, bw, th, r, [255, 255, 255, th > 4 ? 95 : 60]);
-    if (f > 0) cv.roundRect(bx, by, Math.max(th, bw * f), th, r, [255, 106, 0, 255]);
+    if (f > 0) cv.roundRect(bx, by, Math.max(st.ends === 'square' ? 2 : th, bw * f), th, r, [255, 106, 0, 255]);
     if (st.time === 'above') cv.text(tt, bx + bw, BAR_Y - 12, 20, WHITE, Object.assign({ align: 'right' }, M));
     else cv.text(tt, bx + bw + 10, BAR_Y + 6, 18, GRAY, M);
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
@@ -395,7 +397,7 @@ class Slot {
 
     /** Settings > cover size and bar length (px in the slot's picture). */
     setMusic(o) {
-        const m = Object.assign({ size: 140, bar: 180, thick: 3, time: 'right', back: false, textBack: false }, o);
+        const m = Object.assign({ size: 140, bar: 180, thick: 3, time: 'right', back: false, textBack: false, ends: 'round' }, o);
         if (JSON.stringify(m) !== JSON.stringify(this.music)) {
             this.music = m; this.key = null; this.barKey = null;
             if (this.bar) { try { const r = this.barRect(); this.cr.set(this.bar, { x: r.x, y: r.y, w: r.w, h: r.h }); } catch (e) { /* next */ } }
@@ -484,7 +486,7 @@ class Slot {
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
                 const bk = Math.floor(bm.pos / 1000) + '/' + bm.dur + '/' + JSON.stringify(this.music);
-                if (bk !== this.barKey) { this.barKey = bk; this.cr.pixels(this.bar, null, drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time })); }
+                if (bk !== this.barKey) { this.barKey = bk; this.cr.pixels(this.bar, null, drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends })); }
             }
             if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
             // the music's backdrop: uploaded once per cover (bg: { px, n } the large cover, from c.music.bg)

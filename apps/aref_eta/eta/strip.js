@@ -37,6 +37,7 @@ const GUIDANCE = ['1000200', '1000201', '1000210', '1000211', '1000300', '100030
 // A drive mode change is the earliest warning: in a mode where another app drew before, ETA Bar steps aside at once;
 // in a mode it hasn't seen yet (once any app has drawn), it waits MODE_GRACE_MS for the renderer to tell.
 const CLEAR_MS = 1500, MODE_GRACE_MS = 2500, FAST_MS = 4000, FAST_POLL_MS = 250, STATUS_STALE_MS = 10000;
+const GUIDE_GAP_MS = 15000;          // BMW's guidance spot cleared longer than this: not a notice
 const POPUP_POLL_MS = 700, POPUP_HOLD_MS = 1300, POPUP_MAX_MS = 60000, TOGGLE_HOLD_MS = 3000;   // a safety net: something up longer isn't a pop-up
 const DESIGN = require('./design');
 const SLOT = require('./slot');
@@ -307,11 +308,19 @@ class Strip {
             }
         });
         Object.keys(this.popSince).forEach((k) => { if (!seen[k]) delete this.popSince[k]; });
+        // BMW's own guidance in its cluster slot 0x102 (content 0x1000313 during a route) taken away for a few seconds:
+        // the KOMBI clears that spot for a notice of its own (Dec 6, heated steering: 0x102 gone 19:28:16-19:28:23,
+        // nothing in the pop-up slots). Stepped aside while it's gone, at most GUIDE_GAP_MS
+        const guideNow = /slot 0x102 status \d+:[^\n]*0x0*10003[0-9a-f]{2} class \d+ map 1/i.test(text);
+        if (this.guideWas && !guideNow) { this.guideGoneAt = now; this.note('BMW cleared its guidance spot (a notice): the ETA steps aside'); }
+        if (guideNow) this.guideGoneAt = 0;
+        if (!guideNow && this.guideGoneAt && now - this.guideGoneAt < GUIDE_GAP_MS && this.pendingRoute) pop = pop || 'guidance gone';
+        this.guideWas = guideNow;
         // every change of what BMW shows in its own slots, for finding a pop-up that isn't caught
         const s2 = sig.sort().join(' ');
         if (s2 !== this.slotSig) { this.slotSig = s2; this.note('slots: ' + (s2 || 'none of BMW\'s')); }
         if (pop) {
-            if (!(now < (this.hideUntil || 0))) this.note('BMW pop-up in slot ' + pop + ': the ETA steps aside');
+            if (!(now < (this.hideUntil || 0)) && pop !== 'guidance gone') this.note('BMW pop-up in slot ' + pop + ': the ETA steps aside');
             // a toggle pop-up (0x200: heated steering and such) is in the slot ~0.5 s but on the cluster ~3 s
             this.hideFor(/^0x200 /.test(pop) ? TOGGLE_HOLD_MS : POPUP_HOLD_MS);
         }
