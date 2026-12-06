@@ -186,11 +186,13 @@ mgu.run({
             const slotKind = () => ctx.settings.get('second_slot') || 'off';
             const covers = {};          // artwork ver -> { px, n } (150 px)
             let lastCover = null;
+            let slotSoon = null;
             const coverFor = (t) => {
                 if (!artwork || !t || !t.title) return null;
                 const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover });   // cover: the car's own file
                 // not ready yet: no cover and no backdrop (never the last song's), so the two always match
-                if (e.state !== 'ready') return (lastCover = null);
+                // (while it loads, looked at again every 100 ms, so the cover shows the moment it's decoded)
+                if (e.state !== 'ready') { if (e.state === 'loading') { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 100); } return (lastCover = null); }
                 if (!covers[e.ver]) {
                     Object.keys(covers).forEach((k) => delete covers[k]);
                     // the small cover, and a 300 px one for the backdrop (the same object while the song plays)
@@ -212,6 +214,8 @@ mgu.run({
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));
+                    // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
+                    if (np.onChange) np.onChange(() => { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
                     const net = http.client(ctx.dataDir);
                     artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers') });
                 }
@@ -229,6 +233,7 @@ mgu.run({
                 strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
             });
             setInterval(slotTick, 500);
+            // (and when the cover comes in: artwork's ready callback, below)
             ui.onClick('BTN_TARGET', guard('target', () => {
                 strip.moving = !strip.moving ? 'slot' : strip.moving === 'slot' ? 'backdrop' : null;
                 const L = { slot: 'Moving: 2nd slot', backdrop: 'Moving: music backdrop' };

@@ -337,7 +337,8 @@ class Artwork {
         // the car reuses a few file names (cover_..._3.jpg): right after a skip the name can still hold the last song's
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
         const since = (this.want && this.want.k === Artwork.key(track) ? this.want.since : Date.now()) - 1500;
-        for (let i = 0; i < 8; i++) {
+        // checked every 100 ms (was 300: the cover showed up to 0.3 s after the car wrote it), still ~2.4 s in all
+        for (let i = 0; i < 24; i++) {
             try {
                 let file = track.cover, st = null;
                 try { st = fs.statSync(file); } catch (e) {
@@ -349,7 +350,7 @@ class Artwork {
                     if (!pick) throw e;
                     file = pick.f; st = fs.statSync(file);
                 }
-                if (st.mtime.getTime() < since) { if (i === 7) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
+                if (st.mtime.getTime() < since) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
                     const v = this.fromJpeg(buf, f);
@@ -358,8 +359,8 @@ class Artwork {
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
                 }
-            } catch (e) { if (i === 7 && e.code !== 'STALE') this.log.info('artwork: the car\'s file ' + (e.code || e.message)); }
-            await new Promise((ok) => setTimeout(ok, 300));
+            } catch (e) { if (i === 23 && e.code !== 'STALE') this.log.info('artwork: the car\'s file ' + (e.code || e.message)); }
+            await new Promise((ok) => setTimeout(ok, 100));
         }
         return null;
     }

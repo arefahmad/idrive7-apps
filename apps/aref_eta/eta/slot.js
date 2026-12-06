@@ -22,7 +22,7 @@ const SW = 420, SH = 420;   // room around the cover and names for a soft patch'
 // from Aref's Nov 16 photo: centre x ~1420, y ~292, about 365 x 250 cluster px)
 const DEF = { x: 1465, y: 340, scale: 1 };           // (Nov 16: moved toward the gauge's middle, Aref's photo)
 const SLOTS = ['off', 'engine', 'temps', 'g', 'clock', 'music'];
-const MIN_MS = 500;
+const MIN_MS = 150;              // (500 held the cover's redraw back up to half a second after the title's)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
 const cToF = (c) => (typeof c === 'number' ? Math.round(c * 9 / 5 + 32) : null);
@@ -303,16 +303,23 @@ function backdropMask(shape, L) {
 /** The cover softened: a box blur of radius r (px of its n x n), three passes each way (close to a gaussian). */
 function blurCover(px, n, r) {
     if (!(r > 0)) return px;
-    let a = new Float32Array(n * n * 3), b = new Float32Array(n * n * 3);
+    // (Dec 6: the same box blur and arithmetic as before, without a closure per pixel: ~10x faster, the same pixels)
+    const a = new Float32Array(n * n * 3), b = new Float32Array(n * n * 3), w = 2 * r + 1, last = n - 1;
     for (let i = 0, j = 0; i < n * n; i++, j += 3) { a[j] = px[i * 4]; a[j + 1] = px[i * 4 + 1]; a[j + 2] = px[i * 4 + 2]; }
+    // one pass along rows (step 3) or columns (step 3n), for each line and channel
     const pass = (src, dst, horiz) => {
-        for (let l = 0; l < n; l++) for (let c = 0; c < 3; c++) {
-            const at = (i) => ((horiz ? l * n + i : i * n + l) * 3) + c;
-            let sum = 0;
-            for (let i = -r; i <= r; i++) sum += src[at(Math.max(0, Math.min(n - 1, i)))];
-            for (let i = 0; i < n; i++) {
-                dst[at(i)] = sum / (2 * r + 1);
-                sum += src[at(Math.min(n - 1, i + r + 1))] - src[at(Math.max(0, i - r))];
+        const step = horiz ? 3 : 3 * n;
+        for (let l = 0; l < n; l++) {
+            const base0 = horiz ? l * n * 3 : l * 3;
+            for (let c = 0; c < 3; c++) {
+                const base = base0 + c;
+                let sum = 0;
+                for (let i = -r; i <= r; i++) sum += src[base + (i < 0 ? 0 : i > last ? last : i) * step];
+                for (let i = 0; i < n; i++) {
+                    dst[base + i * step] = sum / w;
+                    const add = i + r + 1, sub = i - r;
+                    sum += src[base + (add > last ? last : add) * step] - src[base + (sub < 0 ? 0 : sub) * step];
+                }
             }
         }
     };
