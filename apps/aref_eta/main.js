@@ -293,6 +293,7 @@ mgu.run({
             });
             setInterval(hudTick, 250);
             strip.onHudMap = () => hudTick();
+            strip.onSlotStatus = () => slotTick();     // a new backdrop written: it and its cover fade in now
             // the map sent to the HUD: the renderer's status read every 250 ms for 4 s, so the card appears with it; sent
             // back: the card goes at once
             mapHud.onSent = (toHud) => { strip.fastUntil = Date.now() + 4000; if (!toHud) { strip.mapOnHud = false; if (hudCard) hudCard.hide(); } };

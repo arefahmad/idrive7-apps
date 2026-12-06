@@ -183,6 +183,8 @@ class Strip {
                 sampling: 'bilinear', fps: 2, visible: false });
             this._ensureIsland();      // only with the island preset: its four layers take the renderer's memory too
             this.slot = new SLOT.Slot(cr, this.fonts, this.note, this.cfg.slot3, this.cfg.bgFit);
+            // a new backdrop on its way: the status read every 250 ms for 3 s, so it shows the moment it's written
+            this.slot.onWaitWrite = () => { this.fastUntil = Math.max(this.fastUntil || 0, Date.now() + 3000); };
             this.slot.create();
             this.design = new DESIGN.Design(cr, this.ctx.dataDir, this.note);     // Cluster Studio's whole-cluster picture, under all of it
             // (its 1920 x 720 layer is made only when a design is there: design.js)
@@ -280,6 +282,15 @@ class Strip {
 
     _onStatus(text) {
         this._foreignFrom(text);
+        // how many writes of each of our panel image layers have landed (by z: the music backdrop is z 21), so a new
+        // picture shows only once it's on the cluster (Slot: no last song's backdrop for half a second)
+        const lw = {}, lines = text.split('\n');
+        for (let i = 0; i < lines.length - 1; i++) {
+            const m = /^layer \d+ image of aref_eta on panel, \w+ z (-?\d+)/.exec(lines[i]), w = m && /^\s+(\d+) writes,/.exec(lines[i + 1]);
+            if (w) lw[m[1]] = Number(w[1]);
+        }
+        this.layerWrites = lw;
+        if (this.slot) { this.slot.writesNow = lw; if (this.slot.bgWait && this.onSlotStatus) { try { this.onSlotStatus(); } catch (e) { /* */ } } }
         // Maps on cluster's map shown on the HUD (the HUD card comes and goes with it)
         this.mapOnHud = /^layer \d+ \w+ of waze-on-cluster\S* on hud, [^\n]*: shown/m.test(text);
         this.mapOnHudAt = Date.now();
