@@ -250,7 +250,9 @@ mgu.run({
             strip.onYield = () => { onRoute(); slotTick(); designTick(); };
             // Maps on cluster to the HUD while another app's cluster theme is up, back after (maphud.js)
             const mapHud = new (require('./maphud').MapHud)(ctx, strip.cfg, () => strip.save(), note2);
-            strip.wantsStatus = () => mapHud.enabled() || !!strip.cfg.mapHudPrev;
+            // the renderer's whole status every 0.7 s only while it can matter for the HUD map: the map is on the HUD, or the
+            // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
+            strip.wantsStatus = () => !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
             const mapTick = () => mapHud.tick(!!strip.foreignOn && Date.now() - (strip.foreignReadAt || 0) < 10000, strip.mode, strip.cfg.themeModes);
             setInterval(guard('maphud', mapTick), 1000);
             // the song and the ETA on the HUD while the map is there (hudcard.js; Aref, Dec 4): shown once the renderer
