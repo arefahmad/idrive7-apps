@@ -308,8 +308,8 @@ class Artwork {
         const car = await this._fromCar(track, f);
         if (car) return car;
         // the homelab's pack keeps covers by title and artist only (no album): that file too
-        if (f && !fs.existsSync(f) && fAlt && fs.existsSync(fAlt)) { try { const v = this.fromJpeg(fs.readFileSync(fAlt), f); v.src = 'disk'; this.log.info('artwork: from the pack in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* unreadable */ } }
-        if (f) { try { const buf = fs.readFileSync(f); const v = this.fromJpeg(buf, f); v.src = 'disk'; this.log.info('artwork: from disk in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* not cached */ } }
+        if (f && !fs.existsSync(f) && fAlt && fs.existsSync(fAlt)) { try { const buf = fs.readFileSync(fAlt); await this._quick(track, buf, 'disk'); const v = this.fromJpeg(buf, f); v.src = 'disk'; this.log.info('artwork: from the pack in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* unreadable */ } }
+        if (f) { try { const buf = fs.readFileSync(f); await this._quick(track, buf, 'disk'); const v = this.fromJpeg(buf, f); v.src = 'disk'; this.log.info('artwork: from disk in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* not cached */ } }
         const term = [LyricsLib.baseTitle(track.title), String(track.artist || '').split(/,|&/)[0]].join(' ');
         const q = querystring.stringify({ term: term, media: 'music', entity: 'song', limit: 10 });
         const r = await this.request('GET', 'itunes.apple.com', '/search?' + q, { Accept: 'application/json' });
@@ -331,6 +331,7 @@ class Artwork {
         const t1 = Date.now(), u = url.parse(sized(best.artworkUrl100, this.opts.px));
         const img = await this.request('GET', u.hostname, u.path, {});
         if (img.status !== 200) throw new Error('artwork HTTP ' + img.status);
+        await this._quick(track, img.body, 'itunes');
         const t2 = Date.now(), v = this.fromJpeg(img.body, f);
         v.src = 'itunes';
         if (f) this._save(f, img.body);
@@ -453,6 +454,19 @@ class Artwork {
     }
 
     /** The entry made from JPEG bytes (also for tests); f: the song's cover file, to keep the decoded pixels beside. */
+    /** The soft cover shown at once while the full decode runs (any source: the disk, the pack, iTunes; Dec 6). */
+    async _quick(track, buf, src) {
+        if (this.opts.quick === false) return;
+        const k = Artwork.key(track), cur = this.cache.get(k);
+        if (cur && cur.state === 'ready') return;
+        try {
+            const q = this.quickFromJpeg(buf);
+            q.src = src; q.soft = true;
+            this._put(k, q);
+            await new Promise((ok) => setTimeout(ok, 40));      // (the app draws it before the full decode)
+        } catch (e) { /* the full decode */ }
+    }
+
     /** A soft cover from the JPEG's block averages (1/8 of its size), scaled up smoothly: shown while the full decode runs. */
     quickFromJpeg(buf) {
         const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });

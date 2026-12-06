@@ -53,7 +53,7 @@ const IFACES = [
 // pixel picture ids (record.setImage): two sets, so the last song's pictures stay while the new ones fade in over them
 const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }];   // blobs: 4 ids from blob
 const ids = (a) => (a && a.ids) || SLOTS[0];
-const ART_FADE_MS = 650;          // a new song's cover and background fade in over the last one's
+const ART_FADE_MS = 280;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
 const LYR_IN_MS = 500;
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
