@@ -353,6 +353,18 @@ class Artwork {
                 if (st.mtime.getTime() < since) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
+                    // a soft cover first (Dec 6: each 8x8 block's average, ~2.3x faster to decode than the whole JPEG),
+                    // shown at once; the sharp one replaces it a moment later, as BMW's widget shows its cover in ~1 s
+                    const k = Artwork.key(track), cur = this.cache.get(k);
+                    if (this.opts.quick !== false && !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft)) {
+                        try {
+                            const q = this.quickFromJpeg(buf);
+                            q.src = 'car'; q.soft = true; q.carPath = track.cover; q.carMtime = st.mtime.getTime();
+                            this._put(k, q);
+                            this.log.info('artwork: quick cover from the car in ' + (Date.now() - t0) + ' ms');
+                            await new Promise((ok) => setTimeout(ok, 40));      // (the app draws it before the full decode)
+                        } catch (e) { /* the full decode below */ }
+                    }
                     const v = this.fromJpeg(buf, f);
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime();
                     if (f) this._save(f, buf);
@@ -410,6 +422,13 @@ class Artwork {
     }
 
     /** The entry made from JPEG bytes (also for tests); f: the song's cover file, to keep the decoded pixels beside. */
+    /** A soft cover from the JPEG's block averages (1/8 of its size), scaled up smoothly: shown while the full decode runs. */
+    quickFromJpeg(buf) {
+        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
+        const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
+        return this.fromPixels(sq.px, sq.avg);
+    }
+
     fromJpeg(buf, f) {
         const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
         const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
