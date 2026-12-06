@@ -23,6 +23,7 @@ const SW = 420, SH = 420;   // room around the cover and names for a soft patch'
 const DEF = { x: 1465, y: 340, scale: 1 };           // (Nov 16: moved toward the gauge's middle, Aref's photo)
 const SLOTS = ['off', 'engine', 'temps', 'g', 'clock', 'music'];
 const MIN_MS = 150;
+const NATIVE_LEAD_MS = 120;        // a native backdrop's fade starts after the tool decoded and wrote it
 const BG_WAIT_MS = 3000;           // a new backdrop shown after this long even if no write count came              // (500 held the cover's redraw back up to half a second after the title's)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
@@ -463,8 +464,40 @@ class Slot {
         }
         if (!this.cr.jpeg(this.coverRef, file, { crop: this.look.crop || 1, radius: 14 })) return false;
         this.nativeFor = title; this.key = null;
-        this.note('slot: cover from the car file natively (' + require('path').basename(file) + ')');
+        const bgNative = this._nativeBg(title, file);
+        this.note('slot: cover' + (bgNative ? ' and backdrop' : '') + ' from the car file natively (' + require('path').basename(file) + ')');
         return true;
+    }
+
+    /** The backdrop's key: its file, shape and look (a new shape or look makes it again from the same file). */
+    _nbKey(file) { return 'car:' + file + '|' + this.shape + '|' + JSON.stringify(this.look); }
+
+    /**
+     * The backdrop made by the cluster tool from the same car file (its jpeg op with blur, dim and mask; Cluster Render
+     * 0.9.2): no decode, blur or 360 KB upload here, so it lands with its cover (Dec 6, Aref: "BMW can do this in an
+     * instant"). The shape's alpha goes once as an r8 asset. False where the tool can't: the JavaScript backdrop then.
+     */
+    _nativeBg(title, file) {
+        if (!this.cr || !this.cr.jpegBackdrops || !this.bg || this.shape === 'off' || this.nativeOff) return false;
+        try {
+            const mk = this.shape + JSON.stringify(Object.assign({}, this.look, { blur: 0, crop: 1 }));
+            if (!this.maskRef) { this.maskRef = this.cr.asset({ target: 'panel', format: 'r8', w: BW, h: BH }); this.maskSent = null; }
+            if (!this.maskRef) return false;
+            if (this.maskSent !== mk) {
+                const A = backdropMask(this.shape, this.look);
+                if (!this.cr.pixels(this.maskRef, null, Buffer.from(A.buffer, A.byteOffset, A.length))) return false;
+                this.maskSent = mk;
+            }
+            const k = this.look.crop || 1;
+            const same = this.bgTitle === title && this.bgShown && !this.bgWait;   // the same song's (JS) backdrop up: written over in place
+            if (!same && this.bgShown) this._bgDim();
+            if (!this.cr.jpeg(this.bg, file, { crop: k, blur: Math.round((this.look.blur || 0) / k), dim: 0.6, mask: this.maskRef })) return false;
+            this.nativeBgFor = title; this.nativeBgFile = file; this.bgCover = this._nbKey(file); this.bgTitle = title;
+            this.bgWait = null;
+            // (the fade starts once the tool has had time to decode and write it: ~40 ms decode, ~70 ms upload)
+            if (!same) { this.bgShown = false; this.bgPending = true; this.fadeLead = NATIVE_LEAD_MS; }
+            return true;
+        } catch (e) { this.note('slot: native backdrop: ' + e.message); return false; }
     }
 
     rect() {
@@ -516,7 +549,10 @@ class Slot {
             if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
             // the music's backdrop: uploaded once per cover (bg: { px, n } the large cover, from c.music.bg)
             const music = show && c && c.music && this.shape !== 'off';
-            const bg = music && c.music.bg ? c.music.bg : null;
+            // the cluster tool's own backdrop for this song (_nativeBg): the JavaScript one isn't made
+            const nativeBg = !!(music && this.nativeBgFor && this.nativeBgFor === c.music.title);
+            if (nativeBg && this.bgCover !== this._nbKey(this.nativeBgFile)) this._nativeBg(this.nativeBgFor, this.nativeBgFile);   // a new shape or look
+            const bg = music && !nativeBg && c.music.bg ? c.music.bg : null;
             // a new song: the last backdrop stays until its cover is ready (no gap), then they cross-fade
             if (this.bg && bg && bg !== this.bgCover) {
                 this.bgCover = bg; this.bgTitle = c.music.title;
@@ -538,8 +574,8 @@ class Slot {
             }
             // with its cover only (never another song's backdrop under this song's names): it fades out while the next
             // cover loads and fades in with it, instead of blinking off and on
-            const bgShow = !!bg;
-            if (this.bg && !this.bgWait && (bgShow !== this.bgShown || (bgShow && this.bgPending))) { this.bgShown = bgShow; this.bgPending = false; this._bgFade(bgShow); }
+            const bgShow = !!bg || nativeBg;
+            if (this.bg && !this.bgWait && (bgShow !== this.bgShown || (bgShow && this.bgPending))) { this.bgShown = bgShow; this.bgPending = false; this._bgFade(bgShow, this.fadeLead || 0); }
             // ... and only once this song's backdrop is ready too: cover and backdrop come in together, with the same fade
             // (Dec 6, Aref: the cover came first and the backdrop half a second later: it looked chopped)
             const bgReady = this.shape === 'off' || !this.bg || (c && c.music && this.bgTitle === c.music.title && !this.bgWait);
@@ -547,8 +583,9 @@ class Slot {
             if (nat && c.music.nativeCover !== true) this.key = null;      // (the picture leaves its cover out at the next draw)
             if (this.coverRef && nat !== !!this.coverShown) {
                 this.coverShown = nat;
-                if (nat) this._fadeIn(this.coverRef); else this.cr.set(this.coverRef, { visible: false });
+                if (nat) this._fadeIn(this.coverRef, this.fadeLead || 0); else this.cr.set(this.coverRef, { visible: false });
             }
+            if (this.coverShown || !this.coverRef) this.fadeLead = 0;
         } catch (e) { this.note('slot: ' + e.message); }
     }
 
@@ -560,21 +597,21 @@ class Slot {
     }
 
     /** A layer in with the backdrop's own steps (the cover with its backdrop). */
-    _fadeIn(ref) {
+    _fadeIn(ref, lead) {
         const steps = [0.2, 0.45, 0.7, 0.9, 1];
         this.cr.set(ref, { opacity: 0, visible: true });
-        steps.forEach((o, i) => setTimeout(() => { try { this.cr.set(ref, { opacity: o }); } catch (e) { /* gone */ } }, 80 * (i + 1)));
+        steps.forEach((o, i) => setTimeout(() => { try { this.cr.set(ref, { opacity: o }); } catch (e) { /* gone */ } }, (lead || 0) + 80 * (i + 1)));
     }
 
     /** The backdrop fades in (on) or out (off) over ~0.4 s in opacity steps (an image layer's opacity is set, not animated). */
-    _bgFade(on) {
+    _bgFade(on, lead) {
         (this.bgTimers || []).forEach(clearTimeout);
         this.bgTimers = [];
         const at = (ms, fn) => this.bgTimers.push(setTimeout(() => { try { fn(); } catch (e) { /* next */ } }, ms));
         const steps = [0.2, 0.45, 0.7, 0.9, 1];
         if (on) {
             this.cr.set(this.bg, { opacity: 0, visible: true });
-            steps.forEach((o, i) => at(80 * (i + 1), () => this.cr.set(this.bg, { opacity: o })));
+            steps.forEach((o, i) => at((lead || 0) + 80 * (i + 1), () => this.cr.set(this.bg, { opacity: o })));
         } else {
             [0.75, 0.5, 0.28, 0.1].forEach((o, i) => at(80 * i, () => this.cr.set(this.bg, { opacity: o })));
             at(320, () => this.cr.set(this.bg, { visible: false, opacity: 0 }));
