@@ -174,6 +174,7 @@ class Strip {
             });
             cr.on('error', (e) => { this.state.client = 'error: ' + (e && e.message || e); });
             const r = this.rect();
+            this.sentOnce = false; this.sentBox = null;   // a new layer: its first picture goes whole
             this.ref = cr.image({ target: 'panel', klass: 'content', z: 20, x: r.x, y: r.y, w: r.w, h: r.h, iw: IW, ih: IH,
                 sampling: 'bilinear', fps: 2, visible: false });
             // a blurred copy under it: the strip arrives and leaves blurred, squeezing and widening (springIn / springOut)
@@ -365,6 +366,29 @@ class Strip {
         if (show !== !!this.hudShown) { this.hudShown = show; this.cr.set(this.hudRef, { visible: show }); this.note('ETA on the HUD: ' + (show ? 'shown' : 'hidden')); }
     }
 
+    /**
+     * The strip's picture to the cluster: only the rows and columns that hold something now or held something last
+     * time (Dec 6: the card is ~a third of the 800 x 112 picture, and a whole 358 KB upload waited behind the map's
+     * video: 1 show in 10 took over 1.6 s). The client keeps the whole picture, so a reconnect still sends all of it.
+     */
+    _sendStrip() {
+        const px = this.pixels;
+        let x0 = IW, y0 = IH, x1 = -1, y1 = -1;
+        for (let y = 0; y < IH; y++) {
+            const row = y * IW * 4;
+            for (let x = 0; x < IW; x++) if (px[row + x * 4 + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        const now = x1 >= 0 ? { x0: x0, y0: y0, x1: x1, y1: y1 } : null, was = this.sentBox;
+        const box = now && was ? { x0: Math.min(now.x0, was.x0), y0: Math.min(now.y0, was.y0), x1: Math.max(now.x1, was.x1), y1: Math.max(now.y1, was.y1) } : now || was;
+        this.sentBox = now;
+        if (!box || !this.sentOnce) { this.sentOnce = true; return this.cr.pixels(this.ref, null, px); }   // the first: whole
+        const w = box.x1 - box.x0 + 1, h = box.y1 - box.y0 + 1, out = Buffer.alloc(w * h * 4);
+        for (let y = 0; y < h; y++) px.copy ? px.copy(out, y * w * 4, ((box.y0 + y) * IW + box.x0) * 4, ((box.y0 + y) * IW + box.x0 + w) * 4)
+            : out.set(px.subarray(((box.y0 + y) * IW + box.x0) * 4, ((box.y0 + y) * IW + box.x0 + w) * 4), y * w * 4);
+        this.sentBytes = (this.sentBytes || 0) + out.length;
+        return this.cr.pixels(this.ref, [{ x: box.x0, y: box.y0, w: w, h: h }], out);
+    }
+
     /** The island's layers, made the first time the island preset is on (not at all with the bottom strip). */
     _ensureIsland() {
         if (this.island || !this.cr || this.style.preset !== 'island') return;
@@ -390,7 +414,7 @@ class Strip {
                 this.text = key;
                 this.image = LOOK.render(p, this.style, this.fonts);      // also the app screen's preview
                 this.pixels = this.image.data;
-                if (this.cr && this.ref) this.cr.pixels(this.ref, null, this.pixels);
+                if (this.cr && this.ref) this._sendStrip();
             }
             if (!this.cr || !this.ref) return;
             // (the ETA alone on the HUD gave way to hudcard.js: the song and the ETA together, in step with the map)
@@ -473,7 +497,7 @@ class Strip {
             const st = this.style.street !== false && route && road ? road : null;
             if (st !== this.streetText && this.cr && this.ref) {
                 this.streetText = st;
-                if (st) { this.pixels = LOOK.street(st, this.fonts).data; this.cr.pixels(this.ref, null, this.pixels); this.text = null; }
+                if (st) { this.pixels = LOOK.street(st, this.fonts).data; this._sendStrip(); this.text = null; }
             }
             const wantStreet = !!(this.cfg.on && st);
             if (wantStreet !== this.shown && this.cr && this.ref) {
