@@ -22,7 +22,8 @@ const SW = 420, SH = 420;   // room around the cover and names for a soft patch'
 // from Aref's Nov 16 photo: centre x ~1420, y ~292, about 365 x 250 cluster px)
 const DEF = { x: 1465, y: 340, scale: 1 };           // (Nov 16: moved toward the gauge's middle, Aref's photo)
 const SLOTS = ['off', 'engine', 'temps', 'g', 'clock', 'music'];
-const MIN_MS = 150;              // (500 held the cover's redraw back up to half a second after the title's)
+const MIN_MS = 150;
+const BG_WAIT_MS = 3000;           // a new backdrop shown after this long even if no write count came              // (500 held the cover's redraw back up to half a second after the title's)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
 const cToF = (c) => (typeof c === 'number' ? Math.round(c * 9 / 5 + 32) : null);
@@ -494,7 +495,7 @@ class Slot {
             if (show) {
                 // (the picture leaves the cover out only once the native one can show: with its backdrop ready)
                 if (c.music) c.music.nativeCover = !!(this.coverRef && this.nativeFor && this.nativeFor === c.music.title &&
-                    (this.shape === 'off' || !this.bg || this.bgTitle === c.music.title || (c.music.bg && this.bgCover === c.music.bg)));
+                    (this.shape === 'off' || !this.bg || ((this.bgTitle === c.music.title || (c.music.bg && this.bgCover === c.music.bg)) && !this.bgWait)));
                 if (c.music) { c.music.crop = this.look.crop || 1; c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
                 const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' ? (v ? k : null) : k === 'pos' ? undefined : v));
                 const now = Date.now();
@@ -506,14 +507,6 @@ class Slot {
             }
             if (show !== this.shown) { this.shown = show; this.cr.set(this.ref, { visible: show }); this.note('slot: ' + (show ? 'show' : 'hide')); }
             // the natively drawn cover: shown with the slot, only for the song it was made for
-            // ... and only once this song's backdrop is ready too: cover and backdrop come in together, with the same fade
-            // (Dec 6, Aref: the cover came first and the backdrop half a second later: it looked chopped)
-            const bgReady = this.shape === 'off' || !this.bg || (c && c.music && this.bgTitle === c.music.title);
-            const nat = !!(show && c && c.music && c.music.nativeCover && bgReady);
-            if (this.coverRef && nat !== !!this.coverShown) {
-                this.coverShown = nat;
-                if (nat) this._fadeIn(this.coverRef); else this.cr.set(this.coverRef, { visible: false });
-            }
             // the progress bar: its own small picture, at most once a second
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
@@ -527,14 +520,43 @@ class Slot {
             // a new song: the last backdrop stays until its cover is ready (no gap), then they cross-fade
             if (this.bg && bg && bg !== this.bgCover) {
                 this.bgCover = bg; this.bgTitle = c.music.title;
+                // the last song's backdrop out at once, kept 'shown' at opacity 0 so the cluster writes the new one into it;
+                // shown again only once the cluster counts that write (writesNow from the status), else after BG_WAIT_MS
+                // (Dec 6, Aref: the backdrop showed the last song's picture for half a second, then flipped)
+                if (this.bgShown) this._bgDim();
+                this.bgWait = { from: this.writesNow && this.writesNow['21'] !== undefined ? this.writesNow['21'] : null, at: Date.now() };
                 this.cr.pixels(this.bg, null, drawBackdrop(bg.px, bg.n, this.shape, this.look));
-                this.bgPending = true;              // (shown below, fading in)
+                if (this.onWaitWrite) { try { this.onWaitWrite(); } catch (e) { /* */ } }
+                this.bgPending = true;              // (shown below, fading in, once written)
+            }
+            if (this.bgWait) {
+                const w = this.writesNow && this.writesNow['21'];
+                if ((this.bgWait.from !== null && w !== undefined && w > this.bgWait.from) || Date.now() - this.bgWait.at > BG_WAIT_MS) {
+                    this.note('slot: backdrop on the cluster ' + (Date.now() - this.bgWait.at) + ' ms after it was sent' + (Date.now() - this.bgWait.at > BG_WAIT_MS ? ' (no write count seen)' : ''));
+                    this.bgWait = null; this.bgShown = false;     // (so the fade in below runs)
+                }
             }
             // with its cover only (never another song's backdrop under this song's names): it fades out while the next
             // cover loads and fades in with it, instead of blinking off and on
             const bgShow = !!bg;
-            if (this.bg && (bgShow !== this.bgShown || (bgShow && this.bgPending))) { this.bgShown = bgShow; this.bgPending = false; this._bgFade(bgShow); }
+            if (this.bg && !this.bgWait && (bgShow !== this.bgShown || (bgShow && this.bgPending))) { this.bgShown = bgShow; this.bgPending = false; this._bgFade(bgShow); }
+            // ... and only once this song's backdrop is ready too: cover and backdrop come in together, with the same fade
+            // (Dec 6, Aref: the cover came first and the backdrop half a second later: it looked chopped)
+            const bgReady = this.shape === 'off' || !this.bg || (c && c.music && this.bgTitle === c.music.title && !this.bgWait);
+            const nat = !!(show && c && c.music && this.coverRef && this.nativeFor === c.music.title && bgReady);
+            if (nat && c.music.nativeCover !== true) this.key = null;      // (the picture leaves its cover out at the next draw)
+            if (this.coverRef && nat !== !!this.coverShown) {
+                this.coverShown = nat;
+                if (nat) this._fadeIn(this.coverRef); else this.cr.set(this.coverRef, { visible: false });
+            }
         } catch (e) { this.note('slot: ' + e.message); }
+    }
+
+    /** The backdrop to opacity 0 at once, still shown (the cluster keeps writing into it). */
+    _bgDim() {
+        (this.bgTimers || []).forEach(clearTimeout);
+        this.bgTimers = [];
+        try { this.cr.set(this.bg, { opacity: 0 }); } catch (e) { /* */ }
     }
 
     /** A layer in with the backdrop's own steps (the cover with its backdrop). */
