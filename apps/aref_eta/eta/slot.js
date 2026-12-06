@@ -468,7 +468,9 @@ class Slot {
         try {
             const show = !!(want && c);
             if (show) {
-                if (c.music) c.music.nativeCover = !!(this.coverRef && this.nativeFor && this.nativeFor === c.music.title);
+                // (the picture leaves the cover out only once the native one can show: with its backdrop ready)
+                if (c.music) c.music.nativeCover = !!(this.coverRef && this.nativeFor && this.nativeFor === c.music.title &&
+                    (this.shape === 'off' || !this.bg || this.bgTitle === c.music.title || (c.music.bg && this.bgCover === c.music.bg)));
                 if (c.music) { c.music.crop = this.look.crop || 1; c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
                 const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' ? (v ? k : null) : k === 'pos' ? undefined : v));
                 const now = Date.now();
@@ -480,8 +482,14 @@ class Slot {
             }
             if (show !== this.shown) { this.shown = show; this.cr.set(this.ref, { visible: show }); this.note('slot: ' + (show ? 'show' : 'hide')); }
             // the natively drawn cover: shown with the slot, only for the song it was made for
-            const nat = !!(show && c && c.music && c.music.nativeCover);
-            if (this.coverRef && nat !== !!this.coverShown) { this.coverShown = nat; this.cr.set(this.coverRef, { visible: nat }); }
+            // ... and only once this song's backdrop is ready too: cover and backdrop come in together, with the same fade
+            // (Dec 6, Aref: the cover came first and the backdrop half a second later: it looked chopped)
+            const bgReady = this.shape === 'off' || !this.bg || (c && c.music && this.bgTitle === c.music.title);
+            const nat = !!(show && c && c.music && c.music.nativeCover && bgReady);
+            if (this.coverRef && nat !== !!this.coverShown) {
+                this.coverShown = nat;
+                if (nat) this._fadeIn(this.coverRef); else this.cr.set(this.coverRef, { visible: false });
+            }
             // the progress bar: its own small picture, at most once a second
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
@@ -494,7 +502,7 @@ class Slot {
             const bg = music && c.music.bg ? c.music.bg : null;
             // a new song: the last backdrop stays until its cover is ready (no gap), then they cross-fade
             if (this.bg && bg && bg !== this.bgCover) {
-                this.bgCover = bg;
+                this.bgCover = bg; this.bgTitle = c.music.title;
                 this.cr.pixels(this.bg, null, drawBackdrop(bg.px, bg.n, this.shape, this.look));
                 this.bgPending = true;              // (shown below, fading in)
             }
@@ -503,6 +511,13 @@ class Slot {
             const bgShow = !!bg;
             if (this.bg && (bgShow !== this.bgShown || (bgShow && this.bgPending))) { this.bgShown = bgShow; this.bgPending = false; this._bgFade(bgShow); }
         } catch (e) { this.note('slot: ' + e.message); }
+    }
+
+    /** A layer in with the backdrop's own steps (the cover with its backdrop). */
+    _fadeIn(ref) {
+        const steps = [0.2, 0.45, 0.7, 0.9, 1];
+        this.cr.set(ref, { opacity: 0, visible: true });
+        steps.forEach((o, i) => setTimeout(() => { try { this.cr.set(ref, { opacity: o }); } catch (e) { /* gone */ } }, 80 * (i + 1)));
     }
 
     /** The backdrop fades in (on) or out (off) over ~0.4 s in opacity steps (an image layer's opacity is set, not animated). */
