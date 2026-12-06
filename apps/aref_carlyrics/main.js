@@ -862,6 +862,7 @@ mgu.run({
                 if (b) wrap(cv, b, 22, Q.LW, 2, { font: F_MED }).forEach((r, k) => cv.text(r, Q.LX, y + 46 + k * 30, 22, G.withAlpha(WHITE, 0.62), { font: F_MED, literal: true }));
             }
 
+            const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
             ctx.loop('MAIN', 2, guard('main', async () => {
                 if (probe) { await drawProbe(); return; }
                 // one clock for the frame in FRAME_MS steps: a frame like the last one isn't sent again
@@ -870,6 +871,15 @@ mgu.run({
                 const t = Date.now(), fadingIn = ctx.display && ctx.display.fadeLevel && ctx.display.fadeLevel() < 1;
                 const quick = t < busyUntil || fadingIn || (toast && t < toast.until + 50 && (t - toast.at < 300 || toast.until - t < 350));
                 if (!quick && t - lastDrawAt < SLOW_MS - 4) return;
+                // smoothness while something moves (the word light, a glide): gaps between drawn frames, once a minute
+                // (Dec 6: the light "sometimes skips"; the kit's 10 s averages hide single late frames)
+                if (quick && lastDrawAt && t - lastDrawAt < 2000) {
+                    const g = t - lastDrawAt; fg.n++; fg.sum += g; if (g > 25) fg.late++; if (g > 50) fg.bad++; if (g > fg.max) fg.max = g;
+                }
+                if (t - fg.at > 60000) {
+                    if (fg.n) log.info('frames: ' + fg.n + ' while moving, ' + (fg.sum / fg.n).toFixed(1) + ' ms apart on average, ' + fg.late + ' over 25 ms, ' + fg.bad + ' over 50 ms, longest ' + fg.max + ' ms');
+                    fg.n = 0; fg.sum = 0; fg.late = 0; fg.bad = 0; fg.max = 0; fg.at = t;
+                }
                 lastDrawAt = t;
                 const cv = ctx.canvas(W, H), A0 = FS.area(cv), fullH = H + (cv.extra || 0);
                 if (!!A0.own !== ownNow) {

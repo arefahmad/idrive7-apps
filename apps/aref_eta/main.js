@@ -186,11 +186,14 @@ mgu.run({
             const slotKind = () => ctx.settings.get('second_slot') || 'off';
             const covers = {};          // artwork ver -> { px, n } (150 px)
             let lastCover = null;
+            let slotSoon = null;
+            const skip = { at: 0, title: null, covered: false };
             const coverFor = (t) => {
                 if (!artwork || !t || !t.title) return null;
                 const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover });   // cover: the car's own file
                 // not ready yet: no cover and no backdrop (never the last song's), so the two always match
-                if (e.state !== 'ready') return (lastCover = null);
+                // (while it loads, looked at again every 100 ms, so the cover shows the moment it's decoded)
+                if (e.state !== 'ready') { if (e.state === 'loading') { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 100); } return (lastCover = null); }
                 if (!covers[e.ver]) {
                     Object.keys(covers).forEach((k) => delete covers[k]);
                     // the small cover, and a 300 px one for the backdrop (the same object while the song plays)
@@ -212,6 +215,8 @@ mgu.run({
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));
+                    // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
+                    if (np.onChange) np.onChange(() => { if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
                     const net = http.client(ctx.dataDir);
                     artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers') });
                 }
@@ -226,9 +231,15 @@ mgu.run({
                     thick: THICK[ctx.settings.get('music_bar_thick')] || 3, time: ctx.settings.get('music_time') === 'above' ? 'above' : 'right',
                     back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back') });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
-                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
+                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);
+                // how long a skip takes to show (measured from the car's first change event): the title, then the cover
+                if (skip.at && c && c.music) {
+                    if (c.music.title !== skip.title) { skip.title = c.music.title; skip.covered = false; log.info('skip: title on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); }
+                    if (c.music.cover && !skip.covered) { skip.covered = true; log.info('skip: cover on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); skip.at = 0; }
+                }   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
             });
             setInterval(slotTick, 500);
+            // (and when the cover comes in: artwork's ready callback, below)
             ui.onClick('BTN_TARGET', guard('target', () => {
                 strip.moving = !strip.moving ? 'slot' : strip.moving === 'slot' ? 'backdrop' : null;
                 const L = { slot: 'Moving: 2nd slot', backdrop: 'Moving: music backdrop' };
@@ -250,7 +261,9 @@ mgu.run({
             strip.onYield = () => { onRoute(); slotTick(); designTick(); };
             // Maps on cluster to the HUD while another app's cluster theme is up, back after (maphud.js)
             const mapHud = new (require('./maphud').MapHud)(ctx, strip.cfg, () => strip.save(), note2);
-            strip.wantsStatus = () => mapHud.enabled() || !!strip.cfg.mapHudPrev;
+            // the renderer's whole status every 0.7 s only while it can matter for the HUD map: the map is on the HUD, or the
+            // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
+            strip.wantsStatus = () => !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
             const mapTick = () => mapHud.tick(!!strip.foreignOn && Date.now() - (strip.foreignReadAt || 0) < 10000, strip.mode, strip.cfg.themeModes);
             setInterval(guard('maphud', mapTick), 1000);
             // the song and the ETA on the HUD while the map is there (hudcard.js; Aref, Dec 4): shown once the renderer

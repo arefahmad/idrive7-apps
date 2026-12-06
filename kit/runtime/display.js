@@ -171,7 +171,7 @@ class Display {
         // mgu-render/1 for every app that draws no pixel images (Doom: "chrome": false)
         const native = this.screen.chrome !== false && process.env.MGU_RENDERD_PROTO !== 'upstream';
         const gpu = this.gpu = new RenderClient(this.spec.id, this.log, Object.assign({ native }, file ? { file } : {}));
-        gpu.on('ready', () => { if (this.gpu !== gpu) return; this._place(); this._syncVisible(); this._grab(); });
+        gpu.on('ready', () => { if (this.gpu !== gpu) return; this.placedKey = null; this._place(); this._syncVisible(); this._grab(); });
         gpu.on('tick', () => { if (this.gpu === gpu) { this.tickT = Date.now(); this.tickHandlers.forEach((fn) => fn()); } });
         gpu.on('close', () => { if (this.gpu === gpu) { this.blocked = false; this._lost(); } });
         gpu.on('stats', (s) => { this.gpuStats = s; });
@@ -605,6 +605,11 @@ class Display {
                 }
             }
         }
+        // (only a real change: hideButton places again for every button it hides; Dec 6: Car Watch placed the same
+        // spot 239 times at every start, each one re-sending it, re-grabbing input and clearing the recorders)
+        const key = JSON.stringify([pl, this.own(), this.screen ? this.buttons().map((b) => b.id) : []]);
+        if (this.placedGpu === this.gpu && this.placedKey === key) return;
+        this.placedGpu = this.gpu; this.placedKey = key;
         this.place = pl;
         this.gpu.place(pl);
         this._grab();
@@ -612,8 +617,6 @@ class Display {
         this.recorders.clear();             // text sizes depend on the scale
         this.app = null; this.outRec = null;
         this.log.info('display: renderer placement ' + JSON.stringify(pl) + ' (layout ' + v + (this.ctl() ? '' : this._ownChrome() ? ', no controller gate: touch only, the HMI bar stays hidden' : ', no controller gate: the knob goes through the HMI bar') + ')');
-        // (only a real change: hideButton places again for every button it hides)
-        const key = JSON.stringify([pl, this.own(), this.screen ? this.buttons().map((b) => b.id) : []]);
         if (key !== this.layoutKey) { this.layoutKey = key; this._layoutChanged(); }
     }
     /** Apps that draw only on changes draw again: the last frame has the old layout (bar, header, place). */

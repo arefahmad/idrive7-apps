@@ -54,7 +54,15 @@ mgu.run({
         /* ---------- reading ---------- */
         const vals = {};
         let cm = null;
-        const put = (k, v) => { const s = json(v); if (vals[k] && vals[k].s === s) return; vals[k] = { v: v, s: s }; write(k + ' = ' + s.slice(0, 600)); };
+        // (the cabin temperature is kept at every change but written to the log only when it moved a whole degree: it
+        // was 1,461 of the log's lines in 4 days, each a synchronous file append)
+        const wroteT = {};
+        const put = (k, v) => {
+            const s = json(v); if (vals[k] && vals[k].s === s) return; vals[k] = { v: v, s: s };
+            const t = v && typeof v.temperatureInside === 'number' ? v.temperatureInside : null;
+            if (t !== null) { if (wroteT[k] !== undefined && Math.abs(t - wroteT[k]) < 2) return; wroteT[k] = t; }
+            write(k + ' = ' + s.slice(0, 600));
+        };
         const watch = (iface, tag, fields) => {
             const h = {};
             fields.forEach((f) => { h[f] = guard(tag + '.' + f, (v) => put(tag + '.' + f, v)); });
