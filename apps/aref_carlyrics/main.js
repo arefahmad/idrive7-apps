@@ -25,6 +25,7 @@ let lastPlayChange = 0;   // when the car last said play/pause changed (to see i
 const fs = require('fs');
 const path = require('path');
 const mgu = require('./kit/mgu');
+const arabic = require('./kit/arabic');
 const G = require('./kit/gauges');
 const FS = require('./kit/fullscreen');
 const record = require('./kit/record');
@@ -634,8 +635,8 @@ mgu.run({
                 b.subs.forEach((r, k) => {
                     const by = y0 + k * S.lh + Math.round(S.size * 0.8);
                     if (live && k < (b.nRo || 0)) {
-                        cv.alpha(a * 0.72 * WORD_DIM); cv.text(r, x, by, S.size, WHITE, o); cv.alpha(1);
-                        if (left > 0) sweep(cv, r, x, by, S.size, o, roW[k], Math.min(roW[k] + S.size, left), a * 0.72 * (1 - WORD_DIM), false, sweepClip);
+                        // (letter by letter too: the clip-based sweep showed nothing on the car)
+                        letters(cv, r, x, by, S.size, o, Math.max(0, Math.min(1, left / Math.max(1, roW[k]))), a * 0.72 * WORD_DIM, a * 0.72 * (1 - WORD_DIM));
                         left -= roW[k];
                         return;
                     }
@@ -693,6 +694,31 @@ mgu.run({
              * text lit from one side up to edge px (rtl: from the right), with a smooth gradient FEATHER slices wide
              * (smoothstep), over the same text already drawn dim; clip: the lyrics' own clip to restore.
              */
+            /**
+             * A string lit letter by letter as the singing goes through it (f: 0-1 of the way), each letter from `base` to
+             * base + lit alpha over a soft edge ~2.5 letters wide. No clip: the car's renderer ignores clipping (Dec 2: words
+             * stayed grey, then turned white all at once). Arabic: its shaped letters (presentation forms, joined as in the
+             * word) drawn one by one in the order they're read, right to left (Dec 6, Aref: Arabic only lit when done).
+             */
+            const letterPos = new Map();
+            function letters(cv, str, x, by, size, o, f, base, lit) {
+                const key = size + '|' + str;
+                let L = letterPos.get(key);
+                if (!L) {
+                    const rtl = RTL.test(str), vis = Array.from(rtl ? arabic.visual(str) : str);
+                    let acc = '';
+                    L = { rtl: rtl, ch: vis.map((ch) => { const cx = cv.textWidth(acc, size, o); acc += ch; return [ch, cx]; }) };
+                    if (letterPos.size > 400) letterPos.clear();
+                    letterPos.set(key, L);
+                }
+                const n = L.ch.length, G = 2.5, pos = f * (n + G - 1);
+                L.ch.forEach(([ch, cx], j) => {
+                    const r = L.rtl ? n - 1 - j : j;                       // its place in reading order
+                    const t = Math.max(0, Math.min(1, (pos - r) / G)), e = t * t * (3 - 2 * t);
+                    cv.alpha(base + lit * e); cv.text(ch, x + cx, by, size, WHITE, o);
+                });
+                cv.alpha(1);
+            }
             function sweep(cv, str, x, by, size, o, width, edge, lit, rtl, clip) {
                 const F = Math.max(12, Math.round(size * 0.6)), solid = Math.max(0, edge - F / 2);
                 const restore = () => { cv.noclip(); if (clip) cv.clip(clip[0], clip[1], clip[2], clip[3]); };
@@ -803,12 +829,7 @@ mgu.run({
                         const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
                         if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
                         if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
-                        if (wd.rtl) {
-                            // joined letters (Arabic) can't be drawn one by one: the word dims, the sung part sweeps over it
-                            cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1);
-                            sweep(cv, wd.w, x0 + wd.x, by, size, o, wd.width, wd.width * f, a * (1 - WORD_DIM), wd.rtl, clip);
-                            return;
-                        }
+                        if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM)); return; }
                         // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
                         // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
                         if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
