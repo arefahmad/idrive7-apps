@@ -54,7 +54,8 @@ const IFACES = [
 const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }];   // blobs: 4 ids from blob
 const ids = (a) => (a && a.ids) || SLOTS[0];
 const ART_FADE_MS = 650;          // a new song's cover and background fade in over the last one's
-const LYR_IN_MS = 500;            // the lyrics (or a message) fade in when they arrive
+const LYR_IN_MS = 500;
+const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
 const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
@@ -244,6 +245,9 @@ mgu.run({
             function setBack(a, P, now) {
                 const key = a ? 'a' + a.ver : 'p' + (cur ? cur.title + '|' + cur.artist : '');
                 if (key === back.key) { back.P = P; return; }
+                // a skip while the last crossfade still runs (fast skipping): keep blending from the picture that was fully
+                // shown to the newest, instead of a new crossfade from a half-faded one (Dec 6: fast skips looked jumpy)
+                if (backPrev && now - backAt < ART_FADE_MS) { back = { a: a, P: P, key: key }; busy(backAt + ART_FADE_MS); return; }
                 backPrev = back.key ? back : null;
                 back = { a: a, P: P, key: key }; backAt = now;
                 busy(now + ART_FADE_MS);
@@ -921,12 +925,15 @@ mgu.run({
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
                     // new lyrics (or a message in their place): they fade in
-                    const lk = lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
+                    // the first moments of a song while its lyrics load: nothing (they fade in once, when they come), not a
+                    // "Finding the lyrics" that flashes for half a second on every skip (Dec 6)
+                    const quiet = lyr.state === 'loading' && now - (cur.since || 0) < LOADING_QUIET_MS;
+                    const lk = quiet ? lyrShown : lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
                     if (lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
                     const lb = cv.fade(); cv.fade(lb * easeOut((now - lyrAt) / LYR_IN_MS));
                     if (lyr.state === 'synced' && lyr.lines.length) drawSynced(cv, Q, lyr.lines, now);
                     else if (lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
-                    else if (lyr.state === 'loading') message(cv, Q, 'Finding the lyrics...', '');
+                    else if (lyr.state === 'loading') { if (!quiet) message(cv, Q, 'Finding the lyrics...', ''); }
                     else if (lyr.state === 'instrumental') message(cv, Q, 'Instrumental', 'Nothing to sing along to.');
                     else if (lyr.state === 'error') message(cv, Q, 'Can\'t reach the lyrics', net.online() ? 'Trying again in a moment.' : 'The car is offline: turn on Wi-Fi in the Store\'s settings, or connect to a phone hotspot.');
                     else if (lyr.state === 'undrawable') message(cv, Q, 'Lyrics in letters this app can\'t draw yet', '');
