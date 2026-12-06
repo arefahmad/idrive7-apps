@@ -33,6 +33,7 @@ const RETRY_MS = 60000;       // a failed lookup is tried again after this long
 const CACHE = 6;              // covers kept decoded by default (a song played again, skipping back: at once); opts.cache
 const SETTLE_MS = 300;        // skipping fast: a song is looked up once it has been current this long ...
 const SKIP_MS = 4000;
+const CAR_DIR = '/tmp/mediaramdisk_hu/covers/';   // where the car's media service writes the playing song's cover
 const CAR_WAIT_MS = 1200;      // a new song: give the car this long to name its own cover before asking iTunes         // ... unless the song before it played this long (not skipping): then at once
 const MISSING_MS = 600000;    // no match found: asked again after 10 min (a skip can send a half-changed title)
 // The head unit gives each app a small disk quota for files it writes itself (Car Lyrics: 14.6 MB, all of it used by
@@ -244,6 +245,13 @@ class Artwork {
             this.busy.add(k + '#car');
             this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
         }
+        // no cover (offline, iTunes failed) and the car may have written this song's picture since: look again (every 2 s)
+        if (e && (e.state === 'error' || e.state === 'missing') && now - (e.carScanAt || 0) > 2000 && !this.busy.has(k + '#car') &&
+            this.want.k === k && now - this.want.since < 60000) {      // (the song's first minute: not forever)
+            e.carScanAt = now;
+            this.busy.add(k + '#car');
+            this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+        }
         if (e && !again && !(e.state === 'error' && now - e.at > RETRY_MS) && !(e.state === 'missing' && now - e.at > MISSING_MS)) return e;
         if (this.want.k !== k) this.want = { k: k, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
         // one lookup at a time, for the song that has stayed current: fast skips start nothing
@@ -333,7 +341,12 @@ class Artwork {
     /** The car's own cover file for track (track.cover), or null: tried for up to ~2.4 s while the car writes it. */
     async _fromCar(track, f) {
         const fs = require('fs'), t0 = Date.now();
-        if (!(track.cover && /^\/tmp\/mediaramdisk/.test(track.cover) && /\.(jpe?g)$/i.test(track.cover))) return null;
+        // the car names its file in the song's metadata only some of the time (Dec 6: 2 songs of ~10): without a name,
+        // the newest picture its media service wrote in its folder since this song started (below), so covers come
+        // from the car offline too, as BMW's own widget shows them
+        const named = !!(track.cover && /^\/tmp\/mediaramdisk/.test(track.cover) && /\.(jpe?g)$/i.test(track.cover));
+        if (!named && !fs.existsSync(CAR_DIR)) return null;
+        track = named ? track : Object.assign({}, track, { cover: CAR_DIR + '__current__.jpg' });
         // the car reuses a few file names (cover_..._3.jpg): right after a skip the name can still hold the last song's
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
         const since = (this.want && this.want.k === Artwork.key(track) ? this.want.since : Date.now()) - 1500;
