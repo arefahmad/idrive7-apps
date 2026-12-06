@@ -272,9 +272,12 @@ mgu.run({
             // the song and the ETA on the HUD while the map is there (hudcard.js; Aref, Dec 4): shown once the renderer
             // says the map's layer is shown on the HUD, hidden the moment the map is sent back
             let hudCard = null;
-            const HUD_PCT = { normal: 78, bigger: 70, big: 78, biggest: 85 };
+            const HUD_PCT = { normal: 78, fit: 60, bigger: 70, big: 78, biggest: 85 };
             const hudPlace = () => {
-                const pct = HUD_PCT[ctx.settings.get('map_hud_size') || 'big'] || 78;
+                // 'fit' (the default since Dec 6): the HUD's visible window is about x 120-680, y 100-377 (Aref's grid
+                // photo); the map at its top, the card in the bottom right, right of BMW's speed limit and speed
+                if ((ctx.settings.get('map_hud_size') || 'fit') === 'fit') return { x: 380, y: 318, w: 296, h: 54 };
+                const pct = HUD_PCT[ctx.settings.get('map_hud_size') || 'fit'] || 78;
                 const w = Math.round(800 * pct / 100), h = Math.round(w * 480 / 1088), x = Math.round((800 - w) / 2), y = Math.round((480 - h) / 2);
                 // under the map, or over it (Settings > HUD card place; Dec 5: under it showed nothing on Aref's HUD)
                 return ctx.settings.get('hud_card_place') === 'over' ? { x: x, y: Math.max(0, y - 62 - 6), w: w } : { x: x, y: Math.min(480 - 62, y + h + 6), w: w };

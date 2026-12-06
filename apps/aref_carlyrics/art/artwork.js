@@ -363,7 +363,22 @@ class Artwork {
                     if (!pick) throw e;
                     file = pick.f; st = fs.statSync(file);
                 }
-                if (st.mtime.getTime() < since) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
+                if (st.mtime.getTime() < since) {
+                    // a newer picture in the folder than the named one (the car moved on to another number): that one
+                    const dir = require('path').dirname(file);
+                    let newer = null;
+                    try {
+                        newer = fs.readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n)).map((n) => ({ f: require('path').join(dir, n), t: fs.statSync(require('path').join(dir, n)).mtime.getTime() }))
+                            .filter((x) => x.t >= since).sort((a, b) => b.t - a.t)[0] || null;
+                    } catch (e) { /* unreadable */ }
+                    // the same album as the last song the car's picture showed: the car keeps the file (Dec 6: these
+                    // waited 2.4 s, then went to iTunes, and offline never got a cover)
+                    const same = this.lastCar && this.lastCar.file === file && this.lastCar.mtime === st.mtime.getTime() && track.album &&
+                        norm(track.album) === this.lastCar.album && norm(String(track.artist || '').split(/,|&/)[0]) === this.lastCar.artist;
+                    if (newer) { file = newer.f; st = fs.statSync(file); }
+                    else if (!same) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
+                    else if (i === 0) this.log.info('artwork: the same album as the last song: its picture');
+                }
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
                 if (this.opts.onCarFile) { try { this.opts.onCarFile(track, file); } catch (e) { /* the decode below */ } }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
@@ -382,6 +397,7 @@ class Artwork {
                     }
                     const v = this.fromJpeg(buf, f);
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime();
+                    this.lastCar = { file: file, mtime: st.mtime.getTime(), album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]) };
                     if (f) this._save(f, buf);
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
