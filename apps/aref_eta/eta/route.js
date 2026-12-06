@@ -89,10 +89,12 @@ function leftText(sec) {
  *          the arrival stops slipping, the minutes lost drop out of the window and it's green again)
  *   pace   the average speed Apple's time left implies for the distance left, against what open roads allow
  *          (45 mph over 12 mi or more, 30 mph over 4-12 mi; under 4 mi it can't tell a city street from a jam)
- * The worse of the two: yellow from 3 min late (slip) or 4 min and 25 % over (pace), red from 8 min / 10 min and 35 %.
+ * The worse of the two: yellow from 4 min late (slip) or 4 min and 25 % over (pace), red from 8 min late or 6 min and
+ * 35 % over (Dec 6, Aref in stop-and-go: 23 min for 7.1 mi, 8.9 min and 38 % over, stayed orange under the old 10 min).
  * Apple's own colour wins whenever the car does send one.
  */
 const WINDOW_MS = 8 * 60000;
+const RED_PACE_MIN = 6;         // red: Apple's time left this many minutes (and 35 %) over open roads
 const HOLD_MS = 45000;          // a colour change must last this long before it shows
 class TrafficGuess {
     constructor() { this.reset(); }
@@ -111,7 +113,7 @@ class TrafficGuess {
         if (mi !== null && mi >= 4) {
             const free = (mi / (mi >= 12 ? 45 : 30)) * 60, mins = r.travelSec / 60;
             if (mins > free) paceMin = (mins - free) / mins >= 0.25 ? mins - free : 0;
-            if (paceMin && (mins - free) / mins < 0.35 && paceMin >= 10) paceMin = 9.9;   // red needs both 10 min and 35 %
+            if (paceMin && (mins - free) / mins < 0.35 && paceMin >= RED_PACE_MIN) paceMin = RED_PACE_MIN - 0.1;   // red needs both 6 min and 35 %
         }
         // slip only counts on trips it can tell: 3 mi or more and 10 min or more left (on a short city trip a few red
         // lights are minutes, and Apple sends whole minutes); and only when it's a real share of the time left
@@ -119,7 +121,7 @@ class TrafficGuess {
         const slipOk = mi !== null && mi >= 3 && mins >= 10;
         const slipLvl = !slipOk ? 0 : slipMin >= 8 && slipMin >= 0.4 * mins ? 2 : slipMin >= 4 && slipMin >= 0.25 * mins ? 1 : 0;
         const lvl = (x, y, z) => (x >= y ? 2 : x >= z ? 1 : 0);
-        let level = Math.max(slipLvl, lvl(paceMin, 10, 4));
+        let level = Math.max(slipLvl, lvl(paceMin, RED_PACE_MIN, 4));
         // no flicker: a new colour must hold 45 s before it shows
         if (this.shown === undefined) { this.shown = level; this.cand = level; this.candAt = now; }
         if (level !== this.cand) { this.cand = level; this.candAt = now; }
