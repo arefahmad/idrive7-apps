@@ -165,7 +165,9 @@ class Strip {
             let tick = 0;
             this.popTimer = setInterval(() => {
                 const now = Date.now(), fast = now < (this.fastUntil || 0);
-                if (!fast && (++tick % Math.round(POPUP_POLL_MS / FAST_POLL_MS)) !== 0) return;
+                // (while the strip is on the cluster: every 250 ms too, so a BMW notice is seen at once; Dec 6, Aref: it
+                // stepped aside when the notice's own animation was nearly done)
+                if (!fast && !this.shown && (++tick % Math.round(POPUP_POLL_MS / FAST_POLL_MS)) !== 0) return;
                 if (this.cr && this.cr.status && (fast || this.shown || (this.wantsStatus && this.wantsStatus()) || (this.slot && this.slot.shown) || (this.design && this.design.shown) || this.pendingRoute || now < (this.hideUntil || 0) || this.foreign())) { try { this.cr.status(); } catch (e) { /* next */ } }
             }, FAST_POLL_MS);
             cr.on('refused', (op, ref, reason) => {
@@ -333,7 +335,9 @@ class Strip {
         if (pop) {
             if (!(now < (this.hideUntil || 0)) && pop !== 'guidance gone') this.note('BMW pop-up in slot ' + pop + ': the ETA steps aside');
             // a toggle pop-up (0x200: heated steering and such) is in the slot ~0.5 s but on the cluster ~3 s
+            const wasHidden = now < (this.hideUntil || 0);
             this.hideFor(/^0x200 /.test(pop) ? TOGGLE_HOLD_MS : POPUP_HOLD_MS);
+            if (!wasHidden) this._changed();       // out now, not at the next second's route update
         }
     }
 
@@ -447,7 +451,8 @@ class Strip {
             if (this.pending) { setTimeout(() => { if (this.pending) this.update(this.pending.route, this.pending.arrival); }, MAP_WAIT_MS + 50); return; }
             if (want !== this.shown) {
                 this.shown = want;
-                if (want) this.springIn(); else this.springOut();
+                // a BMW notice: out at once (the spring-out takes ~0.35 s, the notice's own animation about as long)
+                if (want) this.springIn(); else if (Date.now() < (this.hideUntil || 0)) this.quickOut(); else this.springOut();
                 this.note('cluster: ' + (want ? 'show ' + p.map((q) => q.v + (q.u ? ' ' + q.u : '')).join(' · ') : 'hide'));
             }
         } catch (e) { this.state.reason = 'draw: ' + e.message; }
@@ -487,6 +492,15 @@ class Strip {
             [[0, null, 0.5], [50, null, 1], [260, 0.35, null], [320, 0.75, null], [380, 1, 0.5], [440, null, 0]].forEach((x) => this._op(x[0], x[1], x[2]));
         } catch (e) { this.cr.set(this.ref, { visible: true, opacity: 1 }); }
     }
+    /** Gone in one step (for BMW's notices): the strip and its blur twin hidden, no animation. */
+    quickOut() {
+        this._springStop();
+        try {
+            this.cr.set(this.ref, { visible: false });
+            if (this.blurRef) this.cr.set(this.blurRef, { visible: false });
+        } catch (e) { /* next */ }
+    }
+
     springOut() {
         this._springStop();
         const E = ISL.ease, K = ISL.keys;
