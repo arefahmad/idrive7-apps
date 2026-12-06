@@ -621,8 +621,64 @@ def build_start_widget(spec, app_id, icon_src, out, pkg_out=None):
     return {'component': comp, 'layout': layout, 'stream': stream}
 
 
+def merge_signals(a, b):
+    """Two apps' app.json "signals" for one process (Car Hub): every interface either asks for, each field with the
+    rights of both; '*' wins; an interface optional only if optional for both."""
+    out = json.loads(json.dumps(a))
+    for iface, want in b.items():
+        have = out.get(iface)
+        if have is None:
+            out[iface] = json.loads(json.dumps(want))
+        elif have == '*' or want == '*':
+            out[iface] = '*'
+        else:
+            for k, v in want.items():
+                if k == '_optional':
+                    continue
+                if k not in have:
+                    have[k] = v
+                elif isinstance(v, list):
+                    have[k] = sorted(set(have[k]) | set(v))
+                elif isinstance(v, str) and isinstance(have[k], str) and k != '_instances':
+                    have[k] = ''.join(c for c in 'rws' if c in have[k] or c in v)
+            if '_optional' in have and '_optional' not in want:
+                del have['_optional']
+    return out
+
+
+HUB_SEP = '__'
+
+
+def hub_spec(spec):
+    """app.json "hub": [app ids]: one app made of several (kit/runtime/hub.js). Their settings join the hub's, each key
+    prefixed '<id>__' and labelled with the app's title; their signals are merged; internet if any wants it."""
+    settings = list(spec.get('settings', []))
+    signals = dict(spec.get('signals', {}))
+    for mid in spec['hub']:
+        ms = json.load(open(os.path.join(APPS, mid, 'app.json'), encoding='utf-8'))
+        for st in ms.get('settings', []):
+            s2 = dict(st)
+            s2['key'] = mid + HUB_SEP + st['key']
+            s2['label'] = ms['title'] + ': ' + st['label']
+            settings.append(s2)
+        signals = merge_signals(signals, ms.get('signals', {}))
+        # its page's bar buttons on the hub's page (the hub hands their clicks to the open app)
+        mscr = next((x for x in ms.get('screens', []) if x.get('kind') == 'canvas'), None)
+        hscr = next((x for x in spec.get('screens', []) if x.get('kind') == 'canvas'), None)
+        if mscr and hscr:
+            have = set(b[0] for b in hscr.get('buttons', []))
+            hscr['buttons'] = hscr.get('buttons', []) + [b for b in mscr.get('buttons', []) if b[0] not in have]
+        if ms.get('internet') is True:
+            spec['internet'] = True
+    spec['settings'] = settings
+    spec['signals'] = signals
+    return spec
+
+
 def build(app_id, language='en'):
     spec = json.load(open(os.path.join(APPS, app_id, 'app.json'), encoding='utf-8'))
+    if spec.get('hub'):
+        spec = hub_spec(spec)
     spec = localize_spec(spec, language)
     spec.setdefault('id', app_id)
     ver = spec['version']
@@ -677,6 +733,22 @@ def build(app_id, language='en'):
             shutil.copy(path, out)
             if name.endswith('.pack'):
                 print('  %s (committed)' % os.path.relpath(path, adir))
+    # Car Hub: each app in its own folder (javascript/<id>/), its main.js as main.js, its packs and shared modules
+    # beside it, and its own spec for hub.js (its title, version and settings without the hub's prefix)
+    for mid in spec.get('hub', []):
+        mdir = os.path.join(APPS, mid)
+        mspec = json.load(open(os.path.join(mdir, 'app.json'), encoding='utf-8'))
+        fetch_assets(mdir, mspec.get('assets', []))
+        os.makedirs(os.path.join(src, 'javascript', mid))
+        for name, path in sorted(app_files(mid, mdir, mspec.get('share', [])).items()):
+            out = os.path.join(src, 'javascript', mid, 'main.js' if name == 'app.js' else name)
+            if os.path.isdir(path):
+                raw, size, _ = pack_data.pack(path, out)
+                print('  %s %s/: %.1f MB packed to %.2f MB' % (mid, os.path.relpath(path, mdir), raw / 1e6, size / 1e6))
+            else:
+                shutil.copy(path, out)
+        json.dump({k: mspec.get(k) for k in ('id', 'title', 'version', 'settings', 'retiredSettings', 'config')},
+                  open(os.path.join(src, 'javascript', mid, 'app-spec.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
     # kit runtime
     kr = os.path.join(KIT, 'runtime')
     for f in os.listdir(kr):
