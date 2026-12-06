@@ -128,7 +128,9 @@ function draw(c, fonts) {
             const cy = y0 + (n + 80) / 2, ry = Math.min((n + 80) / 2 + 70, cy, SH - cy), rx = Math.min(SW / 2, ry * 1.25);
             softGlow(cv, SW / 2, cy, rx, ry, 0.66);
         }
-        if (m.cover && m.cover.px) {
+        if (m.nativeCover) {
+            // the cluster tool draws the cover itself from the car's file (Slot.showCarCover): its own layer here
+        } else if (m.cover && m.cover.px) {
             // the cover, scaled into n x n with rounded corners (nearest from the square it came as)
             const src = m.cover.px, sn = m.cover.n, r = 14;
             for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -412,6 +414,32 @@ class Slot {
         return { x: Math.round(x0), y: Math.round(y0), w: w, h: h };
     }
 
+    /** Where the cover sits on the cluster (its own layer when the cluster tool decodes it). */
+    coverRect(n) {
+        const r = this.rect(), k = r.w / SW, x0 = (SW - n) / 2, y0 = 106 - Math.round((n - 140) / 2);
+        return { x: r.x + Math.round(x0 * k), y: r.y + Math.round(y0 * k), w: Math.round(n * k), h: Math.round(n * k) };
+    }
+
+    /**
+     * The song's cover from the car's own file, decoded by the cluster tool (its jpeg op; Dec 6: as BMW's widget does,
+     * no decode in JavaScript, no pixels sent). False where the tool can't (an older Cluster Render): the app draws it.
+     */
+    showCarCover(title, file) {
+        if (!this.cr || !this.cr.jpegs || this.nativeOff) return false;
+        const n = this.music.size || 140;
+        if (!this.coverRef || this.coverN !== n) {
+            if (this.coverRef) { try { this.cr.drop(this.coverRef); } catch (e) { /* gone */ } }
+            const r = this.coverRect(n);
+            this.coverRef = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n,
+                sampling: 'bilinear', fps: 2, visible: false });
+            this.coverN = n; this.coverShown = false;
+        }
+        if (!this.cr.jpeg(this.coverRef, file, { crop: this.look.crop || 1, radius: 14 })) return false;
+        this.nativeFor = title; this.key = null;
+        this.note('slot: cover from the car file natively (' + require('path').basename(file) + ')');
+        return true;
+    }
+
     rect() {
         const s = this.place.scale, w = Math.round(SW * s), h = Math.round(SH * s);
         return { x: Math.round(this.place.x - w / 2), y: Math.round(this.place.y - h / 2), w: w, h: h };
@@ -438,6 +466,7 @@ class Slot {
         try {
             const show = !!(want && c);
             if (show) {
+                if (c.music) c.music.nativeCover = !!(this.coverRef && this.nativeFor && this.nativeFor === c.music.title);
                 if (c.music) { c.music.crop = this.look.crop || 1; c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
                 const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' ? (v ? k : null) : k === 'pos' ? undefined : v));
                 const now = Date.now();
@@ -448,6 +477,9 @@ class Slot {
                 }
             }
             if (show !== this.shown) { this.shown = show; this.cr.set(this.ref, { visible: show }); this.note('slot: ' + (show ? 'show' : 'hide')); }
+            // the natively drawn cover: shown with the slot, only for the song it was made for
+            const nat = !!(show && c && c.music && c.music.nativeCover);
+            if (this.coverRef && nat !== !!this.coverShown) { this.coverShown = nat; this.cr.set(this.coverRef, { visible: nat }); }
             // the progress bar: its own small picture, at most once a second
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
@@ -492,6 +524,7 @@ class Slot {
         if (this.ref) { try { const r = this.rect(); this.cr.set(this.ref, { x: r.x, y: r.y, w: r.w, h: r.h }); } catch (e) { /* next */ } }
         if (this.bar) { try { const k = this.barRect(); this.cr.set(this.bar, { x: k.x, y: k.y, w: k.w, h: k.h }); } catch (e) { /* next */ } }
         if (this.bg) { try { const b = this.bgRect(); this.cr.set(this.bg, { x: b.x, y: b.y, w: b.w, h: b.h }); } catch (e) { /* next */ } }
+        if (this.coverRef) { try { const c = this.coverRect(this.coverN); this.cr.set(this.coverRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
     }
 }
 
