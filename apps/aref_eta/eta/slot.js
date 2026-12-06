@@ -179,9 +179,33 @@ function drawBar(m, fonts, st) {
     const bx = Math.round((BAR_W - bw) / 2), th = st.h, by = BAR_Y - Math.floor(th / 2);
     const r = st.ends === 'square' ? 0 : st.ends === 'soft' ? Math.max(1, th / 4) : th / 2;
     // the soft black behind the bar is in the song's picture (draw(): sent once a song, not every second)
-    cv.roundRect(bx, by, bw, th, r, [255, 255, 255, th > 4 ? 95 : 60]);
-    if (f > 0) cv.roundRect(bx, by, Math.max(st.ends === 'square' ? 2 : th, bw * f), th, r, [255, 106, 0, 255]);
-    if (st.time === 'above') cv.text(tt, bx + bw, BAR_Y - 12, 20, WHITE, Object.assign({ align: 'right' }, M));
+    let bladeTop = null;
+    if (st.ends === 'blade') {
+        // BMW's own (Aref's Nov photo of its music widget): the part played a thick bar ~2.5x the line's height, square at
+        // the start, its leading edge cut on a slant (the top ahead), deep orange to light orange; the rest a thin light
+        // grey line along its bottom
+        const bot = by + th;
+        // (with the time above, the blade stays under it: room for an 18 px time at the end of a song)
+        const H = Math.min(Math.max(7, Math.round(th * 2.5)), st.time === 'above' ? bot - 21 : 99), top = bot - H, slant = Math.round(H * 0.7);
+        bladeTop = top;
+        cv.fillRect(bx, by, bw, th, [200, 198, 200, 200]);
+        const wp = bw * f;
+        if (wp > 0.5) {
+            const c0 = [255, 96, 24], c1 = [255, 176, 72];
+            for (let y = top; y < bot; y++) {
+                const end = bx + Math.max(1, wp - slant * (y - top + 0.5) / H);       // this row's end: further at the top
+                for (let x = bx; x < Math.ceil(end); x++) {
+                    const cover = Math.min(1, end - x), t = (x - bx) / Math.max(1, wp);
+                    cv._blend(x, y, [Math.round(c0[0] + (c1[0] - c0[0]) * t), Math.round(c0[1] + (c1[1] - c0[1]) * t), Math.round(c0[2] + (c1[2] - c0[2]) * t), 255], cover);
+                }
+            }
+        }
+    } else {
+        cv.roundRect(bx, by, bw, th, r, [255, 255, 255, th > 4 ? 95 : 60]);
+        if (f > 0) cv.roundRect(bx, by, Math.max(st.ends === 'square' ? 2 : th, bw * f), th, r, [255, 106, 0, 255]);
+    }
+    if (st.time === 'above' && bladeTop !== null) cv.text(tt, bx + bw, bladeTop - 3, 18, WHITE, Object.assign({ align: 'right' }, M));
+    else if (st.time === 'above') cv.text(tt, bx + bw, BAR_Y - 12, 20, WHITE, Object.assign({ align: 'right' }, M));
     else cv.text(tt, bx + bw + 10, BAR_Y + 6, 18, GRAY, M);
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
