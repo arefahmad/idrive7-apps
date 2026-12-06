@@ -31,6 +31,23 @@ const shutdownFns = [];
  * (event-loop delay), to measure optimizations on the car (Dec 6; the car's top shows CPU only in 2 % steps).
  */
 const PERF_MS = 300000;
+/*
+ * Memory back when idle (Dec 6): on the GPU path nothing ever asked V8 to collect, so an app's heap stayed at its
+ * high-water mark (Car Lyrics ~130 MB on the car) while it sat hidden. Once its screen hasn't drawn for IDLE_GC_MS,
+ * one full collection, then one every IDLE_GC_EVERY_MS while it stays idle. Never while it draws.
+ */
+const IDLE_GC_MS = 30000, IDLE_GC_EVERY_MS = 300000;
+let lastFrameAt = Date.now(), lastGcAt = 0;
+function idleGc() {
+    const t = setInterval(() => {
+        const now = Date.now();
+        if (typeof global.gc !== 'function' || now - lastFrameAt < IDLE_GC_MS) return;
+        if (lastGcAt > lastFrameAt && now - lastGcAt < IDLE_GC_EVERY_MS) return;
+        lastGcAt = now;
+        try { global.gc(); } catch (e) { /* ignore */ }
+    }, 10000);
+    if (t.unref) t.unref();
+}
 function perfLog() {
     let cpu0 = process.cpuUsage(), t0 = Date.now(), lagMax = 0, lagSum = 0, lagN = 0, last = Date.now();
     const probe = setInterval(() => { const now = Date.now(), lag = Math.max(0, now - last - 1000); last = now; lagMax = Math.max(lagMax, lag); lagSum += lag; lagN++; }, 1000);
@@ -644,6 +661,7 @@ async function runInner(impl) {
     const app = new OnlineApp();
     log.info('starting ' + SPEC.id + ' ' + SPEC.version);
     perfLog();
+    idleGc();
     try { if (remote) remote.start(); } catch (e) { log.warn('remote logs: ' + (e && e.message)); }
     // interfaces this unit lacks, which the installer left out (app.json "_optional")
     try {
@@ -757,7 +775,7 @@ async function runInner(impl) {
                 try { await fn(); } catch (e) { log.error('loop ' + stateName, e); }
                 running = false;
                 const dt = Date.now() - t0;
-                frames++; spent += dt;
+                frames++; spent += dt; lastFrameAt = Date.now();
                 // software frames allocate image and PNG buffers; Node 8 frees them lazily, which lets
                 // memory float up to the platform's limit (the app is then killed). Collect regularly.
                 if (!gpuOn() && frames % 3 === 0 && typeof global.gc === 'function') { try { global.gc(); } catch (e) { /* ignore */ } }
