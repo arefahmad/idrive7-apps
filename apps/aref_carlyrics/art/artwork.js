@@ -34,6 +34,7 @@ const CACHE = 6;              // covers kept decoded by default (a song played a
 const SETTLE_MS = 300;        // skipping fast: a song is looked up once it has been current this long ...
 const SKIP_MS = 4000;
 const CAR_DIR = '/tmp/mediaramdisk_hu/covers/';   // where the car's media service writes the playing song's cover
+const NATIVE_DEFER_MS = 2500;    // a cover the app shows natively is decoded here only after this long on the song
 const CAR_WAIT_MS = 1200;      // a new song: give the car this long to name its own cover before asking iTunes         // ... unless the song before it played this long (not skipping): then at once
 const MISSING_MS = 600000;    // no match found: asked again after 10 min (a skip can send a half-changed title)
 // The head unit gives each app a small disk quota for files it writes itself (Car Lyrics: 14.6 MB, all of it used by
@@ -381,7 +382,16 @@ class Artwork {
                     else if (i === 0) this.log.info('artwork: the same album as the last song: its picture');
                 }
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
-                if (this.opts.onCarFile) { try { this.opts.onCarFile(track, file); } catch (e) { /* the decode below */ } }
+                let native = false;
+                if (this.opts.onCarFile) { try { native = this.opts.onCarFile(track, file) === true; } catch (e) { /* the decode below */ } }
+                // shown natively (cover and backdrop): the JavaScript decode (0.4-0.9 s of the app's one thread on the car,
+                // Dec 6 log: timers 3.1 s late, titles 1.5 s late on fast skips) waits until the song has played a moment,
+                // and is skipped when another song came first
+                if (native) {
+                    const k0 = Artwork.key(track);
+                    await new Promise((ok) => setTimeout(ok, NATIVE_DEFER_MS));
+                    if (this.want && this.want.k !== k0) { this.log.info('artwork: skipped the decode, shown natively (another song now)'); return null; }
+                }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
                     // a soft cover first (Dec 6: each 8x8 block's average, ~2.3x faster to decode than the whole JPEG),
