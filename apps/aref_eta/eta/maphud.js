@@ -80,10 +80,22 @@ class MapHud {
             if (this._send({ cmd: 'hud', on: '1' }) && this._send({ cmd: 'cluster', on: '0' })) {
                 if (pct && pct !== was) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
                 if (size === 'fit' && wasY !== FIT_Y) this._send({ cmd: 'hud', hud_y: String(FIT_Y) });
-                w.pct = was; w.y = wasY;
+                w.pct = was; w.y = wasY; w.size = size;
                 this.cfg.mapHudPrev = w; this.save();
                 if (this.onSent) this.onSent(true);
                 this.note('map to HUD: another app\'s cluster is up (map was cluster ' + w.cluster + ', HUD ' + w.hud + ', size ' + was + ' %; now ' + (pct || was) + ' %)');
+            }
+        }
+        // the map on the HUD and Settings > HUD map size changed meanwhile: the new size (and place) at once
+        // (Dec 6: Aref picked 'fits the HUD' while the map was up; it stayed big until the next Sport)
+        if (want && prev) {
+            const size = this.ctx.settings.get('map_hud_size') || 'fit';
+            if (size !== prev.size) {
+                const pct = SIZES[size];
+                if (pct) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
+                this._send({ cmd: 'hud', hud_y: String(size === 'fit' ? FIT_Y : (prev.y || 0)) });
+                prev.size = size; this.save();
+                this.note('map on the HUD: size now ' + size + ' (' + (pct || prev.pct) + ' %)');
             }
         }
         // the theme gone (or the setting turned off): the map back to where it was
