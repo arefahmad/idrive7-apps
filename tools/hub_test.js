@@ -50,6 +50,17 @@ const shot = async (name) => {
     api.open(m.id); await new Promise((r) => setTimeout(r, 300));
     try { await shot(m.id); } catch (e) { logs.push('E shot ' + m.id + ': ' + e.message); }
   }
+  // Settings in each app opens that app's own settings (Dec 7: the kit's second handler closed them at once)
+  const sheets = [];
+  ctx.display.openSheet = (sh) => { ctx.display.sheet = sh; sheets.push(sh); return true; };
+  ctx.display.closeSheet = () => { ctx.display.sheet = null; };
+  for (const m of api.mods) {
+    api.open(m.id); ctx.display.sheet = null;
+    if (clicks.BTN_SETTINGS) await clicks.BTN_SETTINGS({});
+    const sh = ctx.display.sheet;
+    console.log((sh && sh.settings ? 'ok   ' : 'FAIL ') + m.id + ': Settings opens ' + (sh ? JSON.stringify(sh.title || '') : 'nothing'));
+    if (sh) { const set = m.settings; const k = set && set.schema && set.schema[0] && set.schema[0].key; if (k) { const v0 = set.get(k); set.set(k, v0); console.log('     ' + m.id + ': ' + set.schema.length + ' settings, ' + k + ' = ' + JSON.stringify(v0) + ' (hub key ' + JSON.stringify(values[m.id + '__' + k]) + ')'); } }
+  }
   api.open(null);
   console.log(api.mods.map((m) => m.id + ': ' + (m.error ? 'ERROR ' + m.error : m.started ? 'started' : 'starting') + (m.loop ? ', has a page' : '')).join('\n'));
   console.log('settings files:', fs.readdirSync(dataDir).join(' '));
