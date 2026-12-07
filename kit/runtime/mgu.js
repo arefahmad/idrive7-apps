@@ -626,7 +626,8 @@ function wireSettings(ctx) {
     // Settings: drawn over the page by the renderer (sheet.js) where the kit runs the screen,
     // else the HMI's settings screen. The HMI's screen shows the values chosen in either.
     settings.onChange(() => { if (!ctx.display.sheet) refresh(); });
-    if (ui.comp('BTN_SETTINGS')) {
+    // (Car Hub: hub.js opens the open app's own settings; a second handler here closed them again at once, Dec 7)
+    if (ui.comp('BTN_SETTINGS') && !(Array.isArray(SPEC.hub) && SPEC.hub.length)) {
         ui.onClick('BTN_SETTINGS', () => {
             const d = ctx.display;
             if (d.sheet && d.sheet.settings) { d.closeSheet(); return null; }
