@@ -421,22 +421,28 @@ class Strip {
     }
 
     /** Called on every route update and each second: route (route.js pick(), null: nothing to show), arrival text. */
-    update(route, arrival, road) {
+    update(route, arrival, road, cpGuiding) {
         if (this.style.preset === 'island') return this.updateIsland(route, arrival, road);
         if (this.isl.active || (this.island && this.island.open)) { this.isl.active = false; if (this.island) this.island.hide(); this.text = null; }
         if (this.streetText) { this.streetText = null; this.text = null; }
         const preview = Date.now() < this.previewUntil;
         const p = route ? LOOK.parts(route, arrival, this.style) : preview ? LOOK.parts(LOOK.SAMPLE_ROUTE, '6:42 PM', this.style) : null;
+        // the route over but CarPlay still says it's guiding (Dec 7: arrived, projectedGuidanceActive stayed true): BMW
+        // keeps its street name blank as long as that lasts, so the strip shows the street there instead (Settings:
+        // Street name), and goes once CarPlay stops guiding and BMW's own comes back
+        const afterSt = !p && cpGuiding && this.style.street !== false && road ? String(road) : null;
+        if (afterSt !== this.afterStreet) { this.afterStreet = afterSt; if (afterSt || this.shownStreet) this.note('cluster: street name after the route ' + (afterSt ? '"' + afterSt + '"' : 'off')); }
         // not over BMW's own strip: while the cluster map is off (BMW shows the odometer there at start) and for a few
         // seconds after a BMW Check Control message (hideFor)
         const mapOff = !preview && this.map.state && this.map.state !== 'shown';
-        const want = !!(this.cfg.on && p && (route || preview)) && !mapOff && Date.now() >= (this.hideUntil || 0) && !this.foreign() &&
-            this.onSchedule(!!(route || preview), arrival);
-        const key = p ? JSON.stringify(p) + this.styleKey : null;
+        const want = (!!(this.cfg.on && p && (route || preview)) && this.onSchedule(!!(route || preview), arrival) ||
+            !!(this.cfg.on && afterSt)) && !mapOff && Date.now() >= (this.hideUntil || 0) && !this.foreign();
+        this.shownStreet = !!(want && afterSt);
+        const key = p ? JSON.stringify(p) + this.styleKey : afterSt ? 'street:' + afterSt + this.styleKey : null;
         try {
             if (key && key !== this.text) {
                 this.text = key;
-                this.image = LOOK.render(p, this.style, this.fonts);      // also the app screen's preview
+                this.image = p ? LOOK.render(p, this.style, this.fonts) : LOOK.street(afterSt, this.fonts);   // also the app screen's preview
                 this.pixels = this.image.data;
                 if (this.cr && this.ref) this._sendStrip();
             }
@@ -453,7 +459,7 @@ class Strip {
                 this.shown = want;
                 // a BMW notice: out at once (the spring-out takes ~0.35 s, the notice's own animation about as long)
                 if (want) this.springIn(); else if (Date.now() < (this.hideUntil || 0)) this.quickOut(); else this.springOut();
-                this.note('cluster: ' + (want ? 'show ' + p.map((q) => q.v + (q.u ? ' ' + q.u : '')).join(' · ') : 'hide'));
+                this.note('cluster: ' + (want ? 'show ' + (p ? p.map((q) => q.v + (q.u ? ' ' + q.u : '')).join(' · ') : 'street "' + afterSt + '"') : 'hide'));
             }
         } catch (e) { this.state.reason = 'draw: ' + e.message; }
     }
