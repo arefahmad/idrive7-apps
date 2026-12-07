@@ -173,7 +173,12 @@ class Strip {
             cr.on('refused', (op, ref, reason) => {
                 this.note('cluster: refused ' + op + ': ' + reason); this.state.reason = 'refused: ' + reason;
                 // the cluster tool couldn't decode the cover file: the app draws covers itself again
-                if (op === 'jpeg' && this.slot) { this.slot.nativeOff = true; this.slot.nativeFor = null; this.slot.key = null; }
+                // (Dec 7: only when the tool can't; a cover file the car already replaced is that song's problem only, and
+                // turned native covers off for the rest of the drive)
+                if (op === 'jpeg' && this.slot) {
+                    if (!/cover file|a cover is a/.test(String(reason))) this.slot.nativeOff = true;
+                    this.slot.nativeFor = null; this.slot.nativeBgFor = null; this.slot.key = null;
+                }
             });
             cr.on('error', (e) => { this.state.client = 'error: ' + (e && e.message || e); });
             const r = this.rect();
