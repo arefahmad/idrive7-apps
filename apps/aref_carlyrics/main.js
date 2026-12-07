@@ -215,6 +215,7 @@ mgu.run({
             /* ---------- artwork: uploaded to the renderer once per song ---------- */
             let lastArt = null, artState = null;
             const slotVer = [null, null];         // the artwork version in each picture set
+            const slotBlobs = [null, null];       // ... and whose blobs it holds
             const artFor = () => {
                 if (!cur) return null;
                 const a = artwork.get({ title: cur.title, artist: cur.artist, album: cur.album, cover: cur.cover });   // cover: the car's own file
@@ -230,9 +231,10 @@ mgu.run({
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
-                    (a.blobs || []).forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
-                    slotVer[k] = a.ver;
+                    slotVer[k] = a.ver; slotBlobs[k] = null;
                 }
+                // the blobs come a moment after the cover (artwork.js): into its set once they're there
+                if (a.blobs && slotBlobs[k] !== a.ver) { const sl = SLOTS[k]; a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b)); slotBlobs[k] = a.ver; }
                 a.ids = SLOTS[k];
                 return a;
             };
