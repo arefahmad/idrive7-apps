@@ -23,6 +23,7 @@ const enumName = (v) => (v && typeof v === 'object' ? (v.name || v.value || Obje
 
 /** The destination among a list: the checkered flag (the final one), else the last. */
 function finalOf(list) {
+    if (list && !Array.isArray(list) && Array.isArray(list.elements)) list = list.elements;   // (a list wrapped as currentRoad is)
     if (!Array.isArray(list) || !list.length) return null;
     const flagged = list.filter((d) => d && d.isCheckeredFlag);
     return flagged.length ? flagged[flagged.length - 1] : list[list.length - 1];
