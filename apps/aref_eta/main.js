@@ -109,7 +109,10 @@ mgu.run({
                 nextDestinationInfo: val('bmw.nextDestinationInfo'), allDestinationsInfo: val('bmw.allDestinationsInfo') });
             // guiding, and the phone still sends the route: when Apple Maps stops sending it (metadata false) the last
             // ETA would go stale, so it hides rather than show an old one
-            const guiding = () => val('cpm.projectedGuidanceActive') === true && val('cpm.projectedGuidanceMetadataAvailable') !== false;
+            // (Dec 7: a route ran with the metadata flag false the whole time, and no ETA showed: route numbers that came
+            // in the last 30 s count too)
+            const fresh = () => { const w = vals['carplay.waypoints']; return !!(w && w.v && Date.now() - w.at < 30000); };
+            const guiding = () => val('cpm.projectedGuidanceActive') === true && (val('cpm.projectedGuidanceMetadataAvailable') !== false || fresh());
 
             let page = 0;
             let diag = false;
@@ -130,6 +133,11 @@ mgu.run({
             const stripRoute = () => {
                 const r0 = trip(), w = vals['carplay.waypoints'], now = Date.now();
                 const r = (w && now - w.at > STALE_MS) ? null : guiding() && r0 && r0.src === 'carplay' ? r0 : null;   // BMW's strip is blank only during a CarPlay route
+                // why no ETA while CarPlay guides (once a minute): the flag, the route numbers and their age
+                if (!r && val('cpm.projectedGuidanceActive') === true && now - (stripRoute.told || 0) > 60000) {
+                    stripRoute.told = now;
+                    note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', trip ' + (r0 ? r0.src : 'none'));
+                }
                 if (!r) { if (!tgGone) tgGone = now; else if (now - tgGone > 120000) { tg.reset(); tgLevel = -1; } return null; }
                 tgGone = 0;
                 const g = tg.apply(r, now);
