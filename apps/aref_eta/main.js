@@ -262,8 +262,9 @@ mgu.run({
             setInterval(designTick, 4000);
             onRoute = guard('strip', () => { const r = stripRoute();
                 strip.pendingRoute = !!r;                              // a route: the status is polled even while stepped aside
-                if (!r && strip.idle && strip.idle()) return;          // idle: no route, nothing shown, no preview
-                strip.update(r, r ? R.arrivalText(r, Date.now()) : null, road());
+                const cpGuiding = val('cpm.projectedGuidanceActive') === true;   // (BMW's street name stays blank while it is)
+                if (!r && !cpGuiding && strip.idle && strip.idle()) return;          // idle: no route, nothing shown, no preview
+                strip.update(r, r ? R.arrivalText(r, Date.now()) : null, road(), cpGuiding);
             });
             setInterval(onRoute, 1000);
             // another app's cluster coming or going: everything of ours follows at once, not on its next tick
