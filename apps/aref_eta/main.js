@@ -130,13 +130,24 @@ mgu.run({
             // traffic colour, guessed from the time and distance left (CarPlay never sends Apple Maps' delay)
             const tg = new R.TrafficGuess();
             let tgGone = 0, tgLevel = -1;
+            // what the waypoints hold, without places (no names, addresses or coordinates): their count and the last's
+            // time, distance and flag fields, so a route that shows no ETA can be read from the log
+            const wpSummary = (v) => {
+                try {
+                    if (v && !Array.isArray(v) && Array.isArray(v.elements)) v = v.elements;
+                    if (!Array.isArray(v)) return 'waypoints ' + (v === undefined ? 'unset' : typeof v + ' keys ' + (v && typeof v === 'object' ? Object.keys(v).join(',') : ''));
+                    const d = v[v.length - 1] || {}, keep = {};
+                    ['travelTime', 'delayTime', 'delayStatus', 'isCheckeredFlag', 'stopOverNumber', 'formattedDistance', 'estimatedArrivalTime'].forEach((k) => { if (d[k] !== undefined) keep[k] = d[k]; });
+                    return v.length + ' waypoint(s), last ' + JSON.stringify(keep).slice(0, 300) + ' keys ' + Object.keys(d).join(',');
+                } catch (e) { return 'waypoints ?'; }
+            };
             const stripRoute = () => {
                 const r0 = trip(), w = vals['carplay.waypoints'], now = Date.now();
                 const r = (w && now - w.at > STALE_MS) ? null : guiding() && r0 && r0.src === 'carplay' ? r0 : null;   // BMW's strip is blank only during a CarPlay route
                 // why no ETA while CarPlay guides (once a minute): the flag, the route numbers and their age
                 if (!r && val('cpm.projectedGuidanceActive') === true && now - (stripRoute.told || 0) > 60000) {
                     stripRoute.told = now;
-                    note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', trip ' + (r0 ? r0.src : 'none'));
+                    note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', trip ' + (r0 ? r0.src : 'none') + ', ' + wpSummary(w && w.v));
                 }
                 if (!r) { if (!tgGone) tgGone = now; else if (now - tgGone > 120000) { tg.reset(); tgLevel = -1; } return null; }
                 tgGone = 0;
