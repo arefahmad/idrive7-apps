@@ -35,6 +35,7 @@ const SETTLE_MS = 300;        // skipping fast: a song is looked up once it has 
 const SKIP_MS = 4000;
 const CAR_DIR = '/tmp/mediaramdisk_hu/covers/';   // where the car's media service writes the playing song's cover
 const NATIVE_DEFER_MS = 2500;    // a cover the app shows natively is decoded here only after this long on the song
+const CAR_SLACK_MS = 1500;      // a car file written this long before the song's first request still counts as its (the app may ask late)
 const CAR_WAIT_MS = 1200;      // a new song: give the car this long to name its own cover before asking iTunes         // ... unless the song before it played this long (not skipping): then at once
 const MISSING_MS = 600000;    // no match found: asked again after 10 min (a skip can send a half-changed title)
 // The head unit gives each app a small disk quota for files it writes itself (Car Lyrics: 14.6 MB, all of it used by
@@ -351,7 +352,8 @@ class Artwork {
         track = named ? track : Object.assign({}, track, { cover: CAR_DIR + '__current__.jpg' });
         // the car reuses a few file names (cover_..._3.jpg): right after a skip the name can still hold the last song's
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
-        const since = (this.want && this.want.k === Artwork.key(track) ? this.want.since : Date.now()) - 1500;
+        // (Dec 7: within those 1.5 s a fast skip took the last song's file: refused below when that song had it)
+        const since = (this.want && this.want.k === Artwork.key(track) ? this.want.since : Date.now()) - CAR_SLACK_MS;
         // checked every 100 ms (was 300: the cover showed up to 0.3 s after the car wrote it), still ~2.4 s in all
         for (let i = 0; i < 24; i++) {
             try {
@@ -381,6 +383,15 @@ class Artwork {
                     else if (!same) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
                     else if (i === 0) this.log.info('artwork: the same album as the last song: its picture');
                 }
+                // the picture another song already took (the same file, not rewritten since) isn't this one's, unless
+                // it's the same album (the car keeps one file for an album)
+                const k0 = Artwork.key(track), mt = st.mtime.getTime();
+                if (this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt &&
+                    !(track.album && norm(track.album) === this.lastCar.album && norm(String(track.artist || '').split(/,|&/)[0]) === this.lastCar.artist)) {
+                    if (i === 23) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
+                    throw Object.assign(new Error('stale'), { code: 'STALE' });
+                }
+                this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]) };
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
                 let native = false;
                 if (this.opts.onCarFile) { try { native = this.opts.onCarFile(track, file) === true; } catch (e) { /* the decode below */ } }
@@ -408,7 +419,6 @@ class Artwork {
                     }
                     const v = this.fromJpeg(buf, f);
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime();
-                    this.lastCar = { file: file, mtime: st.mtime.getTime(), album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]) };
                     if (f) this._save(f, buf);
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
@@ -506,7 +516,13 @@ class Artwork {
         if (!avg) { let r = 0, g = 0, b = 0, k = 0; for (let i = 0; i < px.length; i += 64) { r += px[i]; g += px[i + 1]; b += px[i + 2]; k++; } avg = [r / k, g / k, b / k].map(Math.round); }
         const sq = { px: px, avg: avg };
         const e = { state: 'ready', at: Date.now(), cover: sq.px, n: n, tint: sq.avg };
-        if (this.opts.blur) { e.blur = backdrop(sq.px, n, BG_W, BG_H); e.blur2 = backdrop(sq.px, n, BG_W, BG_H, true); e.blobs = blobs(sq.px, n); }
+        if (this.opts.blur) {
+            e.blur = backdrop(sq.px, n, BG_W, BG_H); e.blur2 = backdrop(sq.px, n, BG_W, BG_H, true);
+            // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
+            // much as the two backdrops together, before anything showed)
+            e.blobs = null;
+            setImmediate(() => { e.blobs = blobs(sq.px, n); });
+        }
         return e;
     }
 }
