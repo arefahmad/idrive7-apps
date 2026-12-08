@@ -12,6 +12,18 @@
 const net = require('net');
 const SOCK = process.env.MGU_UPDATER_SOCK || '/dev/shm/mgu-updater/updater.sock';
 
+/** The updater's phase in a word for the HUD: Downloading, Installing, ... (its own word, capitalised, otherwise). */
+function verbOf(phase) {
+    const p = String(phase || '').toLowerCase();
+    if (/download|fetch/.test(p)) return 'Downloading';
+    if (/build|compil/.test(p)) return 'Building';
+    if (/extract|unpack/.test(p)) return 'Unpacking';
+    if (/verif|check/.test(p)) return 'Checking';
+    if (/install|deploy|activat/.test(p)) return 'Installing';
+    if (/remov|uninstall/.test(p)) return 'Removing';
+    return p ? p[0].toUpperCase() + p.slice(1) : 'Working';
+}
+
 class Store {
     constructor(log) { this.log = log; this.state = null; this.busy = null; this.sock = null; this.buf = ''; this.timer = null; }
 
@@ -42,7 +54,7 @@ class Store {
         if (!b || !b.id) return null;
         const c = this.state && (this.state.components || []).find((x) => x.id === b.id);
         const f = b.total > 0 && typeof b.progress === 'number' ? Math.max(0, Math.min(1, b.progress / b.total)) : null;
-        return { title: (c && c.title) || b.id, phase: String(b.phase || 'working'), f: f };
+        return { title: (c && c.title) || b.id, phase: String(b.phase || 'working'), verb: verbOf(b.phase), f: f };
     }
 
     net() {
@@ -53,4 +65,4 @@ class Store {
     }
 }
 
-module.exports = { Store, SOCK };
+module.exports = { Store, SOCK, verbOf };
