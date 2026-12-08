@@ -207,7 +207,10 @@ async function background(bg) {
     const parked = Parked.watch(bg, log);
     // Music (music.js): the light's brightness on the song's beat, from the homelab's beat maps; soft while driving,
     // flashes (and a new colour each bar) only with the car standing still and the setting on 'flash'
-    const music = new Music({ signals, log, settings, dataDir: bg.dataDir, moving: () => parked.moving() });
+    // (the homelab makes a missing beat map on request: http.js through the Store's uplink, as Car Lyrics)
+    let request = null;
+    try { const net = require('./http').client(bg.dataDir); request = (m, h, p, hd, b) => net.request(m, h, p, hd, b); } catch (e) { log.warn('music: no http: ' + e.message); }
+    const music = new Music({ signals, log, settings, dataDir: bg.dataDir, moving: () => parked.moving(), request: request });
     music.start();
     lights.music = (t) => music.level(t);            // (the picture on the screen)
     lights.musicPlan = (a, b, w) => music.plan(a, b, w);   // (the writes)
