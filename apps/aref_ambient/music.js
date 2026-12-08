@@ -36,6 +36,10 @@ class Music {
     constructor(o) {
         this.signals = o.signals; this.log = o.log; this.settings = o.settings; this.moving = o.moving || (() => null);
         this.dir = path.join(o.dataDir || '/tmp', 'beats');
+        // a song with no map: asked of the homelab at once (Dec 8: maps came every 2 h, 20 songs at a time, so a song's
+        // first plays had none); <data>/translate.json { host, key } as Car Lyrics'; request(m, host, path, headers, body)
+        this.request = o.request || null; this.cfgFile = path.join(o.dataDir || '/tmp', 'translate.json');
+        this.asked = new Map(); this.asking = null;
         this.np = null; this.cur = null; this.clk = null; this.map = null; this.mapKey = null;
     }
 
@@ -52,7 +56,7 @@ class Music {
         if (!t) return;
         const key = t.title + '|' + t.artist;
         if (!this.cur || this.cur.key !== key) {
-            this.cur = { key, title: t.title, artist: t.artist };
+            this.cur = { key, title: t.title, artist: t.artist, duration: t.duration || 0 };
             this.clk = null;
             this._load();
         }
@@ -84,8 +88,40 @@ class Music {
                 let n = 0;
                 this.map.bars = this.map.beats.map((_, i) => (n += this.map.bar[i] ? 1 : 0));   // bars started by each beat
                 this.log.info('music: "' + this.cur.title + '" ' + this.map.bpm + ' BPM, ' + this.map.beats.length + ' beats');
-            } else this.log.info('music: no beat map for "' + this.cur.title + '" yet');
-        } catch (e) { this.log.info('music: no beat map for "' + this.cur.title + '" yet'); }
+            } else { this.log.info('music: no beat map for "' + this.cur.title + '" yet'); this._ask(); }
+        } catch (e) { this.log.info('music: no beat map for "' + this.cur.title + '" yet'); this._ask(); }
+    }
+
+    /** The homelab makes this song's map now (~15-20 s): polled, saved into beats/, used as soon as it's there. */
+    _ask() {
+        if (!this.request || this.asking || !this.on()) return;
+        let c = null;
+        try { c = JSON.parse(fs.readFileSync(this.cfgFile, 'utf8')); } catch (e) { return; }
+        if (!c || !c.host || !c.key) return;
+        const key = this.mapKey, cur = this.cur;
+        if (Date.now() - (this.asked.get(key) || 0) < 30 * 60000) return;
+        this.asked.set(key, Date.now());
+        const body = JSON.stringify({ title: cur.title, artist: cur.artist, duration: cur.duration || 0, key: key });
+        const t0 = Date.now(), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+        this.log.info('music: asking the homelab for "' + cur.title + '"\'s beats');
+        this.asking = (async () => {
+            while (Date.now() - t0 < 4 * 60000) {
+                const r = await this.request('POST', c.host, '/api/lyrics/beats', { 'Content-Type': 'application/json', 'X-Lyrics-Key': c.key }, body);
+                if (r.status === 429) { await wait(15000); continue; }
+                if (r.status !== 200) throw new Error('homelab HTTP ' + r.status);
+                const j = JSON.parse(r.body.toString('utf8'));
+                if (j.done) {
+                    if (!j.ok || !j.map || !Array.isArray(j.map.beats)) { this.log.info('music: no beats from the homelab for "' + cur.title + '" (' + (j.note || '') + ')'); return; }
+                    try { fs.mkdirSync(this.dir); } catch (e) { /* there */ }
+                    fs.writeFileSync(path.join(this.dir, key + '.json'), JSON.stringify(j.map));
+                    this.log.info('music: beats for "' + cur.title + '" from the homelab in ' + Math.round((Date.now() - t0) / 1000) + ' s');
+                    if (this.mapKey === key) this._load();
+                    return;
+                }
+                await wait(5000);
+            }
+            this.log.info('music: the homelab took too long for "' + cur.title + '"');
+        })().catch((e) => this.log.warn('music: beats: ' + e.message)).then(() => { this.asking = null; });
     }
 
     /** the light at moment t (ms epoch): { k, hue } or null */
