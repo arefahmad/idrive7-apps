@@ -107,7 +107,8 @@ mgu.run({
             let rows = null;
             if (show || now < previewUntil) {
                 rows = []; const job = store.job(), n = store.net();
-                if (job) rows.push({ label: 'Store', text: job.f !== null ? Math.round(job.f * 100) + '%' : job.phase, f: job.f, tone: 'ok' });
+                // the app the Store is working on by name, and what it's doing (Dec 8, Aref: say exactly what's downloading)
+                if (job) rows.push({ label: job.title, text: job.verb + (job.f !== null ? ' ' + Math.round(job.f * 100) + '%' : ''), short: job.f !== null ? Math.round(job.f * 100) + '%' : job.verb, f: job.f, tone: 'ok', wide: true });
                 rows.push(n ? { label: n.kind === 'wifi' ? 'Wi-Fi' : 'Network', text: n.online ? (n.name || 'online') : 'offline', f: null, tone: n.online ? 'ok' : 'off' }
                     : { label: 'Network', text: 'unknown', f: null, tone: 'off' });
                 if (battery !== null) rows.push({ label: 'Battery', text: battery + '%', f: battery / 100, tone: battery < 30 ? 'warn' : 'ok' });
@@ -181,7 +182,7 @@ mgu.run({
         let picVer = null, pressedAt = {};
         const press = (k, fn) => () => { pressedAt[k] = Date.now(); fn(); };
         const lit = (k) => Date.now() - (pressedAt[k] || 0) < 180;
-        const sample = [{ label: 'Store', text: '45%', f: 0.45, tone: 'ok' }, { label: 'Wi-Fi', text: 'Your hotspot', f: null, tone: 'ok' }, { label: 'Battery', text: '82%', f: 0.82, tone: 'ok' }];
+        const sample = [{ label: 'Cluster renderer', text: 'Downloading 45%', short: '45%', f: 0.45, tone: 'ok', wide: true }, { label: 'Wi-Fi', text: 'Your hotspot', f: null, tone: 'ok' }, { label: 'Battery', text: '82%', f: 0.82, tone: 'ok' }];
         function tile(cv, key, x, y, w, h, run) {
             cv.roundRect(x, y, w, h, 26, lit(key) ? C.tile2 : C.tile);
             if (run) FS.button(cv, key, x, y, w, h, press(key, run), { r: 26, slop: 6 });
