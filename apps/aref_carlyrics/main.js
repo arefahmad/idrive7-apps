@@ -54,8 +54,12 @@ const IFACES = [
 // pixel picture ids (record.setImage): two sets, so the last song's pictures stay while the new ones fade in over them
 const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }];   // blobs: 4 ids from blob
 const ids = (a) => (a && a.ids) || SLOTS[0];
-const ART_FADE_MS = 280;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
-const LYR_IN_MS = 500;
+const ART_FADE_MS = 320;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
+const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
+// a skip: the last song stays on screen as it was until the new cover is ready, up to this long, then the title, lyrics,
+// cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
+// cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
+const SWAP_HOLD_MS = 1000;
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
@@ -264,16 +268,13 @@ mgu.run({
                 cv.fade(base);
             }
             /**
-             * While the cover loads: a plain glass tile (no colour of its own: the song's colours read as a random green or
-             * pink screen), a soft light sweeping across it; the cover fades in over it when it's ready.
+             * While the cover loads (past SWAP_HOLD_MS): a still glass tile, no colour of its own (the song's colours read as
+             * a random green or pink screen) and no moving light (Dec 8, Aref: the sweep over a blank tile looked off);
+             * the cover fades in over it when it's ready.
              */
             function loadingArt(cv, x, y, s, r, P, now) {
                 cv.roundRect(x, y, s, s, r, G.withAlpha(WHITE, 0.08));
-                const ph = ((now % 1800) / 1800) * 1.6 - 0.3, bx = x + ph * s, bw = s * 0.45;
-                cv.clip(x, y, s, s);
-                cv.gradientRect(bx - bw / 2, y, bw, s, [[0, G.withAlpha(WHITE, 0)], [0.5, G.withAlpha(WHITE, 0.10)], [1, G.withAlpha(WHITE, 0)]]);
-                cv.noclip();
-                busy(now + 60);           // (the sweep moves: frames keep coming while it shows)
+                cv.strokeRoundRect(x, y, s, s, r, 1, G.withAlpha(WHITE, 0.14));
             }
 
             /** the last song's cover under the new one while they crossfade; returns the level to put back (or null) */
@@ -891,8 +892,16 @@ mgu.run({
             }
 
             const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
+            let holdKey = null, holdFrom = 0;
             ctx.loop('MAIN', 2, guard('main', async () => {
                 if (probe) { await drawProbe(); return; }
+                // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
+                // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
+                if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); busy(holdFrom + SWAP_HOLD_MS + 50); }
+                if (cur && lastDrawAt && Date.now() - holdFrom < SWAP_HOLD_MS) {
+                    const artWait = !artFor() && artState !== 'error' && artState !== 'missing', lyrWait = lyricsNow().state === 'loading';
+                    if (artWait || lyrWait) return;
+                }
                 // one clock for the frame in FRAME_MS steps: a frame like the last one isn't sent again
                 const now = Math.floor(Date.now() / FRAME_MS) * FRAME_MS;
                 // the pace: 60 frames a second while something moves fast (a line gliding, a fade), else 30
