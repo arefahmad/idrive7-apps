@@ -60,7 +60,8 @@ const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long af
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
 const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
-const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment)
+const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment); its words don't:
+                                  // they light on the song's own time (Dec 8, Aref: the first word lit before it was sung)
 const GLIDE_MS = 620;             // the lyrics glide to the next line over this long
 const STAGGER_MS = 45;            // ... each line below a little after the one above (Apple Music's ripple)
 const FADE_MS = 320;              // a line brightens (and the last one fades) over this long
@@ -677,7 +678,7 @@ mgu.run({
                     if (a <= 0.01) continue;
                     if (!b.rows.length) { dots(cv, Q.LX, y, j === i ? 1 : a, lines, j, p); continue; }
                     drawSubs(cv, b, Q.LX, y, a, blur);
-                    if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p, Q.LX, y, a, [Q.LX - 20, top, W - (Q.LX - 20), bottom - top]); continue; }
+                    if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p - LEAD_MS, Q.LX, y, a, [Q.LX - 20, top, W - (Q.LX - 20), bottom - top]); continue; }
                     b.rows.forEach((row, k) => soft(cv, row, Q.LX, y + k * LYR.lh + Math.round(LYR.size * 0.8), LYR.size, a, blur));
                 }
                 cv.noclip();
@@ -1009,7 +1010,8 @@ mgu.run({
                 const lyr = lyricsNow();
                 if (lyr.state !== 'synced') return null;
                 const p = position() + LEAD_MS;
-                return { lines: lyr.lines, i: LyricsLib.lineAt(lyr.lines, p), p: p, playing: !!clk.playing, mode: settings.get('translation') || 'en',
+                // (the line shows LEAD_MS early to be read; its words light on the song's own time, Dec 8)
+                return { lines: lyr.lines, i: LyricsLib.lineAt(lyr.lines, p), p: p - LEAD_MS, playing: !!clk.playing, mode: settings.get('translation') || 'en',
                     trv: translator.ver, size: HUD_SIZE[settings.get('hud_size')] || 32, width: HUD_W[settings.get('hud_width')] || 520,
                     rows: Number(settings.get('hud_rows')) || 3, lift: HUD_LIFT[settings.get('hud_place')] || 0 };
             }, () => ({ bold: F_BOLD, med: F_MED }));
