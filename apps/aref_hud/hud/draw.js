@@ -52,12 +52,31 @@ function drawReady(cv, t) {
     cv.text('Warmed up', cx - 62 * s, cy + 11 * s, 32 * s, C.white, B);
 }
 
+/** text cut with … to fit w px at size. */
+function fitText(cv, text, size, o, w) {
+    let t = String(text);
+    if (cv.textWidth(t, size, o) <= w) return t;
+    while (t.length > 1 && cv.textWidth(t + '…', size, o) > w) t = t.slice(0, -1);
+    return t + '…';
+}
+
 /** The info as full rows (alone on the HUD). */
 function drawRows(cv, rows, a, dy) {
     const rh = 42;
     rows.slice(0, 3).forEach((r, i) => {
         const y = 12 + i * rh + dy, base = y + 28;
         cv.circle(26, y + 19, 6, A(tone(r.tone), a));
+        if (r.wide) {
+            // a name and what's happening to it (the Store's job): the name as long as fits, a thin bar under the row
+            const tw = cv.textWidth(r.text, 22, B);
+            cv.text(fitText(cv, r.label, 22, M, W - 16 - tw - 14 - 44), 44, base, 22, A(C.white, a), M);
+            cv.text(r.text, W - 16, base, 22, A(C.white, a), Object.assign({ align: 'right' }, B));
+            if (r.f !== null && r.f !== undefined) {
+                cv.roundRect(44, y + 36, W - 60, 4, 2, A(C.track, a));
+                if (r.f > 0) cv.roundRect(44, y + 36, Math.max(4, (W - 60) * r.f), 4, 2, A(C.white, a));
+            }
+            return;
+        }
         cv.text(r.label, 44, base, 22, A(C.dim, a), M);
         if (r.f !== null && r.f !== undefined) {
             const bx = 190, bw = 180;
@@ -75,9 +94,9 @@ function drawChips(cv, rows, a, dy) {
         const x = 12 + i * (cw + gap);
         cv.roundRect(x, y, cw, ch, 12, A('#ffffff', 0.12 * a));
         cv.circle(x + 14, y + 15, 5, A(tone(r.tone), a));
-        cv.text(r.label, x + 26, y + 19, 16, A(C.dim, a), M);
+        cv.text(fitText(cv, r.label, 16, M, cw - 32), x + 26, y + 19, 16, A(C.dim, a), M);
         // the value: shortened to fit its chip
-        let t = String(r.text), size = 18;
+        let t = String(r.short || r.text), size = 18;
         while (t.length > 3 && cv.textWidth(t, size, B) > cw - 20) t = t.slice(0, -2) + '…';
         cv.text(t, x + 12, y + 35, size, A(C.white, a), B);
         if (r.f !== null && r.f !== undefined && r.f > 0) cv.roundRect(x + 12, y + ch - 5, Math.max(4, (cw - 24) * r.f), 3, 1.5, A(C.white, a * 0.8));
@@ -117,9 +136,10 @@ function side(o) {
     }
     (o.rows || []).slice(0, 3).forEach((r) => {
         if (y > SH - 50) return;
-        const short = r.label === 'Wi-Fi' || r.label === 'Network' ? (r.tone === 'off' ? 'off' : 'on') : r.text;
+        const short = r.label === 'Wi-Fi' || r.label === 'Network' ? (r.tone === 'off' ? 'off' : 'on') : r.short || r.text;
         cv.circle(SW / 2, y + 10, 6, tone(r.tone));
-        cv.text(r.label === 'Network' ? 'Net' : r.label, SW / 2, y + 34, 15, C.dim, Object.assign({ align: 'center' }, M));
+        // (the narrow strip: the Store's app name as far as it fits)
+        cv.text(r.label === 'Network' ? 'Net' : fitText(cv, r.label, 15, M, SW - 8), SW / 2, y + 34, 15, C.dim, Object.assign({ align: 'center' }, M));
         cv.text(String(short).slice(0, 6), SW / 2, y + 58, 20, C.white, Object.assign({ align: 'center' }, B));
         y += 64;
     });
