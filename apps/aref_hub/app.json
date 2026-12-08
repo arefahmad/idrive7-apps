@@ -2,7 +2,7 @@
   "id": "aref_hub",
   "title": "Car Hub",
   "description": "ETA Bar, HUD, Start Climate, Car Watch and Cabin Light in one app: each runs as it does on its own, with its own settings, but the head unit runs one app instead of five (each app costs ~60 MB on its own). Tap a tile to open one.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "vendor": "aref",
   "loggingId": "OARD",
   "mguAppStartType": "autostart",

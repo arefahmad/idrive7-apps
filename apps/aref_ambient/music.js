@@ -143,8 +143,8 @@ class Music {
     /**
      * Flow (the default): the light follows the song's shape, not its hits. Brightness rises and falls with the song's
      * energy (its loudness, smoothed over a few seconds, so a chorus swells and a verse settles), with a soft breath on
-     * each bar's first beat; the colour drifts slowly around the look's own colour and warms a little as the song
-     * builds. The two sides are written in turn, each a moment after the other, so a change travels across the cabin.
+     * each bar's first beat; the colour stays the look's own (before Dec 8 it drifted up to 45 degrees as the song
+     * built). The two sides are written in turn, each a moment after the other, so a change travels across the cabin.
      * Small steps only (a write every ~0.4 s a side, skipped when the light would barely change).
      */
     _flow(from, to, writeMs) {
@@ -187,9 +187,9 @@ class Music {
         const parked = this.moving() === false;
         const floor = parked ? 0.25 : 0.45;
         const k = floor + (1 - floor) * Math.min(1, 0.15 + 0.85 * e) * (0.88 + 0.12 * breath);
-        // colour: around the look's colour, +-25 degrees over 16 bars, and up to 20 degrees warmer as the song builds
-        const hue = 25 * Math.sin(2 * Math.PI * pos / (bar * 16)) - 20 * Math.max(0, e - 0.5) * 2;
-        return { k: k, hue: (hue + 360) % 360 };
+        // the colour stays the look's own (Dec 8, Aref: Comfort's blue drifted to purple, each side at its own moment:
+        // "the lights are all over the place"); only the brightness flows
+        return { k: k, hue: 0 };
     }
 
     state() {
