@@ -89,6 +89,7 @@ function baseTitle(t) {
     return String(t || '')
         .replace(/\s+-\s+[^-]*\b(remaster(ed)?|version|edit|mix|live|mono|stereo|deluxe|anniversary|single|bonus|acoustic|demo)\b.*$/i, '')
         .replace(/\s*[([](feat\.?|ft\.?|with)\s[^)\]]*[)\]]/ig, '')
+        .replace(/\s*[([](prod\.?|produced by)\s[^)\]]*[)\]]/ig, '')   // "Wake Up [Prod Underdogs]" (Dec 8: iTunes found nothing)
         .trim() || String(t || '');
 }
 

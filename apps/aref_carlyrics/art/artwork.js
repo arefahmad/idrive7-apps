@@ -249,7 +249,7 @@ class Artwork {
         }
         // no cover (offline, iTunes failed) and the car may have written this song's picture since: look again (every 2 s)
         if (e && (e.state === 'error' || e.state === 'missing') && now - (e.carScanAt || 0) > 2000 && !this.busy.has(k + '#car') &&
-            this.want.k === k && now - this.want.since < 60000) {      // (the song's first minute: not forever)
+            this.want.k === k && (now - this.want.since < 60000 || now - (e.carScanAt || 0) > 5000)) {   // (then every 5 s, the whole song)
             e.carScanAt = now;
             this.busy.add(k + '#car');
             this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
@@ -354,6 +354,10 @@ class Artwork {
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
         // (Dec 7: within those 1.5 s a fast skip took the last song's file: refused below when that song had it)
         const since = (this.want && this.want.k === Artwork.key(track) ? this.want.since : Date.now()) - CAR_SLACK_MS;
+        // ... or written after the last song's picture (Dec 8: the app asked 3.8 s late, busy, and this song's file
+        // counted as old for the rest of the song: a question mark where Car Lyrics showed the cover)
+        const kNow = Artwork.key(track), last = this.lastCar && this.lastCar.k !== kNow ? this.lastCar : null;
+        const fresh = (t) => t >= since || (last !== null && t > last.mtime);
         // checked every 100 ms (was 300: the cover showed up to 0.3 s after the car wrote it), still ~2.4 s in all
         for (let i = 0; i < 24; i++) {
             try {
@@ -363,17 +367,17 @@ class Artwork {
                     // the newest picture in the same folder written since the song changed
                     const dir = require('path').dirname(file);
                     const pick = fs.readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n)).map((n) => ({ f: require('path').join(dir, n), t: fs.statSync(require('path').join(dir, n)).mtime.getTime() }))
-                        .filter((x) => x.t >= since).sort((a, b) => b.t - a.t)[0];
+                        .filter((x) => fresh(x.t)).sort((a, b) => b.t - a.t)[0];
                     if (!pick) throw e;
                     file = pick.f; st = fs.statSync(file);
                 }
-                if (st.mtime.getTime() < since) {
+                if (!fresh(st.mtime.getTime())) {
                     // a newer picture in the folder than the named one (the car moved on to another number): that one
                     const dir = require('path').dirname(file);
                     let newer = null;
                     try {
                         newer = fs.readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n)).map((n) => ({ f: require('path').join(dir, n), t: fs.statSync(require('path').join(dir, n)).mtime.getTime() }))
-                            .filter((x) => x.t >= since).sort((a, b) => b.t - a.t)[0] || null;
+                            .filter((x) => fresh(x.t)).sort((a, b) => b.t - a.t)[0] || null;
                     } catch (e) { /* unreadable */ }
                     // the same album as the last song the car's picture showed: the car keeps the file (Dec 6: these
                     // waited 2.4 s, then went to iTunes, and offline never got a cover)
