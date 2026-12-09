@@ -19,6 +19,9 @@ const SIZES = { normal: 0, fit: 60, bigger: 70, big: 78, biggest: 85 };
 // 'fit' (Dec 6, from Aref's photo of the HUD test grid: the HUD shows only about x 120-680, y 100-377 of its 800 x 480):
 // the map 60 % wide and moved up to the top of that window, leaving its bottom right for the song and ETA card
 const FIT_Y = -34;
+// every size laid out the same way (Dec 9, Aref: any size but 'fit' looked wrong and lost the card): the map's top at
+// the top of the visible window (y 100), or, too tall for it, centred in it; px the map moves (hud_y), by size
+const HUD_Y = { fit: FIT_Y, bigger: -16, big: -2, biggest: -2 };
 
 class MapHud {
     constructor(ctx, cfg, save, note) {
@@ -79,7 +82,7 @@ class MapHud {
             const wasY = st.hud_y !== undefined ? Number(st.hud_y) || 0 : 0;
             if (this._send({ cmd: 'hud', on: '1' }) && this._send({ cmd: 'cluster', on: '0' })) {
                 if (pct && pct !== was) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
-                if (size === 'fit' && wasY !== FIT_Y) this._send({ cmd: 'hud', hud_y: String(FIT_Y) });
+                if (HUD_Y[size] !== undefined && wasY !== HUD_Y[size]) this._send({ cmd: 'hud', hud_y: String(HUD_Y[size]) });
                 w.pct = was; w.y = wasY; w.size = size;
                 this.cfg.mapHudPrev = w; this.save();
                 if (this.onSent) this.onSent(true);
@@ -93,7 +96,7 @@ class MapHud {
             if (size !== prev.size) {
                 const pct = SIZES[size];
                 if (pct) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
-                this._send({ cmd: 'hud', hud_y: String(size === 'fit' ? FIT_Y : (prev.y || 0)) });
+                this._send({ cmd: 'hud', hud_y: String(HUD_Y[size] !== undefined ? HUD_Y[size] : (prev.y || 0)) });
                 prev.size = size; this.save();
                 this.note('map on the HUD: size now ' + size + ' (' + (pct || prev.pct) + ' %)');
             }
