@@ -252,10 +252,8 @@ class Lights extends EventEmitter {
             const q = this._mq[0];
             if (!q) break;
             if (q.soft) {
-                const l0 = this.lights.find((l) => l.bus === q.bus), had = l0 && this._last.get(l0);
-                const base = l0 ? S.lightAt(this.scene, l0, now - this.t0) : null;
-                const tiny = had && base && Math.abs(had.bright - Math.round(base.bright * q.k * this._dim)) < 2 &&
-                    Math.abs(S.hueOf(had.rgb) - S.hueOf(q.hue ? S.turn(base.rgb, q.hue) : base.rgb)) < 3 && now - had.at < 2500;
+                // (every light of the side: a step that would barely change any of them is skipped)
+                const tiny = this.lights.filter((l) => l.bus === q.bus).every((l) => this._tiny(l, this._musicWant(l, q, now), now));
                 if (q.at < now - W || tiny) { this._mq.shift(); continue; }
             } else if (!q.down && q.at < now - W) { this._mq.shift(); continue; }
             break;
@@ -268,10 +266,33 @@ class Lights extends EventEmitter {
         if (e.bus === null && e.left === undefined) e.left = 1; else this._mq.shift();
         const lights = this.lights.filter((l) => l.bus === bus);
         if (!lights.length) return null;
-        const base = S.lightAt(this.scene, lights[0], now - this.t0);
-        const rgb = e.hue ? S.turn(base.rgb, e.hue) : base.rgb, bright = Math.max(1, Math.round(base.bright * e.k * this._dim));
-        const want = { rgb: rgb, bright: bright };
-        return { lights: lights, want: want, hold: MOVE_HOLD_S, frame: writeFrame(bus, ALL, rgb, bright, MOVE_HOLD_S) };
+        const wants = lights.map((l) => this._musicWant(l, e, now));
+        // one colour for the whole side: one write for all of it (the beat's pace); a look with two colours (upper and
+        // lower) or Album colours: a light at a time, round the side, those that changed (Dec 9: one write for all made
+        // a two-colour side one colour, the first light's)
+        if (wants.every((w) => same(w, wants[0]))) return { lights: lights, want: wants[0], hold: MOVE_HOLD_S, frame: writeFrame(bus, ALL, wants[0].rgb, wants[0].bright, MOVE_HOLD_S) };
+        if (!this._rr) this._rr = [0, 0];
+        for (let n = 0; n < lights.length; n++) {
+            const i = (this._rr[bus] + n) % lights.length, l = lights[i], w = wants[i];
+            if (this._tiny(l, w, now)) continue;
+            this._rr[bus] = (i + 1) % lights.length;
+            return { lights: [l], want: w, hold: MOVE_HOLD_S, frame: writeFrame(bus, l.nad, w.rgb, w.bright, MOVE_HOLD_S) };
+        }
+        return null;
+    }
+
+    /** What Music asks of light l for step e ({ k, hue, pal }). */
+    _musicWant(l, e, now) {
+        const base = S.lightAt(this.scene, l, now - this.t0);
+        const rgb = e.pal ? (e.pal[S.partOf(l) === 'upper' ? 'upper' : 'lower'] || base.rgb) : e.hue ? S.turn(base.rgb, e.hue) : base.rgb;
+        return { rgb: rgb, bright: Math.max(1, Math.round(base.bright * e.k * this._dim)) };
+    }
+    /** light l already shows about w (and not long ago): no write for it */
+    _tiny(l, w, now) {
+        const had = this._last.get(l);
+        if (!had || now - had.at > 2500) return false;
+        const dh = Math.abs(S.hueOf(had.rgb) - S.hueOf(w.rgb));
+        return Math.abs(had.bright - w.bright) < 2 && Math.min(dh, 360 - dh) < 3;
     }
 
     /** Music has the light moving now (a beat map and the song playing). */
@@ -291,7 +312,7 @@ class Lights extends EventEmitter {
         let v = S.lightAt(sc, light, t == null ? now - this.t0 : t);
         // Music (music.js): the look's colour, its brightness on the beat (and parked, its colour turned each bar)
         const m = this.music && !scene ? this.music(now + MUSIC_LEAD_MS) : null;
-        if (m) v = { rgb: m.hue ? S.turn(v.rgb, m.hue) : v.rgb, bright: Math.max(1, Math.round(v.bright * m.k)) };
+        if (m) v = { rgb: m.pal ? (m.pal[S.partOf(light) === 'upper' ? 'upper' : 'lower'] || v.rgb) : m.hue ? S.turn(v.rgb, m.hue) : v.rgb, bright: Math.max(1, Math.round(v.bright * m.k)) };
         return { rgb: v.rgb, bright: Math.round(v.bright * this._dim) };
     }
 

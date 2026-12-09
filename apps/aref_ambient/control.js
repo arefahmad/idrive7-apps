@@ -14,7 +14,7 @@
  * The car locked and left (parked or standby, nobody in it: away(true)): every light back to the car's own and nothing
  * renewed; someone back in (living, ignition, driving): the look again, with the welcome sweep when it is on.
  * Over the look (or the car's own colour), with their settings switched on (both off by default): turn(side) - while a turn signal is on, that side's
- * door lines blink green, fully on and off, as fast as the lights take it (setting turnGlow; hazards: both sides; not with
+ * door lines glow steady amber while it is on (Dec 9: it blinked green as fast as the lights took it, out of step; setting turnGlow; hazards: both sides; not with
  * the car locked and left); doors(open) - an open door's line blinks red until it closes (setting doorRed; not with
  * the car locked and left, so a door left open does not keep the body module awake); with the hazards on (setting
  * hazardRed) every light pulses red, bright then dim, in place of the turn glow (not with the car locked and left). Left is
@@ -26,7 +26,10 @@ const FLASH_FILE = process.env.MGU_AMBIENT_FLASH || '/dev/shm/mgu-ambient-flash.
 const FAVS = 6;
 const DEFAULT_LOOK = { kind: 'solid', upper: { rgb: [120, 60, 255], bright: 80 }, lower: { rgb: [120, 60, 255], bright: 80 }, speed: 2 };
 const NIGHT = 0.5;
-const GLOW = [0, 230, 60], RED = [255, 0, 0];
+// the turn glow: indicator amber (it was green, Dec 9), steady on that side while the signal is on
+const GLOW = [255, 110, 0], RED = [255, 0, 0];
+const TURN_HOLD_MS = 1300;      // the signal off this long before the glow goes (it may report each blink)
+const steady = (rgb) => () => ({ rgb, bright: 100 });
 /* On one frame, dark the next (the light on at no brightness: black, not the car's own colour). */
 const blink = (rgb) => (t, on) => (on ? { rgb, bright: 100 } : { rgb: [0, 0, 0], bright: 0 });
 /* Bright one frame, dim the next (every light one colour: one write a bus, so it keeps about the hazards' pace). */
@@ -117,7 +120,31 @@ class Control {
     }
 
     /** The turn signals: 'left', 'right', 'both' (hazards) or null. */
-    turn(side) { this._turn = side || null; this.signals(); }
+    turn(side) {
+        side = side || null;
+        clearTimeout(this._turnOff);
+        if (!side && this._turn) { this._turnOff = setTimeout(() => { this._turn = null; this.signals(); }, TURN_HOLD_MS); return; }
+        this._turn = side; this.signals();
+    }
+
+    /**
+     * The shift flash (Dec 9: it only came from the Redline app, which isn't installed): the lights red for a moment
+     * when the revs reach the shift point (Settings: shiftRpm), a quarter second early for the lights' own delay,
+     * once per climb (again after the revs fall 1000 under it); only while driving, rising fast.
+     */
+    rpm(rpm, speed, now) {
+        if (!(rpm > 0)) return;
+        const at = Number(this.settings.get('shiftRpm')) || 6500, last = this._rpmLast;
+        this._rpmLast = { rpm: rpm, t: now };
+        if (rpm < at - 1000) { this._shiftArmed = true; return; }
+        if (!last || !this._shiftArmed || this.settings.get('flashAlerts') === false || this._away || !(speed > 5)) return;
+        const rate = (rpm - last.rpm) / Math.max(20, now - last.t) * 1000;          // rpm a second
+        if (rate > 800 && rpm + rate * 0.25 >= at) {
+            this._shiftArmed = false;
+            this.lights.flash(RED, 700);
+            this.log.info('ambient: shift flash at ' + Math.round(rpm) + ' rpm, rising ' + Math.round(rate) + ' rpm/s (lit at ~' + at + ')');
+        }
+    }
     /** The doors open: some of DOORS. */
     doors(open) { this._doors = (open || []).filter((d) => DOORS.indexOf(d) >= 0); this.signals(); }
     /** The turn signal's glow, the hazards' red pulse and the open doors' red, as the settings and the car say now. */
@@ -135,7 +162,7 @@ class Control {
         const key = sides.join() + (both ? '+2' : '');
         if (key !== this._glow) {
             this._glow = key;
-            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null, blink(GLOW));
+            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null, steady(GLOW));
         }
         this._carDoor();
         // our red blink: the open doors the car's own warning doesn't show
