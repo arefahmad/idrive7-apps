@@ -10,12 +10,17 @@ atlasW, atlasH, alpha (zlib, base64: one byte per pixel), glyphs: { codepoint: [
 with x, y, w, h the glyph's box in the atlas, ox, oy its offset from the pen on the baseline (oy < 0 is
 above it) and adv the pen's advance. The text drawn needs no kerning (the kit draws glyph by glyph).
 
-Characters: printable ASCII, Latin-1, and the quotes, dashes and dots lyrics use. Not installed on the car.
+Characters: printable ASCII, Latin-1, and the quotes, dashes and dots lyrics use; with BAKE_EXTRA=1 also Latin
+Extended-A and Cyrillic. Not installed on the car.
 """
 import base64, hashlib, json, os, sys, zlib
 from PIL import Image, ImageDraw, ImageFont
 
 CHARS = [c for c in range(32, 127)] + [c for c in range(160, 256)] + [0x2018, 0x2019, 0x201C, 0x201D, 0x2013, 0x2014, 0x2026, 0x2022, 0x00B7, 0x2122]
+# BAKE_EXTRA=1 (Car Lyrics, Dec 9: Russian and Turkish songs drew '?'): Latin Extended-A (Turkish ğ ş ı İ, Polish,
+# Czech ...) and Cyrillic (Russian, Ukrainian, Serbian, Bulgarian: U+0400-045F, Ґ ґ)
+if os.environ.get('BAKE_EXTRA') == '1':
+    CHARS += list(range(0x0100, 0x0180)) + list(range(0x0400, 0x0460)) + [0x0490, 0x0491]
 ATLAS_W = 1024
 PAD = 1
 

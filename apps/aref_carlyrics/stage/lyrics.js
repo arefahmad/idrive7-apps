@@ -63,14 +63,28 @@ function clean(s) {
     return fold(String(s || '').replace(/[\u266a\u266b\u266c\u2669]/g, '')).replace(/\s+/g, ' ').trim();
 }
 /** Text folded to the kit's fonts (as clean(), spacing kept): for titles and names too. */
+// what Car Lyrics' fonts draw (data/fonts, Dec 9: Latin-1, Latin Extended-A and Cyrillic too) and the kit's Arabic
+const KEEP = /[\u0000-\u017f\u0400-\u045f\u0490\u0491\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]/;
+/** Text as the fonts can draw it: letters they have stay (Turkish ş ğ ı, Russian й ё), others lose their accents. */
 function fold(s) {
     s = String(s || '');
-    try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* no ICU: as is */ }
+    try { s = s.normalize('NFC'); } catch (e) { /* no ICU: as is */ }
+    // (Dec 9: everything lost its accents here, so Turkish ş ğ ç came out s g c and Russian й as и)
+    s = s.replace(/[^\u0000-\u007f]/g, (c) => {
+        if (KEEP.test(c)) return c;
+        try { return c.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { return c; }
+    });
     s = s.replace(/[\u2018\u2019\u201a\u201b\u2032\u00b4`\u201c\u201d\u201e\u00ab\u00bb\u00a0\u2009\u200b\u00df\u00e6\u00c6\u0153\u0152\u00f8\u00d8\u0142\u0141\u0111\u0110\u00a1\u00bf\u2012\u2010\u2011]/g, (c) => FOLD[c]);
     return s;
 }
+/** Accents off every letter (for matching names, not drawing): Ş -> S, й -> и. */
+function foldAscii(s) {
+    s = String(s || '');
+    try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* no ICU: as is */ }
+    return s.replace(/\u0131/g, 'i');
+}
 /** Every character in the kit's Latin fonts (kit/runtime/fonts: ASCII and a few signs). */
-const DRAWABLE = /^[\x20-\x7e\u00a0-\u00ff\u00b0\u00b1\u00b2\u00b3\u00b7\u00d7\u03bc\u2013\u2014\u2018\u2019\u201c\u201d\u2026\u20ac\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]*$/;   // Latin, and Arabic (kit/runtime/arabic.js)
+const DRAWABLE = /^[\x20-\x7e\u00a0-\u017f\u00b0\u00b1\u00b2\u00b3\u00b7\u00d7\u03bc\u2013\u2014\u2018\u2019\u201c\u201d\u2026\u20ac\u0400-\u045f\u0490\u0491\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]*$/;   // Latin (with Extended-A: Turkish), Cyrillic (Russian), and Arabic (kit/runtime/arabic.js)
 /** Whether an entry's lyrics can be drawn (nearly every line in the fonts). */
 function showable(entry) {
     const lines = entry.lines ? entry.lines.map((l) => l.text) : entry.text || [];
@@ -301,4 +315,4 @@ function lineAt(lines, ms) {
     return ans;
 }
 
-module.exports = { Lyrics, parseLrc, lineAt, entryOf, baseTitle, showable, clean, fold };
+module.exports = { Lyrics, parseLrc, lineAt, entryOf, baseTitle, showable, clean, fold, foldAscii };
