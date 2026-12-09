@@ -70,6 +70,7 @@ class HudCard {
     }
 
     _draw(c) {
+        if ((this.h || H) <= 34) return this._line(c);
         const W = this.w, Hh = this.h || H, cv = new Canvas(W, Hh), B = { font: this.fonts.bold, literal: true }, M = { font: this.fonts.med, literal: true };
         const z = Hh < 60 ? 0.78 : 1, CV = Math.round(COVER * z * (Hh / H > 0.85 ? 1 : 0.95));   // compact: smaller type
         // right: the arrival, then the time left and distance under it
@@ -105,6 +106,26 @@ class HudCard {
             const max = Math.max(60, W - x - (rightW ? rightW + 24 : 4));
             cv.text(fit(cv, m.title, Math.round(22 * z), max, B), x, Math.round(28 * z), Math.round(22 * z), WHITE, B);
             cv.text(fit(cv, m.artist, Math.round(18 * z), max, M), x, Math.round(52 * z), Math.round(18 * z), GRAY, M);
+        }
+        return cv;
+    }
+
+    /** One line (the bigger HUD map sizes, Dec 9): a small cover, the song, and on the right the arrival · time left. */
+    _line(c) {
+        const W = this.w, Hh = this.h, cv = new Canvas(W, Hh), B = { font: this.fonts.bold, literal: true }, M = { font: this.fonts.med, literal: true };
+        // black: nothing on the HUD, so over the map's bottom edge (78 %, 85 %) the line has a clean band of its own
+        cv.clear([0, 0, 0, 255]);
+        const p = c.parts || [], arr = p.find((q) => q.k === 'arrival'), min = p.find((q) => q.k === 'min');
+        const right = [arr ? arr.v + (arr.u && arr.u !== 'arrival' ? ' ' + arr.u : '') : '', min ? min.v + ' ' + min.u : ''].filter(Boolean).join('  ·  ');
+        let rw = 0;
+        if (right) { rw = cv.textWidth(right, 19, B); cv.text(right, W - 4, Hh - 7, 19, min && min.c ? (COL[min.c] || WHITE) : WHITE, Object.assign({ align: 'right' }, B)); }
+        const m = c.music;
+        if (m && m.title) {
+            let x = 4;
+            const CV = Hh - 2;
+            if (m.cover && m.cover.px) { cv.drawImage(m.cover.px, m.cover.n, m.cover.n, x, 1, CV, CV); x += CV + 8; }
+            const max = Math.max(40, W - x - (rw ? rw + 18 : 4)), song = m.artist ? m.title + '  –  ' + m.artist : m.title;
+            cv.text(fit(cv, song, 18, max, B), x, Hh - 8, 18, WHITE, B);
         }
         return cv;
     }
