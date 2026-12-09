@@ -40,6 +40,8 @@ class Music {
         // first plays had none); <data>/translate.json { host, key } as Car Lyrics'; request(m, host, path, headers, body)
         this.request = o.request || null; this.cfgFile = path.join(o.dataDir || '/tmp', 'translate.json');
         this.asked = new Map(); this.asking = null;
+        // Album colours: the song's cover (artwork.js, as ETA Bar's: the car's file, the pack, iTunes) -> two LED colours
+        this.artwork = o.artwork || null; this.palKey = null; this.palVal = null;
         this.np = null; this.cur = null; this.clk = null; this.map = null; this.mapKey = null;
     }
 
@@ -50,13 +52,33 @@ class Music {
     }
 
     on() { return (this.settings.get('music') || 'off') !== 'off'; }
+    mode() { return this.settings.get('music') || 'flow'; }
+    /** Flow's brightness under these (Colour flow and Album colours add colour to it). */
+    flowLike() { const m = this.mode(); return m === 'flow' || m === 'colour' || m === 'album'; }
+
+    /** Album colours: { upper, lower } (rgb) from the song's cover, or null while it loads. */
+    pal() {
+        if (this.mode() !== 'album' || !this.artwork || !this.cur) return null;
+        let e = null;
+        try { e = this.artwork.get({ title: this.cur.title, artist: this.cur.artist, album: this.cur.album, cover: this.cur.cover }); } catch (err) { return null; }
+        if (!e || e.state !== 'ready' || !e.cover) return this.palKey === this.cur.key ? this.palVal : null;
+        const k = this.cur.key + '#' + e.ver;
+        if (k !== this.palKey) {
+            this.palKey = k; this.palVal = palette(e.cover, e.n);
+            this.log.info('music: album colours for "' + this.cur.title + '": ' + JSON.stringify(this.palVal));
+        }
+        return this.palVal;
+    }
+
+    /** Colour flow: the look's colour turns slowly with the song, +-20 degrees over 16 bars, every light at once. */
+    static colourHue(pos, period) { const h = 20 * Math.sin(2 * Math.PI * pos / (period * 64)); return (h + 360) % 360; }
 
     _follow() {
         const t = this.np.track();
         if (!t) return;
         const key = t.title + '|' + t.artist;
         if (!this.cur || this.cur.key !== key) {
-            this.cur = { key, title: t.title, artist: t.artist, duration: t.duration || 0 };
+            this.cur = { key, title: t.title, artist: t.artist, album: t.album || '', cover: t.cover || null, duration: t.duration || 0 };
             this.clk = null;
             this._load();
         }
@@ -127,9 +149,19 @@ class Music {
     /** the light at moment t (ms epoch): { k, hue } or null */
     level(t) {
         if (!this.on() || !this.cur || !this.clk || !this.cur.playing) return null;
-        if (!this.map) { if (Date.now() - (this.loadedAt || 0) > 60000) this._load(); return null; }
+        const pal = this.pal();
+        if (!this.map) {
+            if (Date.now() - (this.loadedAt || 0) > 60000) this._load();
+            return pal ? { k: 1, hue: 0, pal: pal } : null;          // (album colours even before the beat map)
+        }
         const pos = this._clockAt(t), b = this.map.beats;
-        if ((this.settings.get('music') || 'flow') === 'flow') return this.flowAt(pos, 60000 / this.map.bpm);
+        if (this.flowLike()) {
+            const v = this.flowAt(pos, 60000 / this.map.bpm);
+            if (!v) return pal ? { k: 1, hue: 0, pal: pal } : null;
+            if (this.mode() === 'colour') v.hue = Music.colourHue(pos, 60000 / this.map.bpm);
+            if (pal) v.pal = pal;
+            return v;
+        }
         // the last beat at or before pos (binary search)
         let lo = 0, hi = b.length - 1;
         if (pos < b[0] || pos > b[hi] + 2000) return null;
@@ -153,8 +185,16 @@ class Music {
      * the sides take turns (left on one beat, right on the next), so every beat still shows.
      */
     plan(from, to, writeMs) {
-        if (!this.on() || !this.cur || !this.clk || !this.cur.playing || !this.map) return [];
-        if ((this.settings.get('music') || 'flow') === 'flow') return this._flow(from, to, writeMs);
+        if (!this.on() || !this.cur || !this.clk || !this.cur.playing) return [];
+        if (!this.map) {
+            // Album colours with no beat map yet: the cover's colours, still (one step a second, written once)
+            const pal = this.pal();
+            if (!pal) return [];
+            const out = [];
+            for (let t = Math.ceil(from / 1000) * 1000; t <= to; t += 1000) out.push({ at: t, bus: (t / 1000) % 2, k: 1, hue: 0, pal: pal, key: 'p' + t, soft: true });
+            return out;
+        }
+        if (this.flowLike()) return this._flow(from, to, writeMs);
         const p0 = this._clockAt(from), off = from - p0;          // song ms -> epoch: + off
         const b = this.map.beats, out = [], period = 60000 / this.map.bpm;
         const both = period >= 4 * writeMs;
@@ -184,15 +224,18 @@ class Music {
      * Small steps only (a write every ~0.4 s a side, skipped when the light would barely change).
      */
     _flow(from, to, writeMs) {
-        const W = Math.max(150, writeMs), out = [], step = W;
+        const W = Math.max(150, writeMs), out = [], step = W, mode = this.mode(), pal = this.pal();
         const p0 = this._clockAt(from), off = from - p0, period = 60000 / this.map.bpm;
         let t = Math.ceil(from / step) * step;
         for (; t <= to; t += step) {
             const slot = Math.round(t / step), bus = slot % 2;
-            const pos = t - off + (bus ? 120 : 0);                     // the second side a moment later: a wave
+            // the second side a moment later: a wave (Flow); Colour flow and Album colours: every light the same moment, so
+            // the two sides never show two shades of one colour (Dec 8)
+            const pos = t - off + (bus && mode === 'flow' ? 120 : 0);
             const v = this.flowAt(pos, period);
             if (!v) continue;
-            out.push({ at: t, bus: bus, k: v.k, hue: v.hue, key: 'f' + slot, soft: true });
+            const hue = mode === 'colour' ? Music.colourHue(pos, period) : v.hue;
+            out.push({ at: t, bus: bus, k: v.k, hue: hue, pal: pal, key: 'f' + slot, soft: true });
         }
         return out;
     }
@@ -234,4 +277,47 @@ class Music {
     }
 }
 
-module.exports = { Music };
+/**
+ * Two LED colours from a cover (n x n RGBA): the strongest hue (by how much of the cover is that colour, weighted by
+ * how vivid) for the upper lights, the next one at least 45 degrees away for the lower ones (else the first, turned 35
+ * degrees). LEDs show only vivid colour, so each is taken at full brightness and at least 70 % saturation; a cover
+ * with almost no colour (black and white) gives warm white.
+ */
+function palette(px, n) {
+    const bins = new Array(12).fill(0).map(() => ({ w: 0, r: 0, g: 0, b: 0 }));
+    let vivid = 0, total = 0;
+    const step = Math.max(1, Math.floor(n / 48));
+    for (let y = 0; y < n; y += step) for (let x = 0; x < n; x += step) {
+        const i = (y * n + x) * 4, r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx, s = mx ? (mx - mn) / mx : 0;
+        total++;
+        if (v < 0.18 || s < 0.22) continue;
+        let h = 0;
+        if (mx === r) h = ((g - b) / (mx - mn)) % 6; else if (mx === g) h = (b - r) / (mx - mn) + 2; else h = (r - g) / (mx - mn) + 4;
+        h = (h * 60 + 360) % 360;
+        const w = s * v, bin = bins[Math.floor(h / 30) % 12];
+        bin.w += w; bin.r += px[i] * w; bin.g += px[i + 1] * w; bin.b += px[i + 2] * w; vivid++;
+    }
+    const WARM = [255, 170, 90];
+    if (!total || vivid < total * 0.04) return { upper: WARM, lower: WARM };
+    const order = bins.map((b, i) => ({ b: b, i: i })).filter((x) => x.b.w > 0).sort((a, c) => c.b.w - a.b.w);
+    const led = (b) => {
+        const r = b.r / b.w, g = b.g / b.w, bl = b.b / b.w, mx = Math.max(r, g, bl), mn = Math.min(r, g, bl);
+        let h = 0;
+        if (mx === mn) h = 0; else if (mx === r) h = ((g - bl) / (mx - mn)) % 6; else if (mx === g) h = (bl - r) / (mx - mn) + 2; else h = (r - g) / (mx - mn) + 4;
+        h = (h * 60 + 360) % 360;
+        const s = Math.max(0.7, mx ? (mx - mn) / mx : 0);
+        return { h: h, rgb: hsv(h, s, 1) };
+    };
+    const a = led(order[0].b);
+    const far = order.slice(1).find((x) => { const h = led(x.b).h, d = Math.abs(h - a.h); return Math.min(d, 360 - d) >= 45 && x.b.w >= order[0].b.w * 0.12; });
+    const b = far ? led(far.b) : { rgb: hsv((a.h + 35) % 360, 0.85, 1) };
+    return { upper: a.rgb, lower: b.rgb };
+}
+function hsv(h, s, v) {
+    const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+    const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+module.exports = { Music, palette };

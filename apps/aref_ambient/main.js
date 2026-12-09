@@ -178,7 +178,7 @@ async function background(bg) {
         log.info('vehicle state: none from the car, not driven or used for ' + IDLE_MS / 60000 + ' min: parked');
         control.away(true);
     }, 30000);
-    // the turn signals: that side's door lines blink green; an open door: its line red (settings turnGlow, doorRed, both off
+    // the turn signals: that side's door lines steady amber; an open door: its line red (settings turnGlow, doorRed, both off
     // until switched on)
     signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: (v) => control.turn(turnOf(v)) }, log)
         .catch((e) => log.warn('turn signals: ' + (e && e.message || e)));
@@ -210,9 +210,21 @@ async function background(bg) {
     // (the homelab makes a missing beat map on request: http.js through the Store's uplink, as Car Lyrics)
     let request = null;
     try { const net = require('./http').client(bg.dataDir); request = (m, h, p, hd, b) => net.request(m, h, p, hd, b); } catch (e) { log.warn('music: no http: ' + e.message); }
-    const music = new Music({ signals, log, settings, dataDir: bg.dataDir, moving: () => parked.moving(), request: request });
+    // Album colours (Music): the song's cover, as ETA Bar finds it (the car's file first), small and block-decoded
+    let artwork = null;
+    try {
+        const ART = require('./artwork');
+        artwork = new ART.Artwork(request || (() => Promise.reject(new Error('offline'))), log, undefined,
+            { px: 64, blur: false, cache: 4, quick: false, quickOnly: true, keepRaw: false, dir: require('path').join(bg.dataDir, 'covers'), ownMax: 1500000 });
+    } catch (e) { log.warn('music: no artwork: ' + e.message); }
+    const music = new Music({ signals, log, settings, dataDir: bg.dataDir, moving: () => parked.moving(), request: request, artwork: artwork });
     music.start();
     lights.music = (t) => music.level(t);            // (the picture on the screen)
+    // the shift flash: the revs (Settings: shiftRpm), Cabin Light's own since Dec 9 (it came from the Redline app)
+    try {
+        const car = new Car(bg, ['rpm', 'speed'], { demo: false });
+        car.onSample((d) => { try { control.rpm(d.rpm, d.speed, Date.now()); } catch (e) { /* next sample */ } });
+    } catch (e) { log.warn('shift flash: no car data: ' + e.message); }
     lights.musicPlan = (a, b, w) => music.plan(a, b, w);   // (the writes)
     const checks = () => gateChecks({ setting: settings.get('strobe') === true, stealth: settings.get('stealth') === true, away: control._away, moving: parked.moving() });
     // Stop all (kit/panic.js) from any app: nothing new starts until it ends
@@ -474,7 +486,7 @@ mgu.run({
             if (editing) return editBar(cv, t, x);
             G.button(cv, t, x, 240, 0, 48, 'Original colour', () => { control.carColour(); return redraw(); }, { primary: !control.on(), key: 'car2' });
             status(cv, t, x, 330);
-            // over every look, off until switched on: the turn signal's green glow, an open door's red, the hazards' red
+            // over every look, off until switched on: the turn signal's amber glow, an open door's red, the hazards' red
             // pulse. Under the other ambient app's warning (4 lines, to y 440) all three side by side, a little lower
             const togs = others.comfort ? [[x, 460, 128, 40, 'Turn glow'], [x + 136, 460, 128, 40, 'Door red'], [x + 272, 460, 128, 40, 'Hazard red']]
                 : [[x, 400, 400, 48], [x, 456, 194, 48], [x + 206, 456, 194, 48]];
@@ -513,7 +525,10 @@ mgu.run({
             x = tog('follow', settings.get('follow') !== false ? 'Following driving mode' : 'Not following', x);
             x = tog('welcome', 'Welcome sweep at start', x);
             x = tog('sportPulse', 'Sport pulse', x);
-            tog('flashAlerts', 'Redline shift flash', x);
+            x = tog('flashAlerts', 'Shift flash', x);
+            // the revs it flashes at (tap: the next of 6,000 / 6,300 / 6,500 / 6,800)
+            const RPMS = ['6000', '6300', '6500', '6800'], at = String(settings.get('shiftRpm') || '6500');
+            G.button(cv, t, x, 440, 0, 48, 'at ' + Number(at).toLocaleString('en-US') + ' rpm', () => { settings.set('shiftRpm', RPMS[(RPMS.indexOf(at) + 1) % RPMS.length]); return redraw(); }, { key: 'shift-rpm' });
         }
 
         function drawFavs(cv, t) {
