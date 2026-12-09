@@ -22,8 +22,8 @@ const querystring = require('querystring');
 const HOST = 'lrclib.net';
 const CACHE = 40;                  // tracks kept
 const RETRY_MS = 30000;            // after a failed lookup (offline, LRCLIB busy)
-const DURATION_SLACK = 3;
-const SPEED_RE = /\b(sped[\s-]*up|speed[\s-]*up|slowed|nightcore|super\s*slowed)\b/i;   // a version that is the same recording, faster or slower          // s: LRCLIB's own matching tolerance for /api/get is 2 s
+const DURATION_SLACK = 3;          // s: LRCLIB's own matching tolerance for /api/get is 2 s
+const SPEED_RE = /\b(sped[\s-]*up|speed[\s-]*up|slowed|nightcore|super\s*slowed)\b/i;   // a version that is the same recording, faster or slower
 
 /** Parse LRC text: [mm:ss.xx] lines (several stamps per line allowed), [offset:+/-ms]. */
 function parseLrc(lrc) {

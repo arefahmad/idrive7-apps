@@ -499,7 +499,8 @@ class Artwork {
     }
 
     fromJpeg(buf, f) {
-        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
+        // opts.quickOnly (Cabin Light's album colours): the block averages are plenty, ~2.3x less work than a full decode
+        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: !!this.opts.quickOnly, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
         const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
         if (f && this.opts.keepRaw !== false) this._saveRaw(f, sq.px);
         return this.fromPixels(sq.px, sq.avg);

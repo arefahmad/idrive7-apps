@@ -2,7 +2,7 @@
   "id": "aref_ambient",
   "title": "Cabin Light",
   "description": "Aref's ambient lighting: any colour, animations, a look for each driving mode, door and turn-signal lights, and Music: the lights move with the song's beat (beat maps from the owner's homelab).",
-  "version": "0.3.10",
+  "version": "0.4.0",
   "vendor": "aref",
   "loggingId": "OARB",
   "signals": {
@@ -78,6 +78,14 @@
         [
           "flow",
           "Flow with the song"
+        ],
+        [
+          "colour",
+          "Colour flow"
+        ],
+        [
+          "album",
+          "Album colours"
         ],
         [
           "pulse",
@@ -163,14 +171,39 @@
     },
     {
       "key": "flashAlerts",
-      "label": "Redline shift flash",
+      "label": "Shift flash (red at the shift point)",
       "type": "bool",
       "default": true,
       "hidden": true
     },
     {
+      "key": "shiftRpm",
+      "label": "Shift flash at",
+      "type": "choice",
+      "default": "6500",
+      "options": [
+        [
+          "6000",
+          "6,000 rpm"
+        ],
+        [
+          "6300",
+          "6,300 rpm"
+        ],
+        [
+          "6500",
+          "6,500 rpm"
+        ],
+        [
+          "6800",
+          "6,800 rpm"
+        ]
+      ],
+      "hidden": true
+    },
+    {
       "key": "turnGlow",
-      "label": "Turn signal glow",
+      "label": "Turn signal glow (amber on that side)",
       "type": "bool",
       "default": false,
       "hidden": true
@@ -448,7 +481,9 @@
   "autostart": true,
   "mguAppStartType": "autostart",
   "share": [
-    "aref_carlyrics/net/http.js"
+    "aref_carlyrics/net/http.js",
+    "aref_carlyrics/art/artwork.js",
+    "aref_carlyrics/vendor/jpeg_decoder.js"
   ],
   "internet": true
 }
