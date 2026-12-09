@@ -62,6 +62,16 @@ mgu.run({
             cv.text('Car Hub', r.x + r.w / 2 + 8, r.y + 28, 20, WHITE, Object.assign({ align: 'center' }, B));
             cv.text('<', r.x + 18, r.y + 29, 22, WHITE, B);
             FS.button(cv, 'hub_back', r.x, r.y, r.w, r.h, () => { if (api) api.open(null); return null; }, { r: r.h / 2 });
+            // beside it, the open app's Settings (Dec 9, Aref: no way into Cabin Light's settings: BMW's bar, which has
+            // the Settings button, is hidden on the hub's full-screen page). ETA Bar has its own button on its page.
+            if (active.id === 'aref_eta') return;
+            const s = { x: r.x + r.w + 10, y: r.y, w: 130, h: r.h };
+            cv.roundRect(s.x, s.y, s.w, s.h, s.h / 2, '#2c2c2ecc');
+            cv.text('Settings', s.x + s.w / 2, s.y + 28, 20, WHITE, Object.assign({ align: 'center' }, B));
+            FS.button(cv, 'hub_settings', s.x, s.y, s.w, s.h, () => {
+                try { const b = ctx.ui && ctx.ui.rhmi && ctx.ui.rhmi.getByName('BTN_SETTINGS'); if (b && b.emit) b.emit('action', {}); } catch (e) { /* none */ }
+                return null;
+            }, { r: s.h / 2 });
         };
         api = await hub.start(ctx, present, { drawHome: drawHome, drawBack: drawBack, w: W, h: H, widgetFor: 'aref_eta',
             tileAt: (mods, x, y) => { const t = tiles(FS.area(ctx.canvas(W, H))).find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h); return t ? mods.find((m) => m.id === t.a.id) : null; } });
