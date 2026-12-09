@@ -22,7 +22,8 @@ const querystring = require('querystring');
 const HOST = 'lrclib.net';
 const CACHE = 40;                  // tracks kept
 const RETRY_MS = 30000;            // after a failed lookup (offline, LRCLIB busy)
-const DURATION_SLACK = 3;          // s: LRCLIB's own matching tolerance for /api/get is 2 s
+const DURATION_SLACK = 3;
+const SPEED_RE = /\b(sped[\s-]*up|speed[\s-]*up|slowed|nightcore|super\s*slowed)\b/i;   // a version that is the same recording, faster or slower          // s: LRCLIB's own matching tolerance for /api/get is 2 s
 
 /** Parse LRC text: [mm:ss.xx] lines (several stamps per line allowed), [offset:+/-ms]. */
 function parseLrc(lrc) {
@@ -234,9 +235,28 @@ class Lyrics {
             }
             if (exact && rec && !rec.duration) this._keep(track, Object.assign({}, rec, { duration: exact.duration }));   // checked: it is this version
             this.log.info('lyrics: ' + disk.state + ' from disk');
-            return disk;
+            return this._stretch(disk, rec, track);
         }
         return this._lookupNet(track);
+    }
+
+    /**
+     * A sped-up or slowed version (the title or album says so) with only the original's lyrics: the same recording
+     * played faster or slower, so every time scales by the lengths' ratio (Dec 9, Aref: "timing is way off"; "Over
+     * (Sped Up)" got "Over"'s times, ~25 % slow by the end). Any other version keeps its times: a radio edit or a
+     * longer intro isn't a uniform stretch. Its word times are scaled too; the homelab isn't asked for new ones.
+     */
+    _stretch(entry, rec, track) {
+        const secs = (track.duration || 0) / 1000, was = rec && Number(rec.duration);
+        if (!entry || !entry.lines || !secs || !(was > 0) || Math.abs(was - secs) <= DURATION_SLACK) return entry;
+        if (!SPEED_RE.test(String(track.title || '') + ' ' + String(track.album || ''))) return entry;
+        const k = secs / was;
+        if (k < 0.6 || k > 1.6) return entry;
+        const sc = (x) => (typeof x === 'number' ? Math.round(x * k) : x);
+        entry.lines.forEach((l) => { l.t = sc(l.t); if (l.w) l.w = l.w.map(sc); if (l.we) l.we = l.we.map(sc); });
+        entry.stretched = k; entry.aligned = true;          // (no homelab word times for it: they'd be keyed to the original)
+        this.log.info('lyrics: "' + track.title + '" is ' + (k < 1 ? 'sped up' : 'slowed') + ': the original\'s times x ' + k.toFixed(3) + ' (' + Math.round(was) + ' s -> ' + Math.round(secs) + ' s)');
+        return entry;
     }
 
     /** LRCLIB's record for exactly this song and length (its /api/get, 2 s either way), or null. */
@@ -285,12 +305,19 @@ class Lyrics {
             const best = Lyrics.pick(Array.isArray(list) ? list : [], track);
             if (best) rec = best;
         }
+        // a sped-up / slowed version LRCLIB has no lyrics for: the original's (any length), stretched below
+        if (!useful(rec) && SPEED_RE.test(track.title + ' ' + (track.album || ''))) {
+            const plain = track.title.replace(/\s*[([-][^)\]]*\b(sped|speed|slowed|nightcore)\b[^)\]]*[)\]]?/ig, '').trim() || track.title;
+            const list = await this._json('/api/search?' + querystring.stringify({ track_name: baseTitle(plain), artist_name: artist })).catch(() => []);
+            const orig = Lyrics.pick(Array.isArray(list) ? list : [], { title: plain, artist: track.artist, artist1: track.artist1, duration: 0 });
+            if (orig && orig.syncedLyrics) rec = orig;
+        }
         const v = entryOf(rec);
         this.log.info('lyrics: ' + v.state + (v.lines ? ' (' + v.lines.length + ' lines)' : ''));
         if (this.dir && rec && (rec.syncedLyrics || rec.plainLyrics || rec.instrumental)) {
             this._keep(track, rec);
         }
-        return v;
+        return this._stretch(v, rec, track);
     }
 
     /** The best search hit: same title and artist, duration within a few seconds, synced first. */

@@ -343,12 +343,8 @@ mgu.run({
                 if (dur) cv.roundRect(bx, py + 16, Math.max(4, Math.min(1, pos / dur) * bw), 4, 2, WHITE);
                 cv.text(mmss(pos), px + 22, py + 24, 16, G.withAlpha(WHITE, 0.75), M);
                 cv.text(dur ? '-' + mmss(dur - pos) : '', px + pw - 22, py + 24, 16, G.withAlpha(WHITE, 0.75), Object.assign({ align: 'right' }, M));
-                if (!clk && cv.own) {
-                    const bw2 = 220, bx2 = A.right - 24 - bw2, by2 = py - 4;
-                    glassRect(cv, bx2, by2, bw2, 44, 22);
-                    cv.text('Song just started', bx2 + bw2 / 2, by2 + 29, 18, WHITE, { align: 'center', font: F_BOLD, literal: true });
-                    FS.button(cv, 'sync', bx2, by2, bw2, 44, sync, { r: 22 });
-                }
+                // (no "Song just started" button any more, Dec 9: it popped up whenever the page came back from the parking
+                // sensor view before the car's time did)
             }
 
             function geo(A) {
@@ -574,14 +570,6 @@ mgu.run({
                 if (dur) cv.text('-' + mmss(dur - pos), x + s, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
                 const state = !cur.playing ? 'Paused' : !clk ? 'Timed from the song change' : '';
                 if (state) cv.text(state, x + s / 2, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
-                // no time from the car: the Sync button (here where the kit runs the screen, the bar's elsewhere)
-                if (!clk && cv.own) {
-                    const bw = 220, bx = x + (s - bw) / 2, bt = py + 44;
-                    cv.roundRect(bx, bt, bw, 46, 23, G.withAlpha(WHITE, 0.14));
-                    cv.strokeRoundRect(bx, bt, bw, 46, 23, 1, G.withAlpha(WHITE, 0.3));
-                    cv.text('Song just started', bx + bw / 2, bt + 30, 18, WHITE, { align: 'center', font: F_BOLD, literal: true });
-                    FS.button(cv, 'sync', bx, bt, bw, 46, sync, { r: 23 });
-                }
             }
 
             /* the lyrics' layout for a song: each line wrapped, and where it sits (cached; textWidth isn't free) */
@@ -1042,7 +1030,7 @@ mgu.run({
                 if (key === shownKey && !force) return;
                 shownKey = key;
                 PROBE_BTNS.forEach((b) => ui.visible(b, probe));
-                ui.visible('BTN_SYNC', !probe && !clk);
+                ui.visible('BTN_SYNC', false);   // (the Sync button: gone, Dec 9)
                 ui.text('BTN_PROBE', probe ? 'Lyrics' : 'Probe');
             };
             ctx.onLayout(guard('layout', () => showButtons(true)));
