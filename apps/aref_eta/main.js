@@ -301,11 +301,16 @@ mgu.run({
             const hudPlace = () => {
                 // 'fit' (the default since Dec 6): the HUD's visible window is about x 120-680, y 100-377 (Aref's grid
                 // photo); the map at its top, the card in the bottom right, right of BMW's speed limit and speed
-                if ((ctx.settings.get('map_hud_size') || 'fit') === 'fit') return { x: 380, y: 318, w: 296, h: 54 };
-                const pct = HUD_PCT[ctx.settings.get('map_hud_size') || 'fit'] || 78;
-                const w = Math.round(800 * pct / 100), h = Math.round(w * 480 / 1088), x = Math.round((800 - w) / 2), y = Math.round((480 - h) / 2);
-                // under the map, or over it (Settings > HUD card place; Dec 5: under it showed nothing on Aref's HUD)
-                return ctx.settings.get('hud_card_place') === 'over' ? { x: x, y: Math.max(0, y - 62 - 6), w: w } : { x: x, y: Math.min(480 - 62, y + h + 6), w: w };
+                const size = ctx.settings.get('map_hud_size') || 'fit';
+                if (size === 'fit') return { x: 380, y: 318, w: 296, h: 54 };
+                // the other sizes (Dec 9): the map at the top of the visible window (maphud.js HUD_Y); the card one line
+                // high in the window under it when there's room (Bigger: 30 px), else over the map's bottom edge
+                const V = { x0: 120, x1: 680, y0: 100, y1: 377 };
+                const pct = HUD_PCT[size] || 78, w = 800 * pct / 100, h = w * 480 / 1088;
+                const top = h <= V.y1 - V.y0 ? V.y0 : V.y0 + (V.y1 - V.y0 - h) / 2;
+                const x = Math.round(Math.max(V.x0, (800 - w) / 2)), cw = Math.round(Math.min(V.x1, (800 + w) / 2)) - x;
+                const free = V.y1 - (top + h);
+                return { x: x, y: Math.round(free >= 30 ? top + h + 1 : V.y1 - 30), w: cw, h: 28 };
             };
             const hudTick = guard('hud card', () => {
                 if (!strip.cr) return;
