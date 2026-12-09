@@ -63,6 +63,7 @@ const SWAP_HOLD_MS = 1000;
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
+const WORD_MS = 1000 / 40;        // a word lighting (and nothing faster moving): 40 frames a second
 const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
 const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment); its words don't:
                                   // they light on the song's own time (Dec 8, Aref: the first word lit before it was sung)
@@ -246,7 +247,7 @@ mgu.run({
 
             /* ---------- smooth changes: what's on screen, what it fades from, and the frame pace ---------- */
             let back = { a: null, P: null, key: '' }, backPrev = null, backAt = 0;
-            let busyUntil = 0, lastDrawAt = 0;
+            let busyUntil = 0, lastDrawAt = 0, wordUntil = 0;
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
@@ -813,7 +814,9 @@ mgu.run({
                 while (wk + 1 < flatW.length && flatW[wk + 1].c0 <= done) wk++;
                 const wf = wk < 0 ? 0 : Math.max(0, Math.min(1, (done - flatW[wk].c0) / Math.max(1, flatW[wk].c1 - flatW[wk].c0)));
                 // a word is lighting: 60 frames a second, so it moves smoothly (30 looked steppy)
-                if (done > 0 && done < wordLay.chars - 1) busy(Date.now() + 120);
+                // a word is lighting: WORD_MS frames (40 a second; Dec 9: 60 for the whole song cost ~a quarter of a core on a
+                // head unit 86 % busy; 30 looked steppy, Dec 2). Glides and crossfades keep 60 (busy)
+                if (done > 0 && done < wordLay.chars - 1) wordUntil = Math.max(wordUntil, Date.now() + 120);
                 wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
                 wordLay.rows.forEach((row, k) => {
                     const by = y + k * LYR.lh + Math.round(size * 0.8);
@@ -895,11 +898,13 @@ mgu.run({
                 // the pace: 60 frames a second while something moves fast (a line gliding, a fade), else 30
                 const t = Date.now(), fadingIn = ctx.display && ctx.display.fadeLevel && ctx.display.fadeLevel() < 1;
                 const quick = t < busyUntil || fadingIn || (toast && t < toast.until + 50 && (t - toast.at < 300 || toast.until - t < 350));
-                if (!quick && t - lastDrawAt < SLOW_MS - 4) return;
+                const pace = quick ? 0 : t < wordUntil ? WORD_MS : SLOW_MS;
+                if (pace && t - lastDrawAt < pace - 4) return;
                 // smoothness while something moves (the word light, a glide): gaps between drawn frames, once a minute
                 // (Dec 6: the light "sometimes skips"; the kit's 10 s averages hide single late frames)
-                if (quick && lastDrawAt && t - lastDrawAt < 2000) {
-                    const g = t - lastDrawAt; fg.n++; fg.sum += g; if (g > 25) fg.late++; if (g > 50) fg.bad++; if (g > fg.max) fg.max = g;
+                if ((quick || t < wordUntil) && lastDrawAt && t - lastDrawAt < 2000) {
+                    // late: over 1.5 frames of this pace (60 a second: 25 ms; the word light's 40: 37 ms)
+                    const g = t - lastDrawAt, lateAt = (pace || FRAME_MS) * 1.5; fg.n++; fg.sum += g; if (g > lateAt) fg.late++; if (g > lateAt * 2) fg.bad++; if (g > fg.max) fg.max = g;
                 }
                 if (t - fg.at > 60000) {
                     if (fg.n) log.info('frames: ' + fg.n + ' while moving, ' + (fg.sum / fg.n).toFixed(1) + ' ms apart on average, ' + fg.late + ' over 25 ms, ' + fg.bad + ' over 50 ms, longest ' + fg.max + ' ms');
