@@ -29,7 +29,10 @@ const ISL = require('./island');
 // BMW's pop-up slots (cluster-render's README / conf, robertnisipeanu/idrive-apps): the cluster's 0x201 / 0x202 and the
 // HUD's 0x321 (calls, status pop-ups such as heated steering: content 0x1000600) and 0x322 (media and list pop-ups,
 // 0x1000251; pushed to the cluster as 0x1000351 in 0x202). Route guidance in them never counts: the service's own list.
-const POPUP_SLOTS = ['200', '201', '202', '321', '322'];
+// Only the cluster's: a call or a media / list pop-up on the HUD (0x321, 0x322) doesn't cover the strip (Dec 9, Aref:
+// it stepped aside for them; the car's log had 0x322 alone, nothing on the cluster). If BMW mirrors one to the cluster
+// it comes in 0x202, which still counts.
+const POPUP_SLOTS = ['200', '201', '202'];
 // 0x200 (content 0x1000500): BMW's toggle pop-ups (heated steering and the like) show there 0.5-4 s (Nov 30); it can
 // also stay up longer, which POPUP_MAX_MS caps
 const GUIDANCE = ['1000200', '1000201', '1000210', '1000211', '1000300', '1000301', '1000310', '1000311', '1000312', '1000313', '1000314', '1000360'];
