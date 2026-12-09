@@ -237,7 +237,7 @@ class Artwork {
             try {
                 if (require('fs').statSync(track.cover).mtime.getTime() > e.carMtime + 200) {
                     this.busy.add(k + '#car');
-                    this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+                    this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
                 }
             } catch (x) { /* gone */ }
         }
@@ -245,14 +245,14 @@ class Artwork {
         if (e && e.state === 'ready' && e.src !== 'car' && track.cover && e.carTried !== track.cover && !this.busy.has(k + '#car')) {
             e.carTried = track.cover;
             this.busy.add(k + '#car');
-            this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
         }
         // no cover (offline, iTunes failed) and the car may have written this song's picture since: look again (every 2 s)
         if (e && (e.state === 'error' || e.state === 'missing') && now - (e.carScanAt || 0) > 2000 && !this.busy.has(k + '#car') &&
             this.want.k === k && (now - this.want.since < 60000 || now - (e.carScanAt || 0) > 5000)) {   // (then every 5 s, the whole song)
             e.carScanAt = now;
             this.busy.add(k + '#car');
-            this._fromCar(track, this._file(k)).then((v) => { if (v) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
         }
         if (e && !again && !(e.state === 'error' && now - e.at > RETRY_MS) && !(e.state === 'missing' && now - e.at > MISSING_MS)) return e;
         if (this.want.k !== k) this.want = { k: k, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
@@ -308,6 +308,9 @@ class Artwork {
         }
         // the car's own copy of the phone's artwork (offline; the file can come a moment after the metadata)
         const car = await this._fromCar(track, f);
+        // (a song skipped past while shown natively: nothing more for it, no iTunes search; Dec 9: 4-13 s searches
+        // for songs already gone, on the hub's one thread)
+        if (car && car.skipped) return null;
         if (car) return car;
         // the homelab's pack keeps covers by title and artist only (no album): that file too
         if (f && !fs.existsSync(f) && fAlt && fs.existsSync(fAlt)) { try { const buf = fs.readFileSync(fAlt); await this._quick(track, buf, 'disk'); const v = this.fromJpeg(buf, f); v.src = 'disk'; this.log.info('artwork: from the pack in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* unreadable */ } }
@@ -405,7 +408,7 @@ class Artwork {
                 if (native) {
                     const k0 = Artwork.key(track);
                     await new Promise((ok) => setTimeout(ok, NATIVE_DEFER_MS));
-                    if (this.want && this.want.k !== k0) { this.log.info('artwork: skipped the decode, shown natively (another song now)'); return null; }
+                    if (this.want && this.want.k !== k0) { this.log.info('artwork: skipped the decode, shown natively (another song now)'); return { skipped: true }; }
                 }
                 const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
@@ -453,7 +456,9 @@ class Artwork {
      * homelab's files (another owner) are never touched. Old uncompressed .rgba files (0.16.x) always go.
      */
     _trim() {
-        if (!this.opts.dir || this._trimming) return;
+        // at most once a minute (Dec 9: each song's save listed and statted the whole folder)
+        if (!this.opts.dir || this._trimming || Date.now() - (this._trimAt || 0) < 60000) return;
+        this._trimAt = Date.now();
         this._trimming = true;
         const fs = require('fs'), path = require('path'), me = process.getuid ? process.getuid() : -1, max = this.opts.ownMax || OWN_MAX;
         setImmediate(() => {
