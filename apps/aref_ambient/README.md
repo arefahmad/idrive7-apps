@@ -24,11 +24,13 @@ four writes both sides light together; faster songs take turns, left on one beat
 Settings → **Music**: Off, **Flow with the song** (default), Pulse on the beat, or Pulse driving, flash when parked.
 
 **Flow** follows the song's shape, not its hits: brightness rises and falls with the song's energy (its loudness,
-smoothed over seconds, so a chorus swells and a verse or a break settles), a soft breath on each bar's first beat,
-and the colour drifting slowly around your look's colour, a little warmer as the song builds. The sides are written
-in turn, a moment apart, so each change travels across the cabin. The light modules have no fade of their own (a
-write is "this colour now"), so Flow moves in small steps: on real songs a median of 1-2 brightness points and 1-5
-degrees of colour per write. No microphone: the car's microphones belong to calls, eCall and voice control, apps
+smoothed over seconds and stretched to the song's own quiet and loud parts, so a chorus swells and a verse or a break
+settles), with a breath on each bar's first beat. The colour stays your look's own. Driving, the light goes from about
+a quarter of your look's brightness in the quietest parts to full in the loudest (never under 20 %); parked, a little
+lower. The sides are written in turn, a moment apart, so each change travels across the cabin. With a two-colour
+look (or Album colours) a side can't be written in one go without showing one colour on every light, so Flow writes a
+light at a time, the one written longest ago in the cabin: every light takes the new brightness about every 2 s. The
+light modules have no fade of their own (a write is "this colour now"), so Flow moves in small steps. No microphone: the car's microphones belong to calls, eCall and voice control, apps
 can't open them, and a microphone hears road noise and voices too.
 
 - **Driving:** a soft pulse, never under 55 % of your look's brightness, no colour changes.
