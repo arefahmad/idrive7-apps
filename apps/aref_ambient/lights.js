@@ -252,14 +252,33 @@ class Lights extends EventEmitter {
             const q = this._mq[0];
             if (!q) break;
             if (q.soft) {
-                // (every light of the side: a step that would barely change any of them is skipped)
-                const tiny = this.lights.filter((l) => l.bus === q.bus).every((l) => this._tiny(l, this._musicWant(l, q, now), now));
+                // (every light of the side, or of the cabin where the side has two colours: a step that would barely
+                // change any of them is skipped)
+                const tiny = this._softPool(q, now).every((l) => this._tiny(l, this._musicWant(l, q, now), now));
                 if (q.at < now - W || tiny) { this._mq.shift(); continue; }
             } else if (!q.down && q.at < now - W) { this._mq.shift(); continue; }
             break;
         }
         const e = this._mq[0];
         if (!e) return null;
+        // Flow on a look with two colours (Comfort's orange and blue, Album colours): a side can't be written in one go
+        // without showing one colour on every light, so a light at a time, the one written longest ago in the whole
+        // cabin. Every light then takes the song's brightness every ~11 writes (~2 s), the change rolling round the
+        // cabin. (Dec 11, Aref: Flow didn't seem to move. Each side took turns, so the 8 lights of the side with the
+        // dash were each reached only every ~3 s, out of step with each other.)
+        if (e.soft && e.bus !== null && this._twoColour(e, now)) {
+            if (e.at - W > now) return null;
+            this._mq.shift();
+            let pick = null, want = null, oldest = Infinity;
+            this.lights.forEach((l) => {
+                const w = this._musicWant(l, e, now);
+                if (this._tiny(l, w, now)) return;
+                const had = this._last.get(l), at = had ? had.at : -Infinity;
+                if (at < oldest) { oldest = at; pick = l; want = w; }
+            });
+            if (!pick) return null;
+            return { lights: [pick], want: want, hold: MOVE_HOLD_S, frame: writeFrame(pick.bus, pick.nad, want.rgb, want.bright, MOVE_HOLD_S) };
+        }
         const writes = e.bus === null ? 2 : 1, lead = W * (writes === 2 ? 1.5 : 1);
         if (e.at - lead > now) return null;
         const bus = e.bus === null ? (e.left === undefined ? 0 : 1) : e.bus;
@@ -280,6 +299,16 @@ class Lights extends EventEmitter {
         }
         return null;
     }
+
+    /** The lights of side e.bus want more than one colour for step e (a two-colour look, or Album colours). */
+    _twoColour(e, now) {
+        const side = this.lights.filter((l) => l.bus === e.bus);
+        if (side.length < 2) return false;
+        const w0 = this._musicWant(side[0], e, now);
+        return side.some((l) => { const w = this._musicWant(l, e, now); return w.rgb.join() !== w0.rgb.join(); });
+    }
+    /** The lights a soft (Flow) step is for: its side, or the whole cabin where the side has two colours. */
+    _softPool(e, now) { return this._twoColour(e, now) ? this.lights : this.lights.filter((l) => l.bus === e.bus); }
 
     /** What Music asks of light l for step e ({ k, hue, pal }). */
     _musicWant(l, e, now) {
