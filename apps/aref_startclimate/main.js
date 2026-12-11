@@ -142,11 +142,14 @@ mgu.run({
         async function setTemp(f, why) {
             if (!tempCode() || !c2 || !cm) { note('temperature (' + why + '): the car hasn\'t reported its target yet, not sent'); return false; }
             const K = 'KEINE_AUSWAHL', t = codeOf(f);
-            await setField(cm, 'acSpecialFunction', { operationScentSelectionSmell: K, controlScentIntensity: 'KEINE_AKTION', operationAUCFront: K, operationScent: K, operationSync: 'SYNCH_AN' });
-            await setField(c2, 'operationAirConditioningFront', { operationOnDR: K, operationOnPS: K, operationAircon: K, operationModeAirConditioningDR: K,
-                operationModeAirConditioningPS: K, operationTemperatureTargetDR: t, operationTemperatureTargetPS: t, operationIntensityDR: K, operationIntensityPS: K,
-                requestAICPIA: 'KEINE_ANFORDERUNG', operationDefrost: K, operationMaximumAirCondition: K, operationManualBlowerLevelDR: K, operationManualBlowerLevelPS: K,
-                operationAirdistributionProgramDR: K, operationAirdistributionProgramPS: K });
+            // both at once, the temperature first: at the car going off the app has 2.5 s before it exits
+            await Promise.all([
+                setField(c2, 'operationAirConditioningFront', { operationOnDR: K, operationOnPS: K, operationAircon: K, operationModeAirConditioningDR: K,
+                    operationModeAirConditioningPS: K, operationTemperatureTargetDR: t, operationTemperatureTargetPS: t, operationIntensityDR: K, operationIntensityPS: K,
+                    requestAICPIA: 'KEINE_ANFORDERUNG', operationDefrost: K, operationMaximumAirCondition: K, operationManualBlowerLevelDR: K, operationManualBlowerLevelPS: K,
+                    operationAirdistributionProgramDR: K, operationAirdistributionProgramPS: K }),
+                setField(cm, 'acSpecialFunction', { operationScentSelectionSmell: K, controlScentIntensity: 'KEINE_AKTION', operationAUCFront: K, operationScent: K, operationSync: 'SYNCH_AN' }),
+            ]);
             note('temperature (' + why + '): ' + f + ' F (' + t + '), Sync on');
             return true;
         }
@@ -177,8 +180,9 @@ mgu.run({
             busy = false;
         }
 
-        /* ---------- heat at the start: seats and wheel turned on directly when the car starts and it's cold ---------- */
-        // (this car has no automatic seat heating; whether apps run during a remote start is logged: 'start seen')
+        /* ---------- a remote start: seats and wheel on (when it's cold) and the warm-up temperature ---------- */
+        // (this car has no automatic seat heating, so the app turns them on itself; only on a remote start, never on a
+        // manual one: Aref, Dec 11, they came on every time he started the car himself. startkind.js tells them apart.)
         const KA = 'KEINE_AKTION';
         // the car reports the cabin in half degrees (144 with the cabin about 72 F on Dec 1; 97-107 on a cold morning)
         const insideF = () => { const v = val('c2.statusTemperatureInside'), t = v && v.temperatureInside; return typeof t === 'number' && t < 250 ? t / 2 : null; };
@@ -189,7 +193,7 @@ mgu.run({
             const t = insideF(), lim = Number(settings.get('heat_below')) || 60;
             return t !== null && t < lim;             // the car reports the cabin in its units (F here)
         };
-        let heatedThisStart = false, wasRunning = false, startSeenAt = 0, droveOff = true;
+        let wasRunning = false, droveOff = true, remoteAt = 0;
         async function heatNow(why) {
             const dn = level('seat_driver'), pn = level('seat_passenger'), wh = level('wheel') > 0;
             note('heat (' + why + '): inside ' + insideF() + ', seats ' + dn + '/' + pn + ', wheel ' + (wh ? 'on' : 'off'));
@@ -214,16 +218,47 @@ mgu.run({
             await new Promise((ok) => setTimeout(ok, 3000));
             note('heat now: driver ' + json(val('c1.statusSeatHeatingDR')) + ', passenger ' + json(val('c1.statusSeatHeatingPS')) + ', wheel ' + json(val('sw.heatingState')));
         }
-        // the engine starting (rpm), the app starting with the engine already running: both count as a start
-        setInterval(guard('start', () => {
-            const d = car.data(), running = (d.rpm || 0) > 300;
-            if (running && !wasRunning) {
-                startSeenAt = Date.now(); droveOff = false;
-                note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
-                heatedThisStart = false;
+        // the front doors (DoorsWindowsRoofMirrors, as Ambient reads them): a door opened just before a start = manual
+        const SK = require('./startkind');
+        const kinds = new SK.StartKind();
+        let doorWas = null;
+        ctx.signals.watch('de.bmw.body.DoorsWindowsRoofMirrors', '1', { CentralLockingSystemAndPanelStatus: guard('doors', (v) => {
+            const open = SK.frontDoorOpen(v);
+            if (open === null) return;
+            if (open !== doorWas) note('front door ' + (open ? 'open' : 'shut'));
+            doorWas = open;
+            kinds.door(open, Date.now());
+        }) }, log, { pollMs: 15000 }).then((sub) => note('subscribed doors: ' + (sub.available ? 'available' : 'not available') + (sub.error ? ' (' + sub.error + ')' : '')),
+            (e) => note('subscribe doors failed: ' + (e && e.message || e)));
+        function onStart(k) {
+            note('start kind: ' + k.kind + ' (' + k.why + '), inside ' + insideF() + ', target ' + targetNow() + ', park functions ' + json(val('c2.statusAirConditionParkFunctions')).slice(0, 400));
+            if (k.kind === 'remote') {
+                remoteAt = Date.now();
+                // the warm-up temperature now (the car may not have kept the one set when it went off)
+                if ((settings.get('res') || 'on') !== 'off' && targetNow() !== codeOf(tempF())) setTemp(tempF(), 'remote start').catch(() => {});
+                if (!(cm || sw)) note('heat: climate not connected');
+                else if (coldEnough()) heatNow('remote start').catch(() => {});
+                else note('heat: not cold enough (inside ' + insideF() + ', setting ' + (settings.get('heat_when') || 'cold') + ' below ' + (Number(settings.get('heat_below')) || 60) + ')');
+            } else if (k.kind === 'manual' && Date.now() - remoteAt > 20 * 60000) {
+                // a manual start with no remote start before it: the driving temperature now, not the warm-up one
+                // the car kept from when it went off
+                droveOff = true;
+                const dt = Number(settings.get('drive_temp')) || 72;
+                if (targetNow() === codeOf(tempF()) && dt !== tempF()) setTemp(dt, 'manual start').catch(() => {});
             }
-            // (the engine stopping isn't the car going off: auto start-stop stops it at idle - Dec 2, 79 while idling)
-            if (!running && wasRunning) heatedThisStart = false;
+        }
+        setInterval(guard('start', () => {
+            const d = car.data(), now = Date.now(), running = (d.rpm || 0) > 300;
+            if (running && !wasRunning) {
+                droveOff = false;
+                note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
+            }
+            wasRunning = running;
+            // which kind of start, once the car has sent rpm and speed (the selector unknown: stopped counts as P)
+            if (typeof d.rpm === 'number' && typeof d.speed === 'number') {
+                const k = kinds.feed({ running: running, stopped: d.speed < 1, inP: d.stage === undefined ? d.speed < 1 : d.stage === 'P' }, now);
+                if (k) onStart(k);
+            }
             // driving off after a start: the driving temperature, unless the target isn't the warm-up one any more
             // (he set his own)
             if (running && !droveOff && (d.speed || 0) > 8) {
@@ -232,15 +267,12 @@ mgu.run({
                 if (targetNow() === codeOf(tempF()) && dt !== tempF()) setTemp(dt, 'driving off').catch(() => {});
                 else note('driving off: target ' + targetNow() + ' isn\'t the warm-up ' + codeOf(tempF()) + ', left as is');
             }
-            wasRunning = running;
-            if (running && !heatedThisStart && Date.now() - startSeenAt > 2000 && (cm || sw)) {
-                heatedThisStart = true;
-                if (coldEnough()) heatNow('start'); else note('heat: not cold enough (inside ' + insideF() + ', setting ' + (settings.get('heat_when') || 'cold') + ' below ' + (Number(settings.get('heat_below')) || 60) + ')');
-            }
         }), 1000);
 
         // the car going off (the head unit shutting the app down, engine not running, stopped): the warm-up
-        // temperature for the next remote start, with Sync on (the car keeps its last target)
+        // temperature for the next remote start, with Sync on (the car keeps its last target). The exit waits 2.5 s
+        // at most, so the temperature goes first and Sync beside it (before 0.7.0 Sync went first, and the temperature
+        // could be cut off).
         if (ctx.onShutdown) ctx.onShutdown(() => {
             const d = car.data();
             if ((d.rpm || 0) > 300 || !stopped() || settings.get('res') === 'off') { note('shutdown: engine running or moving, temperature left as is'); return null; }
@@ -369,8 +401,8 @@ mgu.run({
             const hwhen = settings.get('heat_when') || 'cold', below = Number(settings.get('heat_below')) || 60;
             const NEXT = { cold: 'always', always: 'never', never: 'cold' };
             tile(cv, 'heat', x0 + hw + gap, ry, hw, rh, () => settings.set('heat_when', NEXT[hwhen] || 'cold'));
-            cv.text('Seats and wheel at the start', x0 + hw + gap + 26, ry + 44, 26, C.text, B());
-            cv.text(hwhen === 'cold' ? 'When it\'s below ' + below + '\u00b0 inside' : hwhen === 'always' ? 'Every start' : 'Off', x0 + hw + gap + 26, ry + 76, 20, C.dim, M);
+            cv.text('Seats and wheel at a remote start', x0 + hw + gap + 26, ry + 44, 26, C.text, B());
+            cv.text(hwhen === 'cold' ? 'When it\'s below ' + below + '\u00b0 inside' : hwhen === 'always' ? 'Every remote start' : 'Off', x0 + hw + gap + 26, ry + 76, 20, C.dim, M);
             const pill = hwhen === 'cold' ? 'Cold' : hwhen === 'always' ? 'Always' : 'Never', pw2 = cv.textWidth(pill, 22, B()) + 36;
             cv.roundRect(x0 + 2 * hw + gap - pw2 - 24, ry + 28, pw2, 40, 20, hwhen === 'never' ? C.tile2 : C.heat);
             cv.text(pill, x0 + 2 * hw + gap - pw2 / 2 - 24, ry + 56, 22, hwhen === 'never' ? C.dim : '#000000', Object.assign({ align: 'center' }, B()));
