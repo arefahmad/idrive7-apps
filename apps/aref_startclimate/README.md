@@ -10,15 +10,18 @@ A drive changes the saved settings: if you turn the seat heat off on the way hom
 
 ## Remote start only
 
-This car has no automatic seat heating, so the app turns the seats and wheel on itself, and only on a remote start. A start you make yourself gets your driving temperature and no heat.
+This car has no automatic seat heating, so the app turns the seats and wheel on itself, and only after a remote start. A start you make yourself gets your driving temperature and no heat.
 
-The car sends no "remote start" flag the app knows, so the app tells them apart by the front doors:
+The app reads the car's own state (VehicleCondition, as Ambient does):
 
-- **Remote:** the engine starts in P with no front door opened in the 2 minutes before. If the head unit wakes with the engine already running, it's a remote start when the car then stays in P with the doors shut for 45 seconds.
-- **Yours:** a front door opened just before the start, or you shift out of P first.
-- **Auto start-stop:** the engine coming back after a short stop is neither.
+- **Remote:** the engine runs while the car says nobody is in it (state 3). The app sets the warm-up temperature then. The car refuses seat and wheel heat while nobody is in it, so those wait.
+- **You get in:** the car turns drive-ready (state 8 or 10) within 20 minutes of the remote start. The seats and wheel come on then, if the cabin was below the setting when the remote start began.
+- **Yours:** the car was drive-ready before the engine started. No heat.
+- **Auto start-stop, or the app coming up mid-drive:** neither.
 
-Each start's kind and the reason go to `startclimate.log` (`start kind: ...`).
+State 3 alone isn't a remote start: the car also shows it for a few minutes after you park and switch off. It counts only with the engine running. If the car sends no state, the car's own park heater turning on with the engine running counts as a remote start, and leaving P counts as getting in.
+
+The head unit restarts the app on some drives, so the last remote start is kept in `remote.json` in the data folder. Each start's kind and the reason go to `startclimate.log` (`start kind: ...`), and so does whether the car took the warm-up temperature (`temperature (remote start) taken` or `NOT taken`).
 
 ## Safety
 
@@ -28,4 +31,5 @@ Each start's kind and the reason go to `startclimate.log` (`start kind: ...`).
 
 ## Not yet confirmed in the car
 
-Whether the head unit, and so this app, is running during a remote start. If it stays asleep until you open the door, the app can't heat anything until then; the log's `start seen ... app up N s` and `start kind` lines show it.
+- Whether the car takes a temperature change during a remote start. The log line `temperature (remote start) taken` or `NOT taken` shows it.
+- Whether the app sees the car's state on this car. The log's `subscribed state` and `car state N` lines show it. The car logs from Dec 9 to 11 show the car reports it to Ambient.
