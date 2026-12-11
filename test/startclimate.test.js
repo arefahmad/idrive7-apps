@@ -1,80 +1,110 @@
 'use strict';
 // Start Climate's start kinds (apps/aref_startclimate/startkind.js): node test/startclimate.test.js
+// The timelines follow the car logs of Dec 9-11 (remote starts: nobody in the car, state 3, park heater on ~25 s in;
+// starts from the seat: state 8 then 10 before the engine runs).
 const assert = require('assert');
 const path = require('path');
 const SK = require(path.join(__dirname, '..', 'apps', 'aref_startclimate', 'startkind.js'));
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
-const P = (running) => ({ running: running, stopped: true, inP: true });
 const S = 1000, M = 60000;
-// feed a sample every second from t0 to t1, return the decisions
-function run(k, t0, t1, sample) { const out = []; for (let t = t0; t <= t1; t += S) { const r = k.feed(sample(t), t); if (r) out.push([t, r.kind]); } return out; }
+const P = (running) => ({ running: running, stopped: true, inP: true });
+// a sample every second from t0 to t1; at(t) may change the car's state first; returns the decisions
+function run(k, t0, t1, sample, at) {
+    const out = [];
+    for (let t = t0; t <= t1; t += S) { if (at) at(t); const r = k.feed(sample(t), t); if (r) out.push([t, r.kind]); }
+    return out;
+}
 
-test('a manual start: the driver door opened just before the engine starts -> manual, no heat', () => {
+test('a remote start: engine running with nobody in the car (state 3) -> remote, then ready when he gets in', () => {
     const k = new SK.StartKind();
-    k.door(false, 0);
-    run(k, 0, 10 * S, () => P(false));
-    k.door(true, 11 * S); k.door(false, 15 * S);
-    assert.deepStrictEqual(run(k, 11 * S, 30 * S, (t) => P(t >= 25 * S)), [[25 * S, 'manual']]);
+    k.condition(3);
+    const out = run(k, 0, 6 * M, (t) => P(t >= 1 * M), (t) => {
+        if (t === 1 * M + 25 * S) k.parkHeater(true);
+        if (t === 4 * M) k.condition(5);              // the door: someone is in the car
+        if (t === 4 * M + 9 * S) k.condition(8);      // drive-ready
+        if (t === 4 * M + 10 * S) k.condition(10);
+    });
+    assert.deepStrictEqual(out, [[1 * M, 'remote'], [4 * M + 9 * S, 'ready']]);
 });
 
-test('a remote start with the head unit up: engine starts in P, doors shut for minutes -> remote', () => {
+test('a start from the seat: state 8 then 10 before the engine -> manual, never ready', () => {
     const k = new SK.StartKind();
-    k.door(false, 0);
-    assert.deepStrictEqual(run(k, 0, 5 * M, (t) => P(t >= 4 * M)), [[4 * M, 'remote']]);
+    k.condition(3);
+    const out = run(k, 0, 3 * M, (t) => P(t >= 1 * M + 8 * S), (t) => {
+        if (t === 1 * M) k.condition(5);
+        if (t === 1 * M + 2 * S) k.condition(8);
+        if (t === 1 * M + 4 * S) k.condition(10);
+    });
+    assert.deepStrictEqual(out, [[1 * M + 8 * S, 'manual']]);
 });
 
-test('the driver got out, then a remote start a while later -> remote', () => {
-    const k2 = new SK.StartKind();
-    k2.door(false, 0);
-    run(k2, 0, 5 * S, () => P(false));
-    k2.door(true, 6 * S); k2.door(false, 9 * S);           // out of the car
-    assert.deepStrictEqual(run(k2, 6 * S, 10 * M, (t) => P(t >= 6 * M)), [[6 * M, 'remote']]);
-});
-
-test('auto start-stop: the engine back after a short stop, or out of P -> restart, never remote', () => {
+test('state 3 after parking with the engine off is not a remote start', () => {
     const k = new SK.StartKind();
-    k.door(false, 0);
-    run(k, 0, 5 * S, () => P(false));
-    assert.deepStrictEqual(run(k, 6 * S, 3 * M, (t) => ({ running: t < 2 * M || t >= 2 * M + 30 * S, stopped: true, inP: false })).map((x) => x[1]), ['restart', 'restart']);
-    const k2 = new SK.StartKind();
-    k2.door(false, 0);
-    run(k2, 0, 5 * M, () => P(true));                       // (decided: remote after 45 s, below)
-    assert.deepStrictEqual(run(k2, 5 * M + S, 7 * M, (t) => P(t < 6 * M || t >= 6 * M + 20 * S)), [[6 * M + 20 * S, 'restart']]);
+    k.condition(10);
+    const out = run(k, 0, 5 * M, (t) => P(t < 10 * S), (t) => { if (t === 12 * S) k.condition(12); if (t === 15 * S) k.condition(3); });
+    assert.deepStrictEqual(out, [[0, 'restart']]);    // only the app coming up mid-drive
 });
 
-test('head unit up with the engine running: remote only after 45 s in P with the doors shut', () => {
+test('the app comes up mid-drive (state 10, no remote start before) -> restart, no heat', () => {
     const k = new SK.StartKind();
-    k.door(false, 0);
-    assert.deepStrictEqual(run(k, 0, 2 * M, () => P(true)), [[45 * S, 'remote']]);
+    k.condition(10);
+    assert.deepStrictEqual(run(k, 0, 10 * S, () => ({ running: true, stopped: false, inP: false })), [[0, 'restart']]);
 });
 
-test('head unit up with the engine running, a door opens or he drives off -> manual', () => {
+test('the app restarted after a remote start and before he got in: ready once the car is drive-ready', () => {
+    const k = new SK.StartKind({ remoteAt: 1000, readyAt: 0 });
+    k.condition(5);
+    const out = run(k, 3 * M, 5 * M, () => P(true), (t) => { if (t === 4 * M) k.condition(8); });
+    assert.deepStrictEqual(out, [[4 * M, 'ready']]);
+});
+
+test('the app restarted after he was already in: no second heat', () => {
+    const k = new SK.StartKind({ remoteAt: 1000, readyAt: 4 * M });
+    k.condition(10);
+    assert.deepStrictEqual(run(k, 8 * M, 9 * M, () => ({ running: true, stopped: false, inP: false })), [[8 * M, 'restart']]);
+});
+
+test('a remote start long ago does not make a later start from the seat ready', () => {
+    const k = new SK.StartKind({ remoteAt: 1000, readyAt: 0 });
+    k.condition(3);
+    const out = run(k, 30 * M, 32 * M, (t) => P(t >= 31 * M), (t) => { if (t === 30 * M + 50 * S) k.condition(8); });
+    assert.deepStrictEqual(out, [[31 * M, 'manual']]);
+});
+
+test('auto start-stop: the engine back within 90 s -> restart', () => {
     const k = new SK.StartKind();
-    k.door(true, 0);                                       // the door that woke the head unit
-    assert.deepStrictEqual(run(k, 0, M, () => P(true)), [[S, 'manual']]);
-    const k2 = new SK.StartKind();
-    k2.door(false, 0);
-    assert.deepStrictEqual(run(k2, 0, M, (t) => ({ running: true, stopped: t < 10 * S, inP: t < 8 * S })), [[8 * S, 'manual']]);
+    k.condition(10);
+    const drive = (t) => ({ running: !(t >= 2 * M && t < 2 * M + 30 * S), stopped: true, inP: false });
+    assert.deepStrictEqual(run(k, 1 * M, 3 * M, drive).map((x) => x[1]), ['restart', 'restart']);
 });
 
-test('no door reports: unknown, not remote', () => {
+test('no car state: the park heater coming on with the engine running -> remote; leaving P -> ready', () => {
     const k = new SK.StartKind();
-    assert.deepStrictEqual(run(k, 0, 5 * M, (t) => P(t >= 4 * M)), [[4 * M, 'unknown']]);
+    const out = run(k, 0, 6 * M, (t) => (t < 4 * M ? P(t >= 10 * S) : { running: true, stopped: true, inP: false }), (t) => { if (t === 35 * S) k.parkHeater(true); });
+    assert.deepStrictEqual(out, [[35 * S, 'remote'], [4 * M, 'ready']]);
 });
 
-test('front door status: switches as numbers or names, null without them', () => {
-    assert.strictEqual(SK.frontDoorOpen({ statusDoorSwitchDRD: 'TUER_OFFEN', statusDoorSwitchPSD: 'TUER_GESCHLOSSEN' }), true);
-    assert.strictEqual(SK.frontDoorOpen({ statusDoorSwitchDRD: 0, statusDoorSwitchPSD: 1 }), true);
-    assert.strictEqual(SK.frontDoorOpen({ statusDoorSwitchDRD: 0, statusDoorSwitchPSD: 0, statusDoorSwitchDRDR: 1 }), false);
-    assert.strictEqual(SK.frontDoorOpen({ other: 1 }), null);
-    assert.strictEqual(SK.frontDoorOpen(null), null);
+test('no car state and no park heater: unknown after a minute, nothing done', () => {
+    const k = new SK.StartKind();
+    assert.deepStrictEqual(run(k, 0, 3 * M, (t) => P(t >= 10 * S)), [[70 * S + 1 * S, 'unknown']]);
+});
+
+test('the car state decoded from either copy, and from the partial networks', () => {
+    assert.strictEqual(SK.conditionFrom({ statusConditionVehicle: 'STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG' }), 3);
+    assert.strictEqual(SK.conditionFrom({ statusConditionVehicle: 10 }), 10);
+    assert.strictEqual(SK.conditionFrom({ controlBasePartialNetworks: 'KOM_FAHREN' }), 10);
+    assert.strictEqual(SK.conditionFrom({ controlBasePartialNetworks: 'KEINE_KOMMUNIKATION' }), 1);
+    assert.strictEqual(SK.conditionFrom({ statusConditionVehicle: 'SIGNAL_UNGUELTIG' }), undefined);
+    assert.strictEqual(SK.parkHeaterOn({ statusParkHeater: 'STANDHEIZUNG_EIN' }), true);
+    assert.strictEqual(SK.parkHeaterOn({ statusParkHeater: 'STANDHEIZUNG_AUS' }), false);
+    assert.strictEqual(SK.parkHeaterOn({ statusParkHeater: 'SIGNAL_UNGUELTIG' }), null);
 });
 
 let failed = 0;
-tests.forEach(([name, fn]) => {
+for (const [name, fn] of tests) {
     try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e && e.message || e)); }
-});
-if (failed) { console.log(failed + ' failed'); process.exit(1); }
-console.log('all ' + tests.length + ' passed');
+}
+console.log(tests.length - failed + '/' + tests.length + ' passed');
+process.exit(failed ? 1 : 0);

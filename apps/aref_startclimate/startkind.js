@@ -1,92 +1,122 @@
 'use strict';
 /**
- * Which kind of start this was (Aref, Dec 11: the seats and wheel came on at every manual start, and he wants them,
- * and the warm-up temperature, only on a remote start).
+ * Which kind of start this was (Aref, Dec 11: the seats and wheel came on at every start he made himself, and never
+ * at a remote start; he wants the warm-up only for a remote start).
  *
- * The car tells the app no "remote start" flag we know of, so the app reads it from what it sees:
- *   - remote: the engine starts in P, stopped, with no front door opened in the DOOR_WINDOW_MS before it (nobody got
- *     in), and the engine had been off a while (not auto start-stop).
- *   - the head unit coming up with the engine already running: a remote start the head unit woke for, or a quick
- *     manual start before the head unit was up. Remote only if the car then stays in P, stopped, with no front door
- *     opened, for BOOT_WAIT_MS; a door, a gear or moving makes it manual.
- *   - manual: a front door opened just before (or at) the start.
- *   - restart: the engine coming back after auto start-stop (it was off only briefly, or the car isn't in P).
- *   - unknown: the doors haven't reported, so nobody can tell; treated as not remote.
+ * The car's own state says it (VehicleCondition.statusConditionVehicle, as Ambient reads it): with the engine
+ * running, 3 (STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG, "standing functions, customer not in the car") is a remote start;
+ * 8 / 10 (drive-ready / driving) is a start made from the seat. State 3 on its own is not enough: the car is also in
+ * 3 for a few minutes after it is parked and switched off (Dec 9 23:08), so it counts only with the engine running.
+ * In the car logs (Dec 9-11) every one of 7 remote starts ran with nobody in the car until he got in, and the car
+ * turned its own park heater on 20-30 s in (statusParkHeater STANDHEIZUNG_EIN); every start from the seat came
+ * after he was in.
  *
- * feed(sample, now) -> null, or { kind, why } once per start. sample = { running, stopped, inP }.
- * door(open, now): any front door open (true / false), on every report.
+ * When the car hasn't sent its state, the park heater coming on with the engine running is the fallback sign.
+ *
+ * Events, from feed(sample, now), at most one per call:
+ *   { kind: 'remote', why }   the engine runs and nobody is in the car: a remote start
+ *   { kind: 'ready', why }    after a remote start, the car became drive-ready (he got in); with no state from the
+ *                             car, leaving P or moving instead
+ *   { kind: 'manual', why }   a start made from the seat, with no remote start before it
+ *   { kind: 'restart', why }  the engine back after auto start-stop, or the head unit coming up mid-drive
+ *   { kind: 'unknown', why }  the engine runs, but the car sent no state and no park heater: nothing is done
+ * sample = { running, stopped, inP }. condition(n): the car's state, 1-12. parkHeater(on): true only while the car says its park heater is on.
+ * remembered: { remoteAt, readyAt } from before the app restarted (the head unit restarts the app on some drives).
  * Node 8.
  */
-const DOOR_WINDOW_MS = 120000;        // a front door opened this soon before the start: someone got in
 const MIN_OFF_MS = 90000;             // the engine off for less than this, then running again: auto start-stop
-const BOOT_WAIT_MS = 45000;           // head unit up with the engine running: this long in P with doors shut = remote
+const WAIT_MS = 60000;                // the engine running with no state and no park heater this long: unknown
+const REMOTE_MS = 20 * 60000;         // a remote start runs up to 15 min; he gets in within this of it
+
+// BMW's state names (or wire numbers) -> 1-12, as Ambient decodes them
+const CONDITIONS = { PARKEN_BN_NIO: 1, PARKEN_BN_IO: 2, STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG: 3, WOHNEN: 5,
+    PRUEFEN_ANALYSE_DIAGNOSE: 7, FAHRBEREITSCHAFT_HERSTELLEN: 8, FAHREN: 10, FAHRBEREITSCHAFT_BEENDEN: 12 };
+const conditionOf = (x) => { const n = typeof x === 'number' ? x : CONDITIONS[x]; return n >= 1 && n <= 12 ? n : undefined; };
+// either of the car's two copies; without the state, the partial networks it keeps awake (numbered the same)
+const conditionFrom = (v) => {
+    const n = conditionOf(v && v.statusConditionVehicle);
+    if (n !== undefined) return n;
+    const p = v && v.controlBasePartialNetworks;
+    if (p === 0 || p === 'KEINE_KOMMUNIKATION') return 1;
+    return conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
+};
+const parkHeaterOn = (v) => {
+    const s = v && v.statusParkHeater;
+    if (s === 'STANDHEIZUNG_EIN') return true;
+    if (s === 'STANDHEIZUNG_AUS') return false;
+    return null;                      // SIGNAL_UNGUELTIG and the like: not known
+};
+const driveReady = (st) => st >= 8 && st <= 10;
 
 class StartKind {
-    constructor(opts) {
-        const o = opts || {};
-        this.doorWindow = o.doorWindowMs || DOOR_WINDOW_MS;
+    constructor(remembered, opts) {
+        const r = remembered || {}, o = opts || {};
         this.minOff = o.minOffMs || MIN_OFF_MS;
-        this.bootWait = o.bootWaitMs || BOOT_WAIT_MS;
+        this.wait = o.waitMs || WAIT_MS;
+        this.window = o.remoteMs || REMOTE_MS;
+        this.state = undefined;       // the car's last state
+        this.heater = false;          // the car's park heater on
         this.seen = false;            // a first engine sample
         this.running = false;
-        this.offSince = null;         // when the engine was seen stopping (null: off since before the app was up)
-        this.doorKnown = false;
-        this.doorOpen = false;
-        this.doorAt = null;           // last time a front door was seen open
-        this.boot = null;             // { at, doorAtStart }: up with the engine running, waiting to decide
+        this.offAt = 0;               // the engine last stopped
+        this.startAt = 0;             // the engine last started
+        this.open = false;            // a start not yet told apart
+        this.boot = false;            // the engine was already running when the app came up
+        this.remoteAt = r.remoteAt || 0;
+        this.readyAt = r.readyAt || 0;
+        this.byHeater = false;        // the remote start was read from the park heater (no state)
     }
-
-    door(open, now) {
-        this.doorKnown = true;
-        this.doorOpen = !!open;
-        if (open) this.doorAt = now;
-    }
-
-    _doorSince(t) { return this.doorOpen || (this.doorAt !== null && this.doorAt >= t); }
-
+    condition(n) { if (n !== undefined) this.state = n; }
+    parkHeater(on) { this.heater = on === true; }
+    // a remote start he hasn't got in for yet, not long ago
+    inRemote(now) { return this.remoteAt > 0 && now - this.remoteAt < this.window && this.readyAt < this.remoteAt; }
     feed(s, now) {
-        const running = !!s.running, stayed = !!s.stopped && !!s.inP;
-        if (!this.seen) {
-            this.seen = true;
-            this.running = running;
-            if (running) this.boot = { at: now };
+        const first = !this.seen;
+        this.seen = true;
+        if (!s.running) {
+            if (this.running) this.offAt = now;
+            this.running = false;
+            this.open = false;
             return null;
         }
-        // up with the engine running: decide once it's clear
-        if (this.boot) {
-            const b = this.boot;
-            if (!running) { this.boot = null; this.running = false; this.offSince = now; return { kind: 'manual', why: 'engine stopped before it was clear (up with it running)' }; }
-            if (!stayed) { this.boot = null; return { kind: 'manual', why: 'up with the engine running, then out of P or moving' }; }
-            // any front door seen open since the app came up: someone got in (the head unit often wakes for that door)
-            if (this.doorOpen || this.doorAt !== null) { this.boot = null; return { kind: 'manual', why: 'up with the engine running, a front door opened' }; }
-            if (now - b.at >= this.bootWait) {
-                this.boot = null;
-                if (!this.doorKnown) return { kind: 'unknown', why: 'up with the engine running, the doors never reported' };
-                return { kind: 'remote', why: 'up with the engine running, ' + Math.round(this.bootWait / 1000) + ' s in P with the doors shut' };
-            }
+        if (!this.running) {
+            this.running = true;
+            this.startAt = now;
+            this.boot = first;
+            // auto start-stop: back within a minute and a half
+            if (!first && this.offAt && now - this.offAt < this.minOff) return { kind: 'restart', why: 'engine off only ' + Math.round((now - this.offAt) / 1000) + ' s' };
+            this.open = true;
+        }
+        const st = this.state;
+        if (!this.open) {
+            // after a remote start: he got in (drive-ready), once
+            if (!this.inRemote(now)) return null;
+            if (driveReady(st)) { this.readyAt = now; return { kind: 'ready', why: 'car state ' + st + ' after the remote start' }; }
+            if (this.byHeater && st === undefined && (!s.inP || !s.stopped)) { this.readyAt = now; return { kind: 'ready', why: 'out of P after the remote start (no car state)' }; }
             return null;
         }
-        const was = this.running;
-        this.running = running;
-        if (!running && was) { this.offSince = now; return null; }
-        if (!running || was) return null;
-        // the engine starting with the app up
-        const offFor = this.offSince === null ? Infinity : now - this.offSince;
-        if (!stayed) return { kind: 'restart', why: 'started out of P or moving' };
-        if (offFor < this.minOff) return { kind: 'restart', why: 'off only ' + Math.round(offFor / 1000) + ' s (auto start-stop)' };
-        if (!this.doorKnown) return { kind: 'unknown', why: 'the doors never reported' };
-        if (this._doorSince(now - this.doorWindow)) return { kind: 'manual', why: 'a front door opened ' + (this.doorOpen ? 'and is open' : Math.round((now - this.doorAt) / 1000) + ' s before') };
-        return { kind: 'remote', why: 'in P, no front door opened in the ' + Math.round(this.doorWindow / 1000) + ' s before' };
+        // nobody in the car with the engine running: remote
+        if (st !== undefined && st <= 3) {
+            this.open = false; this.remoteAt = now; this.readyAt = 0; this.byHeater = false;
+            return { kind: 'remote', why: 'car state ' + st + ' with the engine running' };
+        }
+        if (driveReady(st)) {
+            this.open = false;
+            // a remote start just before (the app restarted, or the engine was restarted from the seat): he's in now
+            if (this.inRemote(now)) { this.readyAt = now; return { kind: 'ready', why: 'car state ' + st + ', remote start ' + Math.round((now - this.remoteAt) / 1000) + ' s before' }; }
+            if (this.boot) return { kind: 'restart', why: 'app came up with the engine running, car state ' + st };
+            return { kind: 'manual', why: 'car state ' + st + ' at the start' };
+        }
+        if (st === undefined && this.heater) {
+            this.open = false; this.remoteAt = now; this.readyAt = 0; this.byHeater = true;
+            return { kind: 'remote', why: 'park heater on with the engine running (no car state)' };
+        }
+        if (now - this.startAt > this.wait) {
+            this.open = false;
+            return { kind: 'unknown', why: st === undefined ? 'no car state and no park heater' : 'car state ' + st };
+        }
+        return null;
     }
 }
 
-/** DoorsWindowsRoofMirrors.CentralLockingSystemAndPanelStatus -> a front door open (true / false), or null (no value) */
-const FRONT = ['statusDoorSwitchDRD', 'statusDoorSwitchPSD'];
-function frontDoorOpen(v) {
-    if (!v || typeof v !== 'object') return null;
-    const have = FRONT.filter((k) => v[k] !== undefined);
-    if (!have.length) return null;
-    return have.some((k) => v[k] === 1 || /_OFFEN$/.test(String(v[k])));
-}
-
-module.exports = { StartKind, frontDoorOpen, DOOR_WINDOW_MS, MIN_OFF_MS, BOOT_WAIT_MS };
+module.exports = { StartKind, conditionFrom, conditionOf, parkHeaterOn, REMOTE_MS };
