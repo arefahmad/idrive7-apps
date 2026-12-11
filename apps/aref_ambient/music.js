@@ -31,6 +31,7 @@ const IFACES = [
 const NUDGE = 0.3, SNAP_MS = 1500, HOLD_MS = 4000;   // the song clock (as Car Lyrics')
 const DECAY_DRIVE = 260, DECAY_PARK = 200;           // ms for a beat's light to fall back
 const FLOOR_DRIVE = 0.55, FLOOR_PARK = 0.06;         // the dimmest the light gets between beats
+const FLOW_FLOOR_DRIVE = 0.2, FLOW_FLOOR_PARK = 0.08; // Flow: the dimmest the light gets (Dec 11: was 0.45 / 0.25)
 
 class Music {
     constructor(o) {
@@ -109,6 +110,7 @@ class Music {
                     bar: (m.bar || []).filter((_, i) => i % every === 0), loud: m.loud || [] };
                 let n = 0;
                 this.map.bars = this.map.beats.map((_, i) => (n += this.map.bar[i] ? 1 : 0));   // bars started by each beat
+                this.map.span = Music.span(this.map.loud);                                       // (Flow: the song's own range)
                 this.log.info('music: "' + this.cur.title + '" ' + this.map.bpm + ' BPM, ' + this.map.beats.length + ' beats');
             } else { this.log.info('music: no beat map for "' + this.cur.title + '" yet'); this._ask(); }
         } catch (e) { this.log.info('music: no beat map for "' + this.cur.title + '" yet'); this._ask(); }
@@ -218,7 +220,7 @@ class Music {
 
     /**
      * Flow (the default): the light follows the song's shape, not its hits. Brightness rises and falls with the song's
-     * energy (its loudness, smoothed over a few seconds, so a chorus swells and a verse settles), with a soft breath on
+     * energy (its loudness, smoothed over a few seconds, so a chorus swells and a verse settles), with a breath on
      * each bar's first beat; the colour stays the look's own (before Dec 8 it drifted up to 45 degrees as the song
      * built). The two sides are written in turn, each a moment after the other, so a change travels across the cabin.
      * Small steps only (a write every ~0.4 s a side, skipped when the light would barely change).
@@ -255,7 +257,12 @@ class Music {
             const f = b === a ? 0 : Math.max(0, Math.min(1, (pos - mid(a)) / (mid(b) - mid(a))));
             e = a[2] + (b[2] - a[2]) * (0.5 - 0.5 * Math.cos(Math.PI * f));
         }
-        // the bar's first beat: a soft breath (up to 12 %), easing in and out over the bar
+        // stretched to the song's own range (its quiet and loud stretches), so every song uses the whole swing, not
+        // only one that goes from silence to very loud (Dec 11, Aref: Flow didn't seem to move; most songs' windows sit
+        // between ~0.3 and 0.7, so the light stayed between ~65 % and ~97 % of the look's brightness)
+        const sp = m.span === undefined ? (m.span = Music.span(L)) : m.span;
+        if (sp) e = Math.max(0, Math.min(1, (e - sp[0]) / (sp[1] - sp[0])));
+        // the bar's first beat: a breath (up to 30 %), easing in and out over the bar
         let breath = 0;
         const b = m.beats;
         let lo = 0, hi = b.length - 1;
@@ -263,12 +270,24 @@ class Music {
         let bi = lo; while (bi > 0 && !m.bar[bi]) bi--;
         const sinceBar = pos - b[bi], bar = period * 4;
         if (sinceBar >= 0 && sinceBar < bar) breath = Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * sinceBar / bar), 2);
+        // (driving: never under 20 % of the look's brightness, ~25 % in the quietest stretch; parked: down to ~14 %)
         const parked = this.moving() === false;
-        const floor = parked ? 0.25 : 0.45;
-        const k = floor + (1 - floor) * Math.min(1, 0.15 + 0.85 * e) * (0.88 + 0.12 * breath);
+        const floor = parked ? FLOW_FLOOR_PARK : FLOW_FLOOR_DRIVE;
+        const k = floor + (1 - floor) * (0.1 + 0.9 * e) * (0.7 + 0.3 * breath);
         // the colour stays the look's own (Dec 8, Aref: Comfort's blue drifted to purple, each side at its own moment:
         // "the lights are all over the place"); only the brightness flows
         return { k: k, hue: 0 };
+    }
+
+    /**
+     * A song's loudness range for Flow: [quiet, loud] (its 10th and 90th percentile 4 s window), or null when the
+     * song barely changes (under 0.15 apart: stretching would turn small wobbles into big swings).
+     */
+    static span(loud) {
+        const v = (loud || []).map((s) => s[2]).filter((x) => typeof x === 'number').sort((a, b) => a - b);
+        if (v.length < 4) return null;
+        const lo = v[Math.floor(0.1 * (v.length - 1))], hi = v[Math.ceil(0.9 * (v.length - 1))];
+        return hi - lo >= 0.15 ? [lo, hi] : null;
     }
 
     state() {
