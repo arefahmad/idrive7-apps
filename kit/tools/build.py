@@ -694,7 +694,7 @@ def build(app_id, language='en'):
     for what, loses in missing.items():
         print('  this unit has no %s - built without it: %s' % (what, loses))
     xml, uidesc, strings, state_ids = build_ui(spec, language)
-    unicode_resources(uidesc, strings, language)
+    unicode_resources(uidesc, strings, language, app_id=app_id)
     for lang, tbl in spec.get('strings', {}).items():
         strings.update(tbl)
 
@@ -776,7 +776,7 @@ def build(app_id, language='en'):
         # image / imageSmall stay on the spec: the cells mgu.js writes at run time (big, and small when the layout has one)
         rt_spec['startWidget'] = dict(spec['startWidget'], built={'layout': layout, 'stream': stream})
     json.dump(rt_spec, open(os.path.join(src, 'javascript', 'kit', 'app-spec.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
-    locale = {'language': language, 'strings': load_locale(language)}
+    locale = {'language': language, 'strings': load_locale(language, app_id)}
     if language == 'zh-CN':
         locale['credit'] = zh_credit()['corner']
     json.dump(locale, open(os.path.join(src, 'javascript', 'kit', 'locale.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
