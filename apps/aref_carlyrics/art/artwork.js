@@ -237,7 +237,7 @@ class Artwork {
             try {
                 if (require('fs').statSync(track.cover).mtime.getTime() > e.carMtime + 200) {
                     this.busy.add(k + '#car');
-                    this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+                    this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'), () => this.busy.delete(k + '#car'));
                 }
             } catch (x) { /* gone */ }
         }
@@ -245,14 +245,14 @@ class Artwork {
         if (e && e.state === 'ready' && e.src !== 'car' && track.cover && e.carTried !== track.cover && !this.busy.has(k + '#car')) {
             e.carTried = track.cover;
             this.busy.add(k + '#car');
-            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'), () => this.busy.delete(k + '#car'));
         }
         // no cover (offline, iTunes failed) and the car may have written this song's picture since: look again (every 2 s)
         if (e && (e.state === 'error' || e.state === 'missing') && now - (e.carScanAt || 0) > 2000 && !this.busy.has(k + '#car') &&
             this.want.k === k && (now - this.want.since < 60000 || now - (e.carScanAt || 0) > 5000)) {   // (then every 5 s, the whole song)
             e.carScanAt = now;
             this.busy.add(k + '#car');
-            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'));
+            this._fromCar(track, this._file(k)).then((v) => { if (v && !v.skipped) this._put(k, v); }, () => {}).then(() => this.busy.delete(k + '#car'), () => this.busy.delete(k + '#car'));
         }
         if (e && !again && !(e.state === 'error' && now - e.at > RETRY_MS) && !(e.state === 'missing' && now - e.at > MISSING_MS)) return e;
         if (this.want.k !== k) this.want = { k: k, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
@@ -262,10 +262,14 @@ class Artwork {
         const waitCar = this.sawCover && !track.cover && now - this.want.since < CAR_WAIT_MS;
         if (!this.busy.has(k) && this.busy.size < 2 && settled && !waitCar) {
             this.busy.add(k);
-            this._load(track).then((v) => this._put(k, v), (err) => {
+            // (always let go of the lookup: Dec 10, Aref: after a couple of skips ETA Bar showed no covers until the app
+            // restarted. A song skipped past while shown natively loads to null; _put(null) threw, the .then that let go
+            // never ran, and two such songs kept busy full for good, so no song was looked up again)
+            const done = () => this.busy.delete(k);
+            this._load(track).then((v) => { if (v) this._put(k, v); }, (err) => {
                 this.log.warn('artwork: ' + (err && err.message));
                 this._put(k, { state: 'error', at: Date.now(), cover0: track.cover });
-            }).then(() => this.busy.delete(k));
+            }).then(done, done);
         }
         return e || { state: 'loading' };
     }
@@ -281,13 +285,16 @@ class Artwork {
         if ((e && (e.state === 'ready' || e.state === 'missing')) || this.busy.has(k) || this.busy.size > 0) return;
         this.busy.add(k);
         const t0 = Date.now();
+        const done = () => this.busy.delete(k);
         this._load(Object.assign({}, track, { cover: null })).then((v) => {
+            if (!v) return;
             if (!this.cache.has(k) || this.cache.get(k).state !== 'ready') this._put(k, v);
             this.log.info('artwork: next song ready ahead in ' + (Date.now() - t0) + ' ms ("' + track.title + '")');
-        }, (err) => this.log.info('artwork: next song not loaded ahead: ' + (err && err.message))).then(() => this.busy.delete(k));
+        }, (err) => this.log.info('artwork: next song not loaded ahead: ' + (err && err.message))).then(done, done);
     }
 
     _put(k, v) {
+        if (!v) return;                 // (nothing for a song skipped past)
         if (v.state === 'ready') v.ver = ++this.ver;
         this.cache.delete(k);
         this.cache.set(k, v);

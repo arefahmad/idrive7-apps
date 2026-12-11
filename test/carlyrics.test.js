@@ -283,6 +283,28 @@ test('artwork: the car\'s own cover replaces an iTunes one when it shows up late
     assert.strictEqual(e2.src, 'car'); assert.ok(e2.ver > e1.ver);
 });
 
+test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
+    // Dec 10, Aref: after a couple of skips ETA Bar's music widget showed no covers until the app restarted
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_1.jpg';
+    const shown = [];
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined,
+        { px: 300, blur: false, onCarFile: (t) => { shown.push(t.title); return true; } });
+    const song = (title) => ({ title: title, artist: 'Sample Artist', album: title + ' (single)', cover: file });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (const title of ['First', 'Second']) { fs.writeFileSync(file, jpg); a.get(song(title)); await wait(150); }
+    fs.writeFileSync(file, jpg);
+    const stays = song('Third');
+    a.get(stays);
+    let e = null;
+    for (let i = 0; i < 40 && !(e && e.state === 'ready'); i++) { await wait(200); e = a.get(stays); }
+    assert.strictEqual(e.state, 'ready');
+    assert.strictEqual(e.src, 'car');
+    assert.ok(shown.indexOf('Third') >= 0);
+    assert.strictEqual(a.busy.size, 0);
+});
+
 test('LRC parsing and the line at a time', () => {
     const lines = L.parseLrc('[00:01.00]First\n[00:05.50]Second\n[00:10.00]Third');
     assert.strictEqual(lines.length, 3);
