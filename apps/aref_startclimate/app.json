@@ -1,10 +1,10 @@
 {
   "id": "aref_startclimate",
   "title": "Start Climate",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "vendor": "aref",
   "loggingId": "OARC",
-  "description": "Choose what remote start warms: cabin temperature, automatic heat for each front seat and the steering wheel. Sets the car's own automatic seat and wheel heating (which a start, remote start included, uses when it's cold) and its target temperature, and keeps remote start climate on. Put back every time you park. Only while stopped.",
+  "description": "Choose what remote start warms: cabin temperature, automatic heat for each front seat and the steering wheel. On a remote start it sets the warm-up temperature, and turns the seats and wheel on when you get in (when it was cold); a start you make yourself gets the driving temperature and no heat. Keeps remote start climate on. Put back every time you park. Only while stopped.",
   "repoCredit": false,
   "mguAppStartType": "autostart",
   "signals": {
@@ -43,6 +43,11 @@
       "_methods": [
         "requestHeating"
       ]
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "the car's state: nobody in it with the engine running is a remote start",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
     },
     "de.bmw.infotainment.vehicle.CDS": {
       "_optional": "the engine starting",
@@ -280,7 +285,7 @@
     },
     {
       "key": "heat_when",
-      "label": "Turn the seats and wheel on at the start",
+      "label": "Turn the seats and wheel on when you get in after a remote start",
       "type": "choice",
       "default": "cold",
       "options": [
@@ -297,7 +302,7 @@
           "Never"
         ]
       ],
-      "short": "At the start"
+      "short": "After remote start"
     },
     {
       "key": "heat_below",
