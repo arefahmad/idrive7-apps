@@ -44,6 +44,26 @@ function gearText(d) {
  * What a slot shows: [{ v, u }] for one or two big values, or { music: { title, artist, cover } }, or null.
  * d: the kit's car.data(); now: ms; track: nowplaying's track(); cover: { px, n } RGBA square or null.
  */
+/**
+ * No cover (yet): Apple Music's placeholder, a soft grey tile with a beamed note, drawn from shapes (Dec 14, Aref: it
+ * showed '?': the font has no ♪).
+ */
+function noCover(cv, x, y, n) {
+    cv.roundRect(x, y, n, n, 14, [44, 44, 47, 255]);
+    const c = [150, 150, 156, 255], u = n / 140;
+    const h1 = { x: x + n * 0.39, y: y + n * 0.66 }, h2 = { x: x + n * 0.63, y: y + n * 0.61 }, hr = 11 * u;
+    const top1 = y + n * 0.31, top2 = y + n * 0.26, sw = Math.max(2, Math.round(5 * u));
+    cv.circle(h1.x, h1.y, hr, c); cv.circle(h2.x, h2.y, hr, c);
+    cv.fillRect(Math.round(h1.x + hr - sw), Math.round(top1), sw, Math.round(h1.y - top1), c);
+    cv.fillRect(Math.round(h2.x + hr - sw), Math.round(top2), sw, Math.round(h2.y - top2), c);
+    // the beam: from the first stem's top to the second's, sloping up
+    const bx0 = Math.round(h1.x + hr - sw), bx1 = Math.round(h2.x + hr), bh = Math.round(9 * u);
+    for (let bx = bx0; bx < bx1; bx++) {
+        const t = (bx - bx0) / Math.max(1, bx1 - bx0 - 1), by = Math.round(top1 + (top2 - top1) * t);
+        cv.fillRect(bx, by, 1, bh, c);
+    }
+}
+
 function content(kind, d, now, track, cover) {
     if (kind === 'engine') { const o = cToF(d && d.oil); return [{ v: o === null ? '--' : String(o), u: '°F oil' }, { v: gearText(d), u: 'gear' }]; }
     if (kind === 'temps') { const o = cToF(d && d.oil), c = cToF(d && d.coolant); return [{ v: o === null ? '--' : String(o), u: '°F oil' }, { v: c === null ? '--' : String(c), u: '°F coolant' }]; }
@@ -141,10 +161,7 @@ function draw(c, fonts) {
                 const k = m.crop || 1, si = ((Math.floor(y * sn * k / n) * sn) + Math.floor(x * sn * k / n)) * 4;   // crop: the art's top-left share (the badge corner off)
                 cv._blend(x0 + x, y0 + y, [src[si], src[si + 1], src[si + 2], 255], 1);
             }
-        } else {
-            cv.roundRect(x0, y0, n, n, 14, [28, 28, 30, 255]);
-            cv.text('♪', x0 + n / 2, y0 + n / 2 + 26, 72, DIM, Object.assign({ align: 'center' }, M));
-        }
+        } else noCover(cv, x0, y0, n);
         const C = { align: 'center' };
         cv.text(fit(m.title, 30, SW - 20, B), SW / 2, y0 + n + 42, 30, WHITE, Object.assign({}, B, C));
         cv.text(fit(m.artist, 24, SW - 20, M), SW / 2, y0 + n + 76, 24, GRAY, Object.assign({}, M, { align: 'center' }));
