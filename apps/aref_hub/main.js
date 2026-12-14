@@ -73,8 +73,12 @@ mgu.run({
                 return null;
             }, { r: s.h / 2 });
         };
-        api = await hub.start(ctx, present, { drawHome: drawHome, drawBack: drawBack, w: W, h: H, widgetFor: 'aref_eta',
+        // (not awaited: the hub tells BMW it's ready at once and its apps start in the background, Dec 14: waiting
+        // for all five held BMW's 'loading' 9.5 s while the head unit booted, and MainApp restarted the hub)
+        const started = hub.start(ctx, present, { drawHome: drawHome, drawBack: drawBack, w: W, h: H, widgetFor: 'aref_eta',
             tileAt: (mods, x, y) => { const t = tiles(FS.area(ctx.canvas(W, H))).find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h); return t ? mods.find((m) => m.id === t.a.id) : null; } });
+        started.then((a) => { api = a; }, (e) => ctx.log.error('hub start', e));
+        ctx.hubStarted = started;          // (tools/hub_test.js waits on it)
         return api;
     },
 });
