@@ -246,7 +246,9 @@ mgu.run({
                 let k = slotVer.indexOf(a.ver);
                 if (k < 0) {
                     // into the set the picture on screen isn't using (that one stays for the fade)
-                    k = back.a && back.a.ids === SLOTS[0] ? 1 : 0;
+                    // (a flip's front still turning away is on screen too: never into its set, Dec 14)
+                    const fr = flipNow(Date.now()), vis = fr && fr.front ? slide.prev.a : back.a;
+                    k = vis && vis.ids === SLOTS[0] ? 1 : 0;
                     const sl = SLOTS[k];
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
                     // its strips, for the flip (cut once per picture: the flip itself only draws)
@@ -274,17 +276,31 @@ mgu.run({
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
-            let slide = null;      // the flip: { dir, at, prev: { a, P } } (the cover on its front)
+            let slide = null;      // the flip: { dir, at, th0 (start angle), ms, prev: { a, P } } (the cover on its front)
+            /** The flip now: { th (its angle, th0..180 degrees as radians), front (the first face still showing) }, or null. */
+            function flipNow(now) {
+                if (!slide || now - slide.at >= slide.ms) return null;
+                const u = (now - slide.at) / slide.ms;
+                // from flat: ease in and out; carried on from a turn already moving: ease out (no stop at the hand-over)
+                const e = slide.th0 === 0 ? easeInOut(u) : easeOut(u), th = slide.th0 + (Math.PI - slide.th0) * e;
+                return { th: th, front: th < Math.PI / 2 };
+            }
             function setBack(a, P, now) {
                 const key = a ? 'a' + a.ver : 'p' + (cur ? cur.title + '|' + cur.artist : '');
                 if (key === back.key) { back.P = P; return; }
                 // another song: the covers slide (its own picture or its tile); the same song's sharper picture: a crossfade
                 const song = cur ? cur.key : '';
                 if (back.key && back.song !== song) {
-                    // a skip during a flip: the new flip starts from the face showing now
-                    const mid = slide && now - slide.at < FLIP_MS && (now - slide.at) / FLIP_MS < 0.5;
-                    slide = { dir: songDir, at: now, prev: mid ? slide.prev : { a: back.a, P: back.P } };
-                    busy(now + FLIP_MS);
+                    // fast skips (Dec 14): never a jump. The last cover still turning away (first half): this song just
+                    // becomes its back, the turn goes on. This song's face already turning in (second half): it carries
+                    // on turning, through flat, away, and the newest comes in behind it, at the same speed
+                    const run = flipNow(now);
+                    if (run && run.front) { /* the turn goes on; the back face is whatever is current */ }
+                    else if (run) {
+                        const th0 = run.th - Math.PI;
+                        slide = { dir: slide.dir, at: now, th0: th0, ms: Math.max(320, FLIP_MS * (Math.PI - th0) / Math.PI), prev: { a: back.a, P: back.P } };
+                    } else slide = { dir: songDir, at: now, th0: 0, ms: FLIP_MS, prev: { a: back.a, P: back.P } };
+                    busy(now + slide.ms);
                 }
                 // a skip while the last crossfade still runs (fast skipping): keep blending from the picture that was fully
                 // shown to the newest, instead of a new crossfade from a half-faded one (Dec 6: fast skips looked jumpy)
@@ -601,11 +617,10 @@ mgu.run({
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
                 // a soft shadow under the cover
                 for (let k = 1; k <= 6; k++) cv.roundRect(x - k * 3, y + 8 + k, s + k * 6, s + k * 2, r + k * 3, G.withAlpha('#000000', 0.06));
-                const sl = slide && now - slide.at < FLIP_MS ? slide : null;
-                if (sl) {
+                const run = flipNow(now);
+                if (run) {
                     // the flip (a skip): the front (the last cover) turns away, edge on at the middle, the back (this one) turns in
-                    const th = easeInOut((now - sl.at) / FLIP_MS) * Math.PI, front = th < Math.PI / 2;
-                    flipFace(cv, front ? sl.prev.a : a, x, y, s, front ? th : th - Math.PI, sl.dir, th);
+                    flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th));
                     busy(now + 40);
                 } else {
                     const cf = coverFadeFrom(cv, now, (pa, pP) => { if (pa) cv.image(ids(pa).art, x, y, s, s); else cv.card(x, y, s, s, r, [[0, pP.art1], [1, pP.art2]]); });
@@ -947,7 +962,8 @@ mgu.run({
                 // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
                 // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
                 if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); busy(holdFrom + SWAP_HOLD_MS + 50); }
-                if (cur && lastDrawAt && Date.now() - holdFrom < SWAP_HOLD_MS) {
+                // (not while a cover is flipping: a skip mid-flip must not freeze it; its back face is the tile till then)
+                if (cur && lastDrawAt && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
                     const artWait = !artFor() && artState !== 'error' && artState !== 'missing', lyrWait = lyricsNow().state === 'loading';
                     if (artWait || lyrWait) return;
                 }
