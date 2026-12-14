@@ -89,6 +89,12 @@ const BLUR_PX = 1.2, BLUR_MAX = 3.6;                // blur radius per line away
 
 const WHITE = '#ffffff';
 const easeOut = (e) => 1 - Math.pow(1 - Math.max(0, Math.min(1, e)), 3);
+const easeOutQuint = (e) => 1 - Math.pow(1 - Math.max(0, Math.min(1, e)), 5);
+// a skip: the cover slides like Apple Music's / StandBy's (Dec 14, Aref): next, the old one leaves to the left and the new
+// one comes in from the right; back, the other way. SLIDE_D: how far, in cover widths; the old one shrinks a little
+// and fades, the new one grows into place. The picture's slow work (the sharp decode, the colour blobs) waits until
+// it has landed (artwork.js fullDelay / blobsDelay), so the slide never stutters
+const SLIDE_MS = 450, SLIDE_D = 0.38, SLIDE_SHRINK = 0.1;
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
 const mmss = (ms) => { const s2 = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s2 / 60) + ':' + (s2 % 60 < 10 ? '0' : '') + (s2 % 60); };
 
@@ -135,7 +141,8 @@ mgu.run({
             const net = http.client(ctx.dataDir);
             const request = (m, h, p, hd) => net.request(m, h, p, hd);
             const lyrics = new LyricsLib.Lyrics(request, log, 'CarLyrics/' + VERSION + ' (iDrive 7 head-unit app; ' + HOMEPAGE + ')', path.join(ctx.dataDir, 'lyrics'));   // kept on disk: offline next time
-            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers') });   // covers kept on disk: replays show at once
+            // covers kept on disk (replays show at once); the sharp decode and the colour blobs after the cover's slide (Dec 14)
+            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), fullDelay: SLIDE_MS + 150, blobsDelay: SLIDE_MS + 150 });
             // songs not in English: the homelab translates them live, lines arriving as they're written (stage/translate.js)
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
@@ -159,6 +166,8 @@ mgu.run({
 
             /* ---------- the track, and the clock that follows the car's time in it ---------- */
             let cur = null;           // { key, title, artist, album, duration, playing }
+            const songsSeen = [];     // the songs played, oldest first (the last: this one): Previous goes back one
+            let songDir = 1;          // the last change: 1 on to the next song, -1 back to the one before
             let clk = null;           // { pos, at, playing, last }: the song's time pos (ms) at at (ms epoch)
             let idle = false;         // off screen a minute: subscriptions closed (see "idle off screen" below)
             let startAt = Date.now(); // a source with no time of its own: when the song (probably) began
@@ -170,6 +179,9 @@ mgu.run({
                 if (!t) return;
                 const key = t.title + '|' + t.artist;
                 if (!cur || cur.key !== key) {
+                    // which way: back to the song before this one (the Previous button), or on (Next, or the song ending)
+                    if (songsSeen.length >= 2 && songsSeen[songsSeen.length - 2] === key) { songDir = -1; songsSeen.pop(); }
+                    else { songDir = 1; songsSeen.push(key); if (songsSeen.length > 50) songsSeen.shift(); }
                     // the length the car sends with a new title is often still the last song's (Makrehtosh came as 171 s
                     // after a 171 s song, 221 s after a 224 s one; it is 214 s): it counts once it differs from the last
                     // song's or comes with this song's first time update (below)
@@ -251,14 +263,23 @@ mgu.run({
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
+            let slide = null;      // { dir, at, from (where the cover coming in was, cover widths), prev: { a, P } }
             function setBack(a, P, now) {
                 const key = a ? 'a' + a.ver : 'p' + (cur ? cur.title + '|' + cur.artist : '');
                 if (key === back.key) { back.P = P; return; }
+                // another song: the covers slide (its own picture or its tile); the same song's sharper picture: a crossfade
+                const song = cur ? cur.key : '';
+                if (back.key && back.song !== song) {
+                    const e = slide ? easeOutQuint((now - slide.at) / SLIDE_MS) : 1;
+                    // a skip during a slide: the one that was coming in leaves from where it is (no jump)
+                    slide = { dir: songDir, at: now, from: slide && e < 1 ? slide.dir * (1 - e) : 0, prev: { a: back.a, P: back.P } };
+                    busy(now + SLIDE_MS);
+                }
                 // a skip while the last crossfade still runs (fast skipping): keep blending from the picture that was fully
                 // shown to the newest, instead of a new crossfade from a half-faded one (Dec 6: fast skips looked jumpy)
-                if (backPrev && now - backAt < ART_FADE_MS) { back = { a: a, P: P, key: key }; busy(backAt + ART_FADE_MS); return; }
+                if (backPrev && now - backAt < ART_FADE_MS) { back = { a: a, P: P, key: key, song: song }; busy(backAt + ART_FADE_MS); return; }
                 backPrev = back.key ? back : null;
-                back = { a: a, P: P, key: key }; backAt = now;
+                back = { a: a, P: P, key: key, song: song }; backAt = now;
                 busy(now + ART_FADE_MS);
             }
             const backFade = (now) => (backPrev ? easeInOut((now - backAt) / ART_FADE_MS) : 1);
@@ -549,12 +570,25 @@ mgu.run({
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
                 // a soft shadow under the cover
                 for (let k = 1; k <= 6; k++) cv.roundRect(x - k * 3, y + 8 + k, s + k * 6, s + k * 2, r + k * 3, G.withAlpha('#000000', 0.06));
-                const cf = coverFadeFrom(cv, now, (pa, pP) => { if (pa) cv.image(ids(pa).art, x, y, s, s); else cv.card(x, y, s, s, r, [[0, pP.art1], [1, pP.art2]]); });
-                if (a) cv.image(ids(a).art, x, y, s, s);
-                else {
-                    loadingArt(cv, x, y, s, r, P, now);
+                const sl = slide && now - slide.at < SLIDE_MS ? slide : null;
+                if (sl) {
+                    // the slide (a skip): the last cover out to one side, this one in from the other
+                    const e = easeOutQuint((now - sl.at) / SLIDE_MS), D = s * SLIDE_D, base = cv.fade();
+                    const one = (pa, pP, ox, k, al) => {
+                        const z = s * k, cx = x + ox + (s - z) / 2, cy = y + (s - z) / 2;
+                        cv.fade(base * Math.max(0, Math.min(1, al)));
+                        if (pa) cv.image(ids(pa).art, cx, cy, z, z); else loadingArt(cv, cx, cy, z, r * k, pP || P, now);
+                    };
+                    one(sl.prev.a, sl.prev.P, (sl.from - sl.dir * e) * D, 1 - SLIDE_SHRINK * e, 1 - e);
+                    one(a, P, sl.dir * (1 - e) * D, 1 - SLIDE_SHRINK * (1 - e), 0.15 + 0.85 * e);
+                    cv.fade(base);
+                    busy(now + 40);
+                } else {
+                    const cf = coverFadeFrom(cv, now, (pa, pP) => { if (pa) cv.image(ids(pa).art, x, y, s, s); else cv.card(x, y, s, s, r, [[0, pP.art1], [1, pP.art2]]); });
+                    if (a) cv.image(ids(a).art, x, y, s, s);
+                    else loadingArt(cv, x, y, s, r, P, now);
+                    if (cf !== null) cv.fade(cf);
                 }
-                if (cf !== null) cv.fade(cf);
                 const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
                 let ty = y + s + 46, size = 30;
                 while (size > 22 && cv.textWidth(LyricsLib.fold(cur.title), size, B) > s) size -= 2;
