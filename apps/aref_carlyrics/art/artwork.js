@@ -428,7 +428,7 @@ class Artwork {
                             q.src = 'car'; q.soft = true; q.carPath = track.cover; q.carMtime = st.mtime.getTime();
                             this._put(k, q);
                             this.log.info('artwork: quick cover from the car in ' + (Date.now() - t0) + ' ms');
-                            await new Promise((ok) => setTimeout(ok, 40));      // (the app draws it before the full decode)
+                            await new Promise((ok) => setTimeout(ok, this.opts.fullDelay || 40));      // (the app draws it before the full decode; Car Lyrics: after its slide)
                         } catch (e) { /* the full decode below */ }
                     }
                     const v = this.fromJpeg(buf, f);
@@ -499,7 +499,7 @@ class Artwork {
             const q = this.quickFromJpeg(buf);
             q.src = src; q.soft = true;
             this._put(k, q);
-            await new Promise((ok) => setTimeout(ok, 40));      // (the app draws it before the full decode)
+            await new Promise((ok) => setTimeout(ok, this.opts.fullDelay || 40));      // (the app draws it before the full decode; Car Lyrics: after its slide)
         } catch (e) { /* the full decode */ }
     }
 
@@ -538,7 +538,7 @@ class Artwork {
             // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
             // much as the two backdrops together, before anything showed)
             e.blobs = null;
-            setImmediate(() => { e.blobs = blobs(sq.px, n); });
+            setTimeout(() => { e.blobs = blobs(sq.px, n); }, this.opts.blobsDelay || 0);   // (Car Lyrics: after its cover slide)
         }
         return e;
     }
