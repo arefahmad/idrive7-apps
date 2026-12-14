@@ -95,6 +95,7 @@ const easeOut = (e) => 1 - Math.pow(1 - Math.max(0, Math.min(1, e)), 3);
 // 3D on a renderer that only draws upright pictures; the face darkens as it turns. The picture's slow work (the sharp
 // decode, the colour blobs) waits until it has landed (artwork.js fullDelay / blobsDelay), so the flip never stutters
 const FLIP_MS = 600, FLIP_STRIPS = 16, FLIP_PERSP = 0.17, FLIP_LIFT = 0.06;
+const FLIP_PX = 240;             // the strips' picture (the cover itself is ART_PX 480)
 const stripId = (k, i) => 200 + k * 20 + i;          // each picture set's cover, cut in FLIP_STRIPS strips
 const slotOf = (a) => (a && a.ids === SLOTS[1] ? 1 : 0);
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
@@ -252,11 +253,20 @@ mgu.run({
                     const sl = SLOTS[k];
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
                     // its strips, for the flip (cut once per picture: the flip itself only draws)
+                    // (from a FLIP_PX copy: a quarter of the cover's bytes, Dec 14: a full-size copy uploaded as the flip began
+                    // could hold its first frames; mid-turn the difference doesn't show)
                     {
-                        const P = ART.ART_PX, w = P / FLIP_STRIPS;
+                        // every (ART_PX / FLIP_PX)th pixel straight into the strips: ~1 ms (a smooth resample cost ~12 ms here)
+                        const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, src = a.cover, SW = ART.ART_PX;
                         for (let i = 0; i < FLIP_STRIPS; i++) {
-                            const st = Buffer.alloc(w * P * 4);
-                            for (let row = 0; row < P; row++) Buffer.from(a.cover.buffer, a.cover.byteOffset + (row * P + i * w) * 4, w * 4).copy(st, row * w * 4);
+                            const st = new Uint8Array(w * P * 4);
+                            for (let row = 0; row < P; row++) {
+                                const sr = row * step * SW;
+                                for (let c = 0; c < w; c++) {
+                                    const si = (sr + (i * w + c) * step) * 4, di = (row * w + c) * 4;
+                                    st[di] = src[si]; st[di + 1] = src[si + 1]; st[di + 2] = src[si + 2]; st[di + 3] = src[si + 3];
+                                }
+                            }
                             record.setImage(stripId(k, i), w, P, st);
                         }
                     }
