@@ -252,8 +252,11 @@ const heart = () => {
 };
 const SHAPES = {
     // BMW's: flat top, the right side follows the gauge, the left side an inverted half diamond (in to ML, back out)
-    bmw: poly([[0, 0], [0.64, 0], [0.87, 0.32], [0.9, 0.5],   // top right cut: clear of the tach's 40 (Nov 19)
-        [0.74, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // the right side runs just inside the Power % numbers (Dec 15, Aref: with a sharp right edge the old line, out at the
+    // ring, cut through the 40, 20 and 0): about 16 cluster px clear of each (40, 20, 0 and the battery icon measured
+    // from his photo, mapped onto the cluster by the rim's landmarks), so any edge, sharp too, leaves them whole
+    bmw: poly([[0, 0], [0.585, 0], [0.57, 0.2], [0.75, 0.335], [0.86, 0.53],
+        [0.7, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
