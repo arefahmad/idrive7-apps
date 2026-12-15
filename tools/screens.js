@@ -287,10 +287,11 @@ async function carLyrics() {
         '[00:23.50]Leaving all the lights of town', '[00:28.00]', '[00:31.00]And the night keeps rolling on', '[00:35.50]Like the last line of a song',
         '[00:40.00]Hold on, hold on', '[00:44.00]We were never meant to stay'].join('\n');
     const meta = [{ key: 'TITLE', value: { stringValue: 'Night Drive' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }, { key: 'ALBUM', value: { stringValue: 'Demo Tapes' } }];
+    let mp = null;           // the media player's handlers (a skip, below)
     const signals = {
         loadConfig: (iface) => (/MediaPlayer$/.test(iface) ? { instances: ['CarPlayMedia'], fields: { currentItemMetadata: {}, currentItemTime: {}, playerState: {}, playbackSpeed: {} } } : { instances: [], fields: {} }),
         watch: (iface, inst, h) => {
-            if (inst === 'CarPlayMedia' && h.currentItemMetadata) { h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
+            if (inst === 'CarPlayMedia' && h.currentItemMetadata) { mp = h; h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
             if (inst === 'CarPlayMedia' && h.nextItemMetadata) h.nextItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
             return Promise.resolve({ available: true, error: null });
         },
@@ -324,6 +325,18 @@ async function carLyrics() {
     h.ctx.settings.set('bg_motion', 'flow');
     for (let k = 0; k < 40; k++) { later += 100; await h.shot('MAIN', 'lyrics-flow.png'); }
     h.ctx.settings.set('bg_motion', 'still');
+    // a skip: the cover turns (Dec 15: every time, even with no cover for the new song yet; Previous the other way)
+    h.ctx.settings.set('arrangement', 'side');
+    later += 1000; await h.shot('MAIN', 'lyrics-flip.png');
+    mp.currentItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
+    for (let k = 0; k < 40; k++) { later += 16; await h.loops.MAIN(); }      // (the 400 ms hold for the cover, then into the turn)
+    await h.shot('MAIN', 'lyrics-flip.png');      // a quarter of the way: the last cover turning away
+    for (let k = 0; k < 60; k++) { later += 16; await h.loops.MAIN(); }
+    h.ctx.settings.set('arrangement', 'full');
+    mp.currentItemMetadata(meta);                 // Previous: back to Night Drive, the other way, in the glass capsule
+    for (let k = 0; k < 14; k++) { later += 16; await h.loops.MAIN(); }      // (its cover is kept: no hold, it turns at once)
+    await h.shot('MAIN', 'lyrics-flip-glass.png');
+    for (let k = 0; k < 80; k++) { later += 16; await h.loops.MAIN(); }
     later = 0;
     h.ctx.settings.set('probe_tab', true);
     h.ctx.tab(1);
