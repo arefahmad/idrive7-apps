@@ -220,6 +220,16 @@ class Artwork {
         this.want = { k: null, since: 0 };
         this.ver = 0;                // bumped whenever a cover becomes ready (the screen uploads it once)
         if (this.opts.dir) { try { require('fs').mkdirSync(this.opts.dir); } catch (e) { /* there */ } }
+        // (Dec 15) an app with quickOnly kept block-average (1/8 size) pixels as covers until now: those go, once
+        if (this.opts.dir && this.opts.quickOnly) {
+            const fs = require('fs'), path = require('path'), mark = path.join(this.opts.dir, '.kept-v2');
+            if (!fs.existsSync(mark)) {
+                let k = 0;
+                try { fs.readdirSync(this.opts.dir).forEach((x) => { if (/\.rgba\.z$/.test(x)) { try { fs.unlinkSync(path.join(this.opts.dir, x)); k++; } catch (e) { /* */ } } }); } catch (e) { /* */ }
+                try { fs.writeFileSync(mark, '1'); } catch (e) { /* */ }
+                this.log.info('artwork: ' + k + ' kept covers made from block averages removed (blurry)');
+            }
+        }
         // the decoder process started early (its start is the only slow part), not at the first skip
         if (this.opts.offload) { const t = setTimeout(() => this._child(), 4000); if (t.unref) t.unref(); }
     }
@@ -461,8 +471,12 @@ class Artwork {
     _raw(f) {
         const fs = require('fs'), n = this.opts.px;
         try {
-            const px = require('zlib').inflateSync(fs.readFileSync(f.replace(/\.jpg$/, '.' + n + '.rgba.z')));
-            if (px.length === n * n * 4) return this.fromPixels(new Uint8Array(px.buffer, px.byteOffset, px.length));
+            const t0 = Date.now(), px = require('zlib').inflateSync(fs.readFileSync(f.replace(/\.jpg$/, '.' + n + '.rgba.z')));
+            if (px.length === n * n * 4) {
+                const t1 = Date.now(), e = this.fromPixels(new Uint8Array(px.buffer, px.byteOffset, px.length));
+                this.log.info('artwork timing: kept pixels, read and unpack ' + (t1 - t0) + ' ms' + (this.opts.blur ? ', backdrops ' + (Date.now() - t1) + ' ms' : ''));
+                return e;
+            }
         } catch (e) { /* not kept */ }
         return null;
     }
@@ -546,9 +560,21 @@ class Artwork {
 
     /** A soft cover from the JPEG's block averages (1/8 of its size), scaled up smoothly: shown while the full decode runs. */
     quickFromJpeg(buf) {
+        const t0 = Date.now();
         const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
-        const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
-        return this.fromPixels(sq.px, sq.avg);
+        const t1 = Date.now(), n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
+        const t2 = Date.now(), e = this.fromPixels(sq.px, sq.avg);
+        this._timing('soft', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
+        return e;
+    }
+    /**
+     * One line per cover made (Dec 15, Aref: what in a cover costs the car its time): the JPEG's size and pixels, and
+     * the ms of each step on the app's thread: decode, the square (resize and corners), the page backdrops.
+     * The colour blobs come later: their own line.
+     */
+    _timing(kind, bytes, im, dec, sq, bg) {
+        this.log.info('artwork timing: ' + kind + ', jpeg ' + Math.round(bytes / 1024) + ' KB ' + (im ? im.width + 'x' + im.height : '') +
+            ', decode ' + dec + ' ms, square ' + sq + ' ms' + (this.opts.blur ? ', backdrops ' + bg + ' ms' : ''));
     }
 
     /**
@@ -653,10 +679,16 @@ class Artwork {
 
     fromJpeg(buf, f, reuse) {
         // opts.quickOnly (Cabin Light's album colours): the block averages are plenty, ~2.3x less work than a full decode
-        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: this._quickOnly(), maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
-        const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
-        if (f && this.opts.keepRaw !== false) this._saveRaw(f, sq.px);
-        return this.fromPixels(sq.px, sq.avg, reuse);
+        const dc = this._quickOnly(), t0 = Date.now();
+        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: dc, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
+        const t1 = Date.now(), n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
+        // (never the block averages as the song's kept pixels: Dec 15, Aref: ETA Bar's backdrop "way too blurry". A
+        // quickOnly decode was kept as the cover, and every later draw of that song read the 1/8-size picture back)
+        if (f && this.opts.keepRaw !== false && !dc) this._saveRaw(f, sq.px);
+        const t2 = Date.now(), e = this.fromPixels(sq.px, sq.avg, reuse);
+        if (dc) e.lowRes = true;
+        this._timing(dc ? 'block averages only' : reuse && reuse.blur ? 'sharp (page kept)' : 'full', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
+        return e;
     }
 
     /** The decoded pixels kept beside the song's .jpg (compressed in the background), within the own-files budget. */
@@ -684,7 +716,7 @@ class Artwork {
             // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
             // much as the two backdrops together, before anything showed)
             e.blobs = null;
-            setTimeout(() => { e.blobs = blobs(sq.px, n); }, this._wait(0));   // (Car Lyrics: after a running flip)
+            setTimeout(() => { const t = Date.now(); e.blobs = blobs(sq.px, n); this.log.info('artwork timing: colour blobs ' + (Date.now() - t) + ' ms'); }, this._wait(0));   // (Car Lyrics: after a running flip)
         }
         return e;
     }
