@@ -231,7 +231,8 @@ mgu.run({
                 const edge = (k, d) => EDGE[ctx.settings.get('music_edge_' + k)] || EDGE[d];
                 strip.slot.setLook({ top: edge('top', 'soft'), bottom: edge('bottom', 'fade'), left: edge('left', 'soft'), right: edge('right', 'soft'),
                     opacity: (Number(ctx.settings.get('music_opacity')) || 100) / 100, blur: ({ none: 0, soft: 6, medium: 12, strong: 22 })[ctx.settings.get('music_blur') || 'medium'] || 0,
-                    crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9 });   // the art's top-left 90 %: the explicit badge's corner off
+                    crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9,
+                    wax: ({ off: 0, light: 0.6, bmw: 1, strong: 1.6 })[ctx.settings.get('music_wax') || 'off'] || 0 });   // (Dec 15: BMW's glossy coat)   // the art's top-left 90 %: the explicit badge's corner off
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));

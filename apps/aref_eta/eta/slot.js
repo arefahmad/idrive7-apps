@@ -255,7 +255,9 @@ const SHAPES = {
     // the right side runs just inside the Power % numbers (Dec 15, Aref: with a sharp right edge the old line, out at the
     // ring, cut through the 40, 20 and 0): about 16 cluster px clear of each (40, 20, 0 and the battery icon measured
     // from his photo, mapped onto the cluster by the rim's landmarks), so any edge, sharp too, leaves them whole
-    bmw: poly([[0, 0], [0.585, 0], [0.57, 0.2], [0.75, 0.335], [0.86, 0.53],
+    // the top slants down under the 80 and the 60 (Dec 15, Aref: "a little bit of clipping near the 60"; they sat
+    // 0.06 and 0.10 of the box below its old flat top, so its fade showed behind them)
+    bmw: poly([[0, 0.09], [0.585, 0.15], [0.57, 0.2], [0.75, 0.335], [0.86, 0.53],
         [0.7, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
@@ -293,7 +295,7 @@ function dist0(s, u, v) {
  * look: { top, bottom, left, right: each side's fade width in box units, opacity 0..1 }: a side over a gauge can
  * fade out instead of moving the whole backdrop.
  */
-const DEF_LOOK = { top: 0.05, bottom: 0.25, left: 0.05, right: 0.05, opacity: 1, blur: 0, crop: 1 };
+const DEF_LOOK = { top: 0.05, bottom: 0.25, left: 0.05, right: 0.05, opacity: 1, blur: 0, crop: 1, wax: 0 };
 /**
  * The shape's alpha (0..255 per backdrop pixel), made once per shape and look, not per song. Each side has its
  * own edge: look.top / bottom / left / right are fade widths in box units (0.015 sharp .. 0.45 a long gradient).
@@ -319,7 +321,7 @@ const widthFor = (nx, ny, L) => {
     return (r * r * L.right + l * l * L.left + b * b * L.bottom + t * t * L.top) / Math.max(1e-6, r * r + l * l + b * b + t * t);
 };
 function backdropMask(shape, L) {
-    const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1 }));   // the mask doesn't depend on the blur or crop
+    const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0 }));   // the mask doesn't depend on the blur, crop or wax
     if (key === maskKey) return maskA;
     const A = new Uint8Array(BW * BH);
     const s0 = SHAPES[shape] || SHAPES.bmw, safe = s0 !== SHAPES.bmw;
@@ -376,6 +378,32 @@ function blurCover(px, n, r) {
     for (let k = 0; k < 3; k++) { pass(a, b, true); pass(b, a, false); }
     const out = Buffer.alloc(n * n * 4);
     for (let i = 0, j = 0; i < n * n; i++, j += 3) { out[i * 4] = a[j]; out[i * 4 + 1] = a[j + 1]; out[i * 4 + 2] = a[j + 2]; out[i * 4 + 3] = 255; }
+    return out;
+}
+
+/**
+ * Settings > Music backdrop finish (Dec 15, Aref: BMW's widget has "more of a waxy cover over it", which adds
+ * contrast): a coat over the backdrop in its own shape, its own layer (the cluster draws the backdrop itself, so it
+ * can't be baked in): a milky sheen at the top with a soft highlight band, deepening to a little shade at the bottom,
+ * so the cover reads as under a glossy coat. look.wax: its strength (0 none, 1 BMW-like). Made once per shape and look.
+ */
+let waxKey = null, waxPx = null;
+function waxCoat(shape, look) {
+    const L = Object.assign({}, DEF_LOOK, look), key = shape + JSON.stringify(L);
+    if (key === waxKey) return waxPx;
+    const A = backdropMask(shape, Object.assign({}, L, { opacity: 1 })), out = Buffer.alloc(BW * BH * 4), w = L.wax || 0;
+    for (let y = 0; y < BH; y++) {
+        const v = (y + 0.5) / BH;
+        // white over the top two thirds (a band brightest near the top), black over the bottom
+        const sheen = 0.13 * (1 - v) + 0.07 * Math.exp(-Math.pow((v - 0.22) / 0.09, 2)), shade = 0.16 * Math.max(0, (v - 0.55) / 0.45);
+        const white = sheen >= shade, a0 = white ? sheen - shade * 0.5 : shade - sheen * 0.5;
+        for (let x = 0; x < BW; x++) {
+            const i = y * BW + x, o = i * 4, a = Math.min(255, Math.round(255 * w * Math.max(0, a0) * A[i] / 240));
+            const c = white ? 246 : 0;
+            out[o] = c; out[o + 1] = c; out[o + 2] = white ? 250 : 0; out[o + 3] = a;
+        }
+    }
+    waxKey = key; waxPx = out;
     return out;
 }
 
@@ -478,7 +506,7 @@ class Slot {
         if (!this.coverRef || this.coverN !== n) {
             if (this.coverRef) { try { this.cr.drop(this.coverRef); } catch (e) { /* gone */ } }
             const r = this.coverRect(n);
-            this.coverRef = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n,
+            this.coverRef = this.cr.image({ target: 'panel', klass: 'content', z: 25, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n,
                 sampling: 'bilinear', fps: 2, visible: false });
             this.coverN = n; this.coverShown = false;
         }
@@ -500,7 +528,7 @@ class Slot {
     _nativeBg(title, file) {
         if (!this.cr || !this.cr.jpegBackdrops || !this.bg || this.shape === 'off' || this.nativeOff) return false;
         try {
-            const mk = this.shape + JSON.stringify(Object.assign({}, this.look, { blur: 0, crop: 1 }));
+            const mk = this.shape + JSON.stringify(Object.assign({}, this.look, { blur: 0, crop: 1, wax: 0 }));
             if (!this.maskRef) { this.maskRef = this.cr.asset({ target: 'panel', format: 'r8', w: BW, h: BH }); this.maskSent = null; }
             if (!this.maskRef) return false;
             if (this.maskSent !== mk) {
@@ -529,13 +557,17 @@ class Slot {
         if (!this.cr || this.ref) return;
         try {
             const r = this.rect();
-            this.ref = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: r.x, y: r.y, w: r.w, h: r.h, iw: SW, ih: SH,
+            this.ref = this.cr.image({ target: 'panel', klass: 'content', z: 23, x: r.x, y: r.y, w: r.w, h: r.h, iw: SW, ih: SH,
                 sampling: 'bilinear', fps: 2, visible: false });
             const b = this.bgRect();
             this.bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH,
                 sampling: 'bilinear', fps: 1, visible: false });
+            // the finish's coat over it (Settings > Music backdrop finish): shown and faded with it
+            this.wax = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH,
+                sampling: 'bilinear', fps: 1, visible: false });
+            this.waxSent = null;
             const k = this.barRect();
-            this.bar = this.cr.image({ target: 'panel', klass: 'content', z: 23, x: k.x, y: k.y, w: k.w, h: k.h, iw: BAR_W, ih: BAR_H,
+            this.bar = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: k.x, y: k.y, w: k.w, h: k.h, iw: BAR_W, ih: BAR_H,
                 sampling: 'bilinear', fps: 2, visible: false });
         } catch (e) { this.note('slot: ' + e.message); }
     }
@@ -609,11 +641,23 @@ class Slot {
         } catch (e) { this.note('slot: ' + e.message); }
     }
 
+    /** The backdrop's layer (and the finish's coat on it, when there is one) set as one. */
+    _bgSet(o) {
+        this.cr.set(this.bg, o);
+        if (!this.wax) return;
+        const on = (this.look.wax || 0) > 0 && this.shape !== 'off';
+        if (on) {
+            const k = this.shape + JSON.stringify(this.look);
+            if (this.waxSent !== k) { this.cr.pixels(this.wax, null, waxCoat(this.shape, this.look)); this.waxSent = k; }
+            this.cr.set(this.wax, o);
+        } else if (this.waxSent !== 'off') { this.cr.set(this.wax, { visible: false }); this.waxSent = 'off'; }
+    }
+
     /** The backdrop to opacity 0 at once, still shown (the cluster keeps writing into it). */
     _bgDim() {
         (this.bgTimers || []).forEach(clearTimeout);
         this.bgTimers = [];
-        try { this.cr.set(this.bg, { opacity: 0 }); } catch (e) { /* */ }
+        try { this._bgSet({ opacity: 0 }); } catch (e) { /* */ }
     }
 
     /** A layer in with the backdrop's own steps (the cover with its backdrop). */
@@ -630,11 +674,11 @@ class Slot {
         const at = (ms, fn) => this.bgTimers.push(setTimeout(() => { try { fn(); } catch (e) { /* next */ } }, ms));
         const steps = [0.2, 0.45, 0.7, 0.9, 1];
         if (on) {
-            this.cr.set(this.bg, { opacity: 0, visible: true });
-            steps.forEach((o, i) => at((lead || 0) + 80 * (i + 1), () => this.cr.set(this.bg, { opacity: o })));
+            this._bgSet({ opacity: 0, visible: true });
+            steps.forEach((o, i) => at((lead || 0) + 80 * (i + 1), () => this._bgSet({ opacity: o })));
         } else {
-            [0.75, 0.5, 0.28, 0.1].forEach((o, i) => at(80 * i, () => this.cr.set(this.bg, { opacity: o })));
-            at(320, () => this.cr.set(this.bg, { visible: false, opacity: 0 }));
+            [0.75, 0.5, 0.28, 0.1].forEach((o, i) => at(80 * i, () => this._bgSet({ opacity: o })));
+            at(320, () => this._bgSet({ visible: false, opacity: 0 }));
         }
     }
 
@@ -643,9 +687,9 @@ class Slot {
         if (fit) this.fit = Object.assign({ x: 0, y: 0, scale: 1 }, fit);
         if (this.ref) { try { const r = this.rect(); this.cr.set(this.ref, { x: r.x, y: r.y, w: r.w, h: r.h }); } catch (e) { /* next */ } }
         if (this.bar) { try { const k = this.barRect(); this.cr.set(this.bar, { x: k.x, y: k.y, w: k.w, h: k.h }); } catch (e) { /* next */ } }
-        if (this.bg) { try { const b = this.bgRect(); this.cr.set(this.bg, { x: b.x, y: b.y, w: b.w, h: b.h }); } catch (e) { /* next */ } }
+        if (this.bg) { try { const b = this.bgRect(); this._bgSet({ x: b.x, y: b.y, w: b.w, h: b.h }); } catch (e) { /* next */ } }
         if (this.coverRef) { try { const c = this.coverRect(this.coverN); this.cr.set(this.coverRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
     }
 }
 
-module.exports = { Slot, SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, gearText };
+module.exports = { Slot, SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, gearText };
