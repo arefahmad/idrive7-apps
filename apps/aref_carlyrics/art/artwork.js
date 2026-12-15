@@ -422,13 +422,13 @@ class Artwork {
                     // a soft cover first (Dec 6: each 8x8 block's average, ~2.3x faster to decode than the whole JPEG),
                     // shown at once; the sharp one replaces it a moment later, as BMW's widget shows its cover in ~1 s
                     const k = Artwork.key(track), cur = this.cache.get(k);
-                    if (this.opts.quick !== false && !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft)) {
+                    if (this.opts.quick !== false && !this._quickOnly() && !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft)) {
                         try {
                             const q = this.quickFromJpeg(buf);
                             q.src = 'car'; q.soft = true; q.carPath = track.cover; q.carMtime = st.mtime.getTime();
                             this._put(k, q);
                             this.log.info('artwork: quick cover from the car in ' + (Date.now() - t0) + ' ms');
-                            await new Promise((ok) => setTimeout(ok, this.opts.fullDelay || 40));      // (the app draws it before the full decode; Car Lyrics: after its slide)
+                            await new Promise((ok) => setTimeout(ok, this._wait(40)));      // (the app draws it before the full decode; Car Lyrics: after a flip)
                         } catch (e) { /* the full decode below */ }
                     }
                     const v = this.fromJpeg(buf, f);
@@ -492,14 +492,14 @@ class Artwork {
     /** The entry made from JPEG bytes (also for tests); f: the song's cover file, to keep the decoded pixels beside. */
     /** The soft cover shown at once while the full decode runs (any source: the disk, the pack, iTunes; Dec 6). */
     async _quick(track, buf, src) {
-        if (this.opts.quick === false) return;
+        if (this.opts.quick === false || this._quickOnly()) return;
         const k = Artwork.key(track), cur = this.cache.get(k);
         if (cur && cur.state === 'ready') return;
         try {
             const q = this.quickFromJpeg(buf);
             q.src = src; q.soft = true;
             this._put(k, q);
-            await new Promise((ok) => setTimeout(ok, this.opts.fullDelay || 40));      // (the app draws it before the full decode; Car Lyrics: after its slide)
+            await new Promise((ok) => setTimeout(ok, this._wait(40)));      // (the app draws it before the full decode; Car Lyrics: after a flip)
         } catch (e) { /* the full decode */ }
     }
 
@@ -510,9 +510,14 @@ class Artwork {
         return this.fromPixels(sq.px, sq.avg);
     }
 
+    /** opts.quickOnly: true, or a function (ETA Bar: while the cluster draws its covers itself, Dec 15). */
+    _quickOnly() { const q = this.opts.quickOnly; return typeof q === 'function' ? !!q() : !!q; }
+    /** ms to wait before slow work: until opts.waitUntil() (Car Lyrics: a flip's end, Dec 15), at least min. */
+    _wait(min) { const u = this.opts.waitUntil ? Number(this.opts.waitUntil()) || 0 : 0; return Math.max(min, u - Date.now()); }
+
     fromJpeg(buf, f) {
         // opts.quickOnly (Cabin Light's album colours): the block averages are plenty, ~2.3x less work than a full decode
-        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: !!this.opts.quickOnly, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
+        const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: this._quickOnly(), maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
         const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
         if (f && this.opts.keepRaw !== false) this._saveRaw(f, sq.px);
         return this.fromPixels(sq.px, sq.avg);
@@ -538,7 +543,7 @@ class Artwork {
             // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
             // much as the two backdrops together, before anything showed)
             e.blobs = null;
-            setTimeout(() => { e.blobs = blobs(sq.px, n); }, this.opts.blobsDelay || 0);   // (Car Lyrics: after its cover slide)
+            setTimeout(() => { e.blobs = blobs(sq.px, n); }, this._wait(0));   // (Car Lyrics: after a running flip)
         }
         return e;
     }
