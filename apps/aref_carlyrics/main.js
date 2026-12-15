@@ -640,9 +640,19 @@ mgu.run({
 
             function coverColumn(cv, Q, a, P, now) {
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
-                // a soft shadow under the cover
-                for (let k = 1; k <= 6; k++) cv.roundRect(x - k * 3, y + 8 + k, s + k * 6, s + k * 2, r + k * 3, G.withAlpha('#000000', 0.06));
+                // a soft shadow under the cover: while it flips, under the turning card's own outline (Dec 15, Aref: the
+                // full-size shadow showed as a black square behind the flip), lighter as the card turns edge on
                 const run = flipNow(now);
+                {
+                    let sx = x, sw = s, sh = s, sy = y, k0 = 1;
+                    if (run) {
+                        const ang = run.front ? run.th : run.th - Math.PI, co = Math.cos(ang), si = Math.sin(ang), L = 1 - FLIP_LIFT * Math.sin(Math.max(0, run.th));
+                        const cx = x + s / 2, cy = y + s / 2, ed = (X) => { const z = 1 / (1 - FLIP_PERSP * (2 * X / s) * si * slide.dir); return { x: cx + X * co * z * L, z: z }; };
+                        const l = ed(-s / 2), rr = ed(s / 2);
+                        sx = Math.min(l.x, rr.x); sw = Math.abs(rr.x - l.x); sh = s * L * Math.min(l.z, rr.z); sy = cy - sh / 2; k0 = Math.max(0, co);
+                    }
+                    if (sw > 2 && k0 > 0.05) for (let k = 1; k <= 6; k++) cv.roundRect(sx - k * 3, sy + 8 + k, sw + k * 6, sh + k * 2, r + k * 3, G.withAlpha('#000000', 0.06 * k0));
+                }
                 if (run) {
                     // the flip (a skip): the front (the last cover) turns away, edge on at the middle, the back (this one) turns in
                     flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th));
