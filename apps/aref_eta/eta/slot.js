@@ -492,6 +492,32 @@ class Slot {
         return { x: Math.round(x0), y: Math.round(y0), w: w, h: h };
     }
 
+    /**
+     * A measuring picture over the right gauge for `ms` (Settings > Cluster test grid; Dec 15, Aref: the backdrop's
+     * edge kept missing the 20 / 40 / 60 because their places came from angled photos): lines every 20 cluster px,
+     * brighter every 100 with their x,y, and the backdrop's own outline in green, so one photo gives where each number
+     * really is in the cluster's own pixels, whatever the photo's angle.
+     */
+    grid(ms) {
+        const X0 = 1150, Y0 = 0, W = 760, H = 720, cv = new Canvas(W, H), B = { font: this.fonts && this.fonts.bold, literal: true };
+        const line = (x, y, w, h, c) => cv.roundRect(x, y, w, h, 0, c);
+        for (let x = 0; x <= W; x += 20) { const gx = X0 + x; line(Math.min(x, W - 2), 0, gx % 100 ? 1 : 2, H, gx % 100 ? '#ffffff38' : '#ffffffa0'); }
+        for (let y = 0; y <= H; y += 20) { const gy = Y0 + y; line(0, Math.min(y, H - 2), W, gy % 100 ? 1 : 2, gy % 100 ? '#ffffff38' : '#ffffffa0'); }
+        for (let gy = 100; gy < Y0 + H; gy += 100) for (let gx = 1200; gx < X0 + W; gx += 100) cv.text(gx + ',' + gy, gx - X0 + 3, gy - Y0 - 4, 14, '#ffd60a', B);
+        // the backdrop's outline as it's drawn now (the shape in its box)
+        const r = this.bgRect(), S = SHAPES[this.shape] || SHAPES.bmw;
+        if (S.poly) {
+            const P = S.poly.map((q) => [r.x + q[0] * r.w - X0, r.y + q[1] * r.h - Y0]);
+            for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; cv.line(a[0], a[1], b[0], b[1], 2, '#30d158'); }
+        }
+        if (!this.gridRef) this.gridRef = this.cr.image({ target: 'panel', klass: 'content', z: 30, x: X0, y: Y0, w: W, h: H, iw: W, ih: H, sampling: 'nearest', fps: 1, visible: false });
+        this.cr.pixels(this.gridRef, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
+        this.cr.set(this.gridRef, { visible: true });
+        this.note('cluster grid: shown for ' + Math.round(ms / 1000) + ' s');
+        clearTimeout(this.gridT);
+        this.gridT = setTimeout(() => { if (this.gridRef) { this.cr.set(this.gridRef, { visible: false }); this.note('cluster grid: hidden'); } }, ms);
+    }
+
     /** Where the cover sits on the cluster (its own layer when the cluster tool decodes it). */
     coverRect(n) {
         const r = this.rect(), k = r.w / SW, x0 = (SW - n) / 2, y0 = 106 - Math.round((n - 140) / 2);
