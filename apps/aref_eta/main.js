@@ -323,6 +323,7 @@ mgu.run({
                 if (!hudCard) hudCard = new (require('./hudcard').HudCard)(strip.cr, note2, strip.fonts);
                 // Settings > "HUD test grid": a numbered grid over the whole HUD for 30 s (then the setting turns itself off)
                 if (ctx.settings.get('hud_grid') === true) { ctx.settings.set('hud_grid', false); hudCard.grid(30000); }
+                if (ctx.settings.get('cluster_grid') === true) { ctx.settings.set('cluster_grid', false); if (strip.slot) strip.slot.grid(60000); }
                 const fresh = Date.now() - (strip.mapOnHudAt || 0) < 3000;
                 const on = ctx.settings.get('hud_card') !== false && strip.cfg.on && !!strip.cfg.mapHudPrev && !!strip.mapOnHud && fresh;
                 hudCard.update(on, { music: ctx.settings.get('hud_card_music') === false ? null : strip.hudMusic, parts: strip.hudParts }, hudPlace());
