@@ -59,6 +59,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(shown && shown.soft && v2.blur === shown.blur && v2.blobs === shown.blobs, 'then the sharp one on the same page (only the cover sharpens)');
     off._job = job0;
 
+    // in the app (the default since Dec 15: the process was 2-9 s a cover on the car): the sharp picture keeps the
+    // soft one's page too, and doesn't make it again
+    const t0 = Date.now(); const full = here.fromJpeg(buf); const tFull = Date.now() - t0;
+    const t1 = Date.now(); const re = here.fromJpeg(buf, null, q); const tRe = Date.now() - t1;
+    ok(re.blur === q.blur && re.blobs === q.blobs && eq(re.cover, full.cover), 'in the app: the sharp picture keeps the soft one\'s page', 'decode ' + tFull + ' ms, with the page kept ' + tRe + ' ms');
+
     // the process keeps stopping: decoding here
     for (let i = 0; i < 3; i++) { if (off._off && off._off.ch) { off._off.ch.kill(); await wait(150); } await off._decode(buf, {}); }
     const c = await off._decode(buf, {});
