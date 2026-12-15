@@ -145,7 +145,7 @@ mgu.run({
             const request = (m, h, p, hd) => net.request(m, h, p, hd);
             const lyrics = new LyricsLib.Lyrics(request, log, 'CarLyrics/' + VERSION + ' (iDrive 7 head-unit app; ' + HOMEPAGE + ')', path.join(ctx.dataDir, 'lyrics'));   // kept on disk: offline next time
             // covers kept on disk (replays show at once); the sharp decode and the colour blobs after the cover's slide (Dec 14)
-            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), fullDelay: FLIP_MS + 150, blobsDelay: FLIP_MS + 150 });
+            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), waitUntil: () => flipEnd });
             // songs not in English: the homelab translates them live, lines arriving as they're written (stage/translate.js)
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
@@ -237,6 +237,22 @@ mgu.run({
             let lastArt = null, artState = null;
             const slotVer = [null, null];         // the artwork version in each picture set
             const slotBlobs = [null, null];       // ... and whose blobs it holds
+            const stripSong = [null, null], stripVer = [-1, -1];   // ... and whose flip strips (by song; -1: being cut)
+            /** A cover cut in FLIP_STRIPS strips of a FLIP_PX copy (every ART_PX / FLIP_PX-th pixel: ~5 ms). */
+            function cutStrips(k, src) {
+                const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, SW = ART.ART_PX;
+                for (let i = 0; i < FLIP_STRIPS; i++) {
+                    const st = new Uint8Array(w * P * 4);
+                    for (let row = 0; row < P; row++) {
+                        const sr = row * step * SW;
+                        for (let c = 0; c < w; c++) {
+                            const si = (sr + (i * w + c) * step) * 4, di = (row * w + c) * 4;
+                            st[di] = src[si]; st[di + 1] = src[si + 1]; st[di + 2] = src[si + 2]; st[di + 3] = src[si + 3];
+                        }
+                    }
+                    record.setImage(stripId(k, i), w, P, st);
+                }
+            }
             const artFor = () => {
                 if (!cur) return null;
                 const a = artwork.get({ title: cur.title, artist: cur.artist, album: cur.album, cover: cur.cover });   // cover: the car's own file
@@ -252,24 +268,14 @@ mgu.run({
                     k = vis && vis.ids === SLOTS[0] ? 1 : 0;
                     const sl = SLOTS[k];
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
-                    // its strips, for the flip (cut once per picture: the flip itself only draws)
-                    // (from a FLIP_PX copy: a quarter of the cover's bytes, Dec 14: a full-size copy uploaded as the flip began
-                    // could hold its first frames; mid-turn the difference doesn't show)
-                    {
-                        // every (ART_PX / FLIP_PX)th pixel straight into the strips: ~1 ms (a smooth resample cost ~12 ms here)
-                        const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, src = a.cover, SW = ART.ART_PX;
-                        for (let i = 0; i < FLIP_STRIPS; i++) {
-                            const st = new Uint8Array(w * P * 4);
-                            for (let row = 0; row < P; row++) {
-                                const sr = row * step * SW;
-                                for (let c = 0; c < w; c++) {
-                                    const si = (sr + (i * w + c) * step) * 4, di = (row * w + c) * 4;
-                                    st[di] = src[si]; st[di + 1] = src[si + 1]; st[di + 2] = src[si + 2]; st[di + 3] = src[si + 3];
-                                }
-                            }
-                            record.setImage(stripId(k, i), w, P, st);
-                        }
-                    }
+                    // its strips, for the flip: once per song (its first picture: mid-turn a soft one doesn't show), cut
+                    // after this frame (Dec 15: every picture, in the frame, cost the busy car ~20-30 ms a cover); a face
+                    // whose strips aren't cut yet is drawn whole (flipFace)
+                    if (stripSong[k] !== (cur && cur.key)) {
+                        stripSong[k] = cur && cur.key; stripVer[k] = -1;
+                        const src = a.cover, ver = a.ver, kk = k;
+                        setTimeout(() => { if (slotVer[kk] === ver) { cutStrips(kk, src); stripVer[kk] = ver; } }, 0);
+                    } else if (stripVer[k] !== -1) stripVer[k] = a.ver;      // (the same song's sharper picture: its strips stay)
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
                     slotVer[k] = a.ver; slotBlobs[k] = null;
@@ -286,6 +292,7 @@ mgu.run({
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
+            let flipEnd = 0;       // when the running flip lands (artwork.js waits till then for its slow work)
             let slide = null;      // the flip: { dir, at, th0 (start angle), ms, prev: { a, P } } (the cover on its front)
             /** The flip now: { th (its angle, th0..180 degrees as radians), front (the first face still showing) }, or null. */
             function flipNow(now) {
@@ -311,6 +318,7 @@ mgu.run({
                         slide = { dir: slide.dir, at: now, th0: th0, ms: Math.max(320, FLIP_MS * (Math.PI - th0) / Math.PI), prev: { a: back.a, P: back.P } };
                     } else slide = { dir: songDir, at: now, th0: 0, ms: FLIP_MS, prev: { a: back.a, P: back.P } };
                     busy(now + slide.ms);
+                    flipEnd = slide.at + slide.ms + 100;
                 }
                 // a skip while the last crossfade still runs (fast skipping): keep blending from the picture that was fully
                 // shown to the newest, instead of a new crossfade from a half-faded one (Dec 6: fast skips looked jumpy)
@@ -616,11 +624,18 @@ mgu.run({
                     const X0 = (i / FLIP_STRIPS - 0.5) * s, X1 = ((i + 1) / FLIP_STRIPS - 0.5) * s;
                     const a0 = edge(X0), a1 = edge(X1), zm = (a0.z + a1.z) / 2, h = s * L * zm;
                     const sx = Math.min(a0.x, a1.x), sw = Math.abs(a1.x - a0.x) + 0.7;     // (a hair of overlap: no seams)
-                    if (fa) cv.image(stripId(k, i), sx, cy - h / 2, sw, h);
+                    if (fa && stripVer[k] !== -1) cv.image(stripId(k, i), sx, cy - h / 2, sw, h);
+                    else if (fa) { if (i === 0) wholeFace(cv, fa, edge, s, cy, L); }      // (strips not cut yet: the picture whole)
                     else cv.fillRect(sx, cy - h / 2, sw, h, G.withAlpha(WHITE, 0.08));
                     const shade = 0.42 * Math.abs(si) * (0.75 + 0.25 * Math.max(0, 1 - zm));
                     if (shade > 0.01) cv.fillRect(sx, cy - h / 2, sw, h, G.withAlpha('#000000', shade));
                 }
+            }
+
+            /** A flipping face drawn as one picture, between its two edges (its strips not cut yet). */
+            function wholeFace(cv, fa, edge, s, cy, L) {
+                const l = edge(-s / 2), r = edge(s / 2), h = s * L * (l.z + r.z) / 2;
+                cv.image(ids(fa).art, Math.min(l.x, r.x), cy - h / 2, Math.abs(r.x - l.x), h);
             }
 
             function coverColumn(cv, Q, a, P, now) {
