@@ -634,9 +634,7 @@ class Artwork {
             } catch (err) { this.log.warn('artwork: ' + err.message + ': decoding here'); }
         }
         if (o.dcOnly) return this.quickFromJpeg(buf);
-        const v = this.fromJpeg(buf, o.f);
-        if (reuse && this.opts.blur) { v.blur = reuse.blur; v.blur2 = reuse.blur2; v.blobs = reuse.blobs; }
-        return v;
+        return this.fromJpeg(buf, o.f, reuse);
     }
     /** Kept decoded pixels (.rgba.z) for f, in the decoder process when there is one; null when none are kept. */
     async _rawAsync(f) {
@@ -653,12 +651,12 @@ class Artwork {
     /** ms to wait before slow work: until opts.waitUntil() (Car Lyrics: a flip's end, Dec 15), at least min. */
     _wait(min) { const u = this.opts.waitUntil ? Number(this.opts.waitUntil()) || 0 : 0; return Math.max(min, u - Date.now()); }
 
-    fromJpeg(buf, f) {
+    fromJpeg(buf, f, reuse) {
         // opts.quickOnly (Cabin Light's album colours): the block averages are plenty, ~2.3x less work than a full decode
         const im = this.decode(buf, { useTArray: true, formatAsRGBA: true, dcOnly: this._quickOnly(), maxResolutionInMP: 4, maxMemoryUsageInMB: 48 });
         const n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
         if (f && this.opts.keepRaw !== false) this._saveRaw(f, sq.px);
-        return this.fromPixels(sq.px, sq.avg);
+        return this.fromPixels(sq.px, sq.avg, reuse);
     }
 
     /** The decoded pixels kept beside the song's .jpg (compressed in the background), within the own-files budget. */
@@ -671,12 +669,17 @@ class Artwork {
     }
 
     /** The entry made from the cover's pixels (opts.px square, RGBA). */
-    fromPixels(px, avg) {
+    /** reuse: the same song's soft entry: its backdrops and blobs kept (the page stays, only the cover sharpens, and
+     *  the two backdrops and the blobs aren't made again on the app's one thread, Dec 15). */
+    fromPixels(px, avg, reuse) {
         const n = this.opts.px;
         if (!avg) { let r = 0, g = 0, b = 0, k = 0; for (let i = 0; i < px.length; i += 64) { r += px[i]; g += px[i + 1]; b += px[i + 2]; k++; } avg = [r / k, g / k, b / k].map(Math.round); }
         const sq = { px: px, avg: avg };
         const e = { state: 'ready', at: Date.now(), cover: sq.px, n: n, tint: sq.avg };
-        if (this.opts.blur) {
+        if (this.opts.blur && reuse && reuse.blur) {
+            e.blur = reuse.blur; e.blur2 = reuse.blur2; e.blobs = reuse.blobs;
+            if (!e.blobs) setTimeout(() => { e.blobs = reuse.blobs || blobs(sq.px, n); }, this._wait(0));
+        } else if (this.opts.blur) {
             e.blur = backdrop(sq.px, n, BG_W, BG_H); e.blur2 = backdrop(sq.px, n, BG_W, BG_H, true);
             // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
             // much as the two backdrops together, before anything showed)
