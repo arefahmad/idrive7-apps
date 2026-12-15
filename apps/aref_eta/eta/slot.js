@@ -257,8 +257,10 @@ const SHAPES = {
     // from his photo, mapped onto the cluster by the rim's landmarks), so any edge, sharp too, leaves them whole
     // the top slants down under the 80 and the 60 (Dec 15, Aref: "a little bit of clipping near the 60"; they sat
     // 0.06 and 0.10 of the box below its old flat top, so its fade showed behind them)
-    bmw: poly([[0, 0.09], [0.585, 0.15], [0.57, 0.2], [0.75, 0.335], [0.86, 0.53],
-        [0.7, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // (Dec 15, second photo: about 8 px clear of each number, the top stepping down between the 80 and the 60; the
+    // two photos agree within ~0.02 of the box; the left of each number taken as the nearer of the two)
+    bmw: poly([[0, 0.07], [0.3, 0.08], [0.37, 0.118], [0.565, 0.13], [0.565, 0.21], [0.735, 0.345], [0.862, 0.535],
+        [0.73, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
