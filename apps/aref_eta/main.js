@@ -241,7 +241,9 @@ mgu.run({
                     artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers'),
                         // (Dec 15) while the cluster draws the cover and backdrop itself, the decode here is only for the HUD
                         // card's 50 px cover: block averages are plenty (a full decode was 0.4-0.9 s a song on the hub)
-                        quickOnly: () => !!(strip.slot && strip.cr && strip.cr.jpegBackdrops && !strip.slot.nativeOff),
+                        // (only for the song the cluster shows natively now, Dec 15: a song drawn by us, its cover from the pack
+                        // or iTunes, got the 1/8-size picture as its backdrop: "way too blurry")
+                        quickOnly: () => { const t = np && np.track(); return !!(strip.slot && strip.cr && strip.cr.jpegBackdrops && !strip.slot.nativeOff && t && strip.slot.nativeBgFor === t.title); },
                         // the car's cover file the moment it's this song's: the cluster tool decodes and shows it (Slot.showCarCover)
                         // true: cover and backdrop both shown natively, so artwork.js holds its own decode back (fast skips stay smooth)
                         onCarFile: (t, file) => {

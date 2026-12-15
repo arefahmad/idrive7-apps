@@ -260,6 +260,7 @@ mgu.run({
                     record.setImage(stripId(k, i), w, P, st);
                 }
             }
+            let newCover = false;
             const artFor = () => {
                 if (!cur) return null;
                 const a = artwork.get({ title: cur.title, artist: cur.artist, album: cur.album, cover: cur.cover });   // cover: the car's own file
@@ -275,13 +276,14 @@ mgu.run({
                     k = vis && vis.ids === SLOTS[0] ? 1 : 0;
                     const sl = SLOTS[k];
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
+                    newCover = true;      // (its first frame is timed: artwork timing, below)
                     // its strips, for the flip: once per song (its first picture: mid-turn a soft one doesn't show), cut
                     // after this frame (Dec 15: every picture, in the frame, cost the busy car ~20-30 ms a cover); a face
                     // whose strips aren't cut yet is drawn whole (flipFace)
                     if (stripSong[k] !== (cur && cur.key)) {
                         stripSong[k] = cur && cur.key; stripVer[k] = -1;
                         const src = a.cover, ver = a.ver, kk = k;
-                        setTimeout(() => { if (slotVer[kk] === ver) { cutStrips(kk, src); stripVer[kk] = ver; } }, 0);
+                        setTimeout(() => { if (slotVer[kk] === ver) { const t0 = Date.now(); cutStrips(kk, src); stripVer[kk] = ver; log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
                     } else if (stripVer[k] !== -1) stripVer[k] = a.ver;      // (the same song's sharper picture: its strips stay)
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
@@ -1117,7 +1119,10 @@ mgu.run({
                     cv.fade(tb);
                 }
                 if (vol.show && Date.now() < vol.show.until + 300) drawVolume(cv, A, vol.show);
+                const tSend = Date.now();
                 await ui.image('MAIN_GFX', cv);
+                // the frame a new cover first shows in: its pictures (cover, backdrops) go to the renderer with it
+                if (newCover) { newCover = false; log.info('artwork timing: first frame with the new cover ' + (Date.now() - t) + ' ms (drawing ' + (tSend - t) + ', sending ' + (Date.now() - tSend) + ')'); }
             }));
             /** The volume pill: top centre, glass like the page's, a speaker, the level as a bar and its number. */
             function drawVolume(cv, A, v) {
