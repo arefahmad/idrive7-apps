@@ -152,6 +152,9 @@ function draw(c, fonts) {
         }
         if (m.nativeCover) {
             // the cluster tool draws the cover itself from the car's file (Slot.showCarCover): its own layer here
+        } else if (m.cover && m.cover.lowRes) {
+            // (Dec 16) the block-average picture made for the HUD card: never drawn this big (it was the "sometimes
+            // blurry" cover); the cluster's own sharp one comes into this place a moment later
         } else if (m.cover && m.cover.px) {
             // the cover, scaled into n x n with rounded corners (nearest from the square it came as)
             const src = m.cover.px, sn = m.cover.n, r = 14;
@@ -229,7 +232,10 @@ function drawBar(m, fonts, st) {
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
 
-const BW = 300, BH = 300;                              // the backdrop's picture
+// the backdrop's picture: 420 x 416 on the 525 x 520 box (Dec 16, Aref: the background looked blurry; at 300 x 300
+// the car's 600 px cover was stretched 1.75x), about 700 KB to the cluster a song (the map shares that budget)
+const BW = 420, BH = 416;
+const MW = 300, MH = 300;                              // the shape's alpha is worked out at this size, then scaled up
 // its rect, from the slot's centre: the inside of the right gauge (cluster x 1280-1800, y 90-610 at the default place)
 // the backdrop's box on the cluster, from its centre: BMW's music art region in the Flume photo (panel px TL 1269,95
 // TR 1705,95 R 1794,357 BR 1646,613 BL 1451,613 ML 1522,357; the slot's centre 1465,340)
@@ -326,12 +332,12 @@ const widthFor = (nx, ny, L) => {
 function backdropMask(shape, L) {
     const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0 }));   // the mask doesn't depend on the blur, crop or wax
     if (key === maskKey) return maskA;
-    const A = new Uint8Array(BW * BH);
+    const A0 = new Uint8Array(MW * MH);
     const s0 = SHAPES[shape] || SHAPES.bmw, safe = s0 !== SHAPES.bmw;
     const E = s0.circle ? null : edgesOf(s0);
-    for (let y = 0; y < BH; y++) {
-        for (let x = 0; x < BW; x++) {
-            let u = (x + 0.5) / BW, v = (y + 0.5) / BH, k = 1;
+    for (let y = 0; y < MH; y++) {
+        for (let x = 0; x < MW; x++) {
+            let u = (x + 0.5) / MW, v = (y + 0.5) / MH, k = 1;
             if (safe) { u = (u - SAFE.x) / SAFE.s; v = (v - SAFE.y) / SAFE.s; k = SAFE.s; }
             const d = dist0(s0, u, v);
             if (d <= 0) continue;
@@ -348,7 +354,16 @@ function backdropMask(shape, L) {
                 }
             }
             a = Math.min(1, a); a = a * a * (3 - 2 * a);
-            A[y * BW + x] = Math.round(a * 240 * L.opacity);
+            A0[y * MW + x] = Math.round(a * 240 * L.opacity);
+        }
+    }
+    // scaled up to the picture's size, smoothly (the edges are fades or a 1.5 % ramp: no detail is lost)
+    const A = new Uint8Array(BW * BH);
+    for (let y = 0; y < BH; y++) {
+        const fy = Math.min(MH - 1.001, Math.max(0, (y + 0.5) * MH / BH - 0.5)), y0 = fy | 0, wy = fy - y0;
+        for (let x = 0; x < BW; x++) {
+            const fx = Math.min(MW - 1.001, Math.max(0, (x + 0.5) * MW / BW - 0.5)), x0 = fx | 0, wx = fx - x0, i = y0 * MW + x0;
+            A[y * BW + x] = Math.round((A0[i] * (1 - wx) + A0[i + 1] * wx) * (1 - wy) + (A0[i + MW] * (1 - wx) + A0[i + MW + 1] * wx) * wy);
         }
     }
     maskKey = key; maskA = A;
@@ -611,7 +626,7 @@ class Slot {
                 if (c.music) c.music.nativeCover = !!(this.coverRef && this.nativeFor && this.nativeFor === c.music.title &&
                     (this.shape === 'off' || !this.bg || ((this.bgTitle === c.music.title || (c.music.bg && this.bgCover === c.music.bg)) && !this.bgWait)));
                 if (c.music) { c.music.crop = this.look.crop || 1; c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
-                const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' ? (v ? k : null) : k === 'pos' ? undefined : v));
+                const key = JSON.stringify(c, (k, v) => (k === 'cover' ? (v ? (v.lowRes ? 'low' : 'cover') : null) : k === 'bg' ? (v ? k : null) : k === 'pos' ? undefined : v));
                 const now = Date.now();
                 if (key !== this.key && now - this.at >= MIN_MS) {
                     this.key = key; this.at = now;
