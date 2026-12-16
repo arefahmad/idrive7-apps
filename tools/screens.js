@@ -126,7 +126,7 @@ function harness(id, opts) {
         widget: { loop: (fps, fn) => { widgetFn = fn; }, set() {}, onChange() {}, active: () => true },
         ui: {
             onClick: (b, fn) => { clicks[b] = fn; }, text() { return Promise.resolve(); }, visible() { return Promise.resolve(); },
-            open() { return Promise.resolve(); }, isVisible: () => true,
+            open() { return Promise.resolve(); }, isVisible: () => visible, onVisible: (fn) => { visibleFns.push(fn); },
             image: (name, cv) => { images[name] = cv; return Promise.resolve(); },
         },
     };
@@ -172,7 +172,8 @@ function carStub(d) {
 
 const DAY = 86400000, NOW = Date.UTC(2026, 10, 6, 23, 30);
 const realNow = Date.now;
-let later = 0;                 // ms the clock has moved on (animations)
+let later = 0;
+let visible = true; const visibleFns = [];   // the page on screen or not (Car Lyrics' idle and wake)                 // ms the clock has moved on (animations)
 Date.now = () => NOW + later;
 const tick = (s) => NOW - s * 1000;
 
@@ -325,6 +326,15 @@ async function carLyrics() {
     h.ctx.settings.set('bg_motion', 'flow');
     for (let k = 0; k < 40; k++) { later += 100; await h.shot('MAIN', 'lyrics-flow.png'); }
     h.ctx.settings.set('bg_motion', 'still');
+    // off screen past the idle wait, then back (Dec 16: it came back through the empty page's green, then reloaded):
+    // the page must come back as it was, at once
+    if (process.env.CARLYRICS_IDLE_MS) {
+        later += 500; await h.shot('MAIN', 'wake-before.png');
+        visible = false; visibleFns.forEach((fn) => fn('MAIN', false));
+        await new Promise((r) => setTimeout(r, Number(process.env.CARLYRICS_IDLE_MS) + 200));
+        visible = true; visibleFns.forEach((fn) => fn('MAIN', true));
+        later += 30; await h.shot('MAIN', 'wake-after.png');
+    }
     // a skip: the cover turns (Dec 15: every time, even with no cover for the new song yet; Previous the other way)
     h.ctx.settings.set('arrangement', 'side');
     later += 1000; await h.shot('MAIN', 'lyrics-flip.png');
