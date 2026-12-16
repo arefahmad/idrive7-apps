@@ -257,10 +257,11 @@ const SHAPES = {
     // from his photo, mapped onto the cluster by the rim's landmarks), so any edge, sharp too, leaves them whole
     // the top slants down under the 80 and the 60 (Dec 15, Aref: "a little bit of clipping near the 60"; they sat
     // 0.06 and 0.10 of the box below its old flat top, so its fade showed behind them)
-    // (Dec 15, second photo: about 8 px clear of each number, the top stepping down between the 80 and the 60; the
-    // two photos agree within ~0.02 of the box; the left of each number taken as the nearer of the two)
-    bmw: poly([[0, 0.07], [0.3, 0.08], [0.37, 0.118], [0.565, 0.13], [0.565, 0.21], [0.735, 0.345], [0.862, 0.535],
-        [0.73, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // (Dec 16, from the cluster test grid photo: the numbers in the cluster's own pixels, 100 x 1185-1269 y 71-105,
+    // 80 1336-1395 83-117, 60 1469-1530 100-138, 40 1576-1639 151-184, 20 1668-1730 228-260, 0 1741-1777 324-364,
+    // battery 1687-1719 524-549): the top and right edge one smooth curve along them, 7-9.5 px clear of each
+    // (guide points just inside each number's inner corner, rounded with Chaikin's corner cutting, which never bulges out)
+    bmw: poly([[0, 0.058], [0.003, 0.054], [0.011, 0.054], [0.023, 0.054], [0.039, 0.054], [0.06, 0.054], [0.086, 0.054], [0.116, 0.056], [0.15, 0.059], [0.189, 0.064], [0.232, 0.07], [0.279, 0.077], [0.324, 0.086], [0.368, 0.096], [0.41, 0.109], [0.449, 0.123], [0.487, 0.138], [0.524, 0.156], [0.559, 0.176], [0.594, 0.198], [0.628, 0.223], [0.66, 0.249], [0.692, 0.277], [0.723, 0.303], [0.752, 0.329], [0.78, 0.353], [0.806, 0.376], [0.831, 0.398], [0.852, 0.419], [0.868, 0.44], [0.879, 0.459], [0.885, 0.478], [0.887, 0.495], [0.884, 0.517], [0.878, 0.546], [0.867, 0.582], [0.853, 0.624], [0.835, 0.674], [0.816, 0.725], [0.8, 0.768], [0.788, 0.802], [0.781, 0.828], [0.777, 0.846], [0.777, 0.856], [0.776, 0.867], [0.772, 0.88], [0.767, 0.895], [0.76, 0.912], [0.751, 0.931], [0.742, 0.948], [0.736, 0.962], [0.731, 0.971], [0.728, 0.978], [0.727, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
