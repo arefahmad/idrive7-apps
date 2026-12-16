@@ -190,6 +190,13 @@ mgu.run({
             return t !== null && t < lim;             // the car reports the cabin in its units (F here)
         };
         let heatedThisStart = false, wasRunning = false, startSeenAt = 0, droveOff = true;
+        // (Dec 16, Aref: every Car Hub update or restart changed the seats and the wheel) the engine seen running is
+        // kept on disk every few seconds; the app starting with it running within RESTART_MS of that is the same drive
+        // (an update or a restart of the app), not a start: nothing is changed then
+        const RESTART_MS = 5 * 60 * 1000, runFile = require('path').join(ctx.dataDir, 'engine-running.json');
+        // (the same for the engine stopping and starting again within it: auto start-stop at a light isn't a new start)
+        let lastRunWrite = 0, lastRunAt = 0;
+        try { lastRunAt = JSON.parse(require('fs').readFileSync(runFile, 'utf8')).at || 0; } catch (e) { /* none yet */ }
         async function heatNow(why) {
             const dn = level('seat_driver'), pn = level('seat_passenger'), wh = level('wheel') > 0;
             note('heat (' + why + '): inside ' + insideF() + ', seats ' + dn + '/' + pn + ', wheel ' + (wh ? 'on' : 'off'));
@@ -218,9 +225,19 @@ mgu.run({
         setInterval(guard('start', () => {
             const d = car.data(), running = (d.rpm || 0) > 300;
             if (running && !wasRunning) {
-                startSeenAt = Date.now(); droveOff = false;
-                note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
-                heatedThisStart = false;
+                if (lastRunAt && Date.now() - lastRunAt < RESTART_MS) {
+                    // the app restarted mid-drive, or the engine restarted at a light: this drive was already handled
+                    note('engine running again ' + Math.round((Date.now() - lastRunAt) / 1000) + ' s after it last ran (app up ' + Math.round(process.uptime()) + ' s): the same drive, seats, wheel and temperature left as they are');
+                    heatedThisStart = true; droveOff = true;
+                } else {
+                    startSeenAt = Date.now(); droveOff = false;
+                    note('start seen: engine running, ' + (parked() ? 'in P' : 'gear ' + (d.stage || '?')) + ', inside ' + insideF() + ', app up ' + Math.round(process.uptime()) + ' s');
+                    heatedThisStart = false;
+                }
+            }
+            if (running) {
+                lastRunAt = Date.now();
+                if (lastRunAt - lastRunWrite > 5000) { lastRunWrite = lastRunAt; try { require('fs').writeFileSync(runFile, JSON.stringify({ at: lastRunAt })); } catch (e) { /* next */ } }
             }
             // (the engine stopping isn't the car going off: auto start-stop stops it at idle - Dec 2, 79 while idling)
             if (!running && wasRunning) heatedThisStart = false;
