@@ -77,7 +77,7 @@ const NUDGE = 0.3;                // share of a big gap to a new time from the c
 const NOISE_MS = 600, NOISE_NUDGE = 0.08, SLEW_MS = 1200;
 const SNAP_MS = 1500;             // a gap bigger than this (a seek, a skip back) is jumped, not glided
 const HOLD_MS = 4000;             // the clock runs at most this far past the car's last time
-const IDLE_MS = 60000;            // off screen this long: the app goes idle (no subscriptions, no timers)
+const IDLE_MS = Number(process.env.CARLYRICS_IDLE_MS) || 60000;   // off screen this long (tests shorten it): the app goes idle (no subscriptions, no timers)
 const REPORT_MS = 60000;          // carlyrics-probe.txt is written again this often (when anything changed)
 // the lyrics as Apple Music on a Mac draws them: big bold text, wrapped; the line being sung full white,
 // the ones to come at 40 %, the ones sung at 25 %, both softly blurred, more the further they are
@@ -123,6 +123,8 @@ function wrap(cv, s, size, w, max, opt) {
     if (max && out.length > max) { const rest = out.slice(max - 1).join(' '); out.length = max - 1; out.push(fit(cv, rest, size, w, opt)); }
     return out;
 }
+/** The page with no song: near-black glass, no colour of its own. */
+const NO_SONG = { top: '#16171b', bottom: '#060607', glow: '#22232a', art1: '#2a2b31', art2: '#16171b' };
 /** Colours for a song without artwork, from its name (each song its own). */
 function nameColours(seed) {
     let h = 0;
@@ -1073,7 +1075,8 @@ mgu.run({
                 if (cv.chrome) G.frame(cv, ctx.theme(), settings.get('probe_tab') ? ['Lyrics', 'Probe'] : [], 0, []);   // no tabs: the ⋯ button opens Settings
                 if (!cur) follow();
                 if (!cur) {
-                    const P = nameColours('Car Lyrics');
+                    // no song yet: a neutral dark page (the app's name made a yellow-green one, seen as a flash on opening)
+                    const P = NO_SONG;
                     setBack(null, P, now); backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(null, P); hmiBg(null, P);
                     const cy = A.y + A.h / 2;
                     cv.text('Play a song on your phone', A.x + A.w / 2, cy - 6, 40, WHITE, { font: F_BOLD, align: 'center', literal: true });
@@ -1282,9 +1285,14 @@ mgu.run({
                 idleTimer = null;
                 if (idle || (ui.isVisible && ui.isVisible('MAIN'))) return;
                 idle = true;
-                np.pause(); cur = null; clk = null;
-                if (artwork.cache) artwork.cache.clear();
-                if (lyrics.cache) lyrics.cache.clear();
+                np.pause();
+                // the song on screen, its cover and its lyrics stay (Dec 16, Aref: coming back showed a flash of green,
+                // the empty page's colours, then everything loaded again with a stutter): the page comes back as it was
+                // at once; everything else goes
+                const keepA = cur ? ART.Artwork.key({ title: cur.title, artist: cur.artist, album: cur.album }) : null;
+                if (artwork.cache) Array.from(artwork.cache.keys()).forEach((k) => { if (k !== keepA) artwork.cache.delete(k); });
+                const keepL = cur ? LyricsLib.Lyrics.key({ title: cur.title, artist: cur.artist, album: cur.album, duration: cur.duration }) : null;
+                if (lyrics.cache) Array.from(lyrics.cache.keys()).forEach((k) => { if (k !== keepL) lyrics.cache.delete(k); });
                 if (typeof global.gc === 'function') { try { global.gc(); } catch (e) { /* */ } }
                 log.info('idle: off screen, subscriptions closed');
             });
@@ -1296,6 +1304,8 @@ mgu.run({
                 if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
                 if (idle) {
                     idle = false;
+                    // the song's time while away: on from where it was (the car's next time update corrects it)
+                    if (clk && clk.playing) { const n = Date.now(); clk.pos = Math.min(clk.pos + (n - clk.at), (cur && cur.duration) || Infinity); clk.at = n; clk.slew = null; }
                     np.start().then(() => log.info('awake: subscribed again'), (e) => log.error('nowplaying restart: ' + (e && e.message)));
                 }
             }));
