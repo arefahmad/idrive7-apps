@@ -256,8 +256,9 @@ const SHAPES = {
     // BMW's own gray face of the tach (Dec 16, Aref: "the music widget should fit inside that gray overlay"), traced
     // from his Nov 12 photo of the bare gauge in Comfort, mapped onto the cluster by the seven Power % marks measured
     // with the Cluster test grid (within 3 px): the inner diagonal beside the map, the outer edge along the orange ring
-    // (over the 60 and 40, which his Fade edges fade out), the bottom at the Power % label
-    bmw: poly([[0.197, 0.035], [0.320, 0.039], [0.446, 0.062], [0.571, 0.098], [0.679, 0.179], [0.756, 0.224], [0.815, 0.331], [0.859, 0.402], [0.870, 0.497], [0.858, 0.575], [0.823, 0.653], [0.771, 0.747], [0.704, 0.839], [0.637, 0.932], [0.613, 0.947], [0.311, 0.920], [0.322, 0.882], [0.342, 0.843], [0.355, 0.766], [0.375, 0.727], [0.395, 0.688], [0.416, 0.649], [0.427, 0.610], [0.438, 0.571], [0.449, 0.532], [0.454, 0.490], [0.452, 0.454], [0.435, 0.414], [0.418, 0.375], [0.391, 0.335], [0.364, 0.295], [0.337, 0.255], [0.310, 0.216], [0.283, 0.176], [0.256, 0.136], [0.230, 0.096]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // (over the 60 and 40, which his Fade edges fade out), the bottom at the Power % label; by the 0 out to
+    // x 1737, 4 px from it (Dec 16, Aref: closer around the 0)
+    bmw: poly([[0.197, 0.035], [0.320, 0.039], [0.446, 0.062], [0.571, 0.098], [0.679, 0.179], [0.756, 0.224], [0.815, 0.331], [0.867, 0.402], [0.893, 0.465], [0.893, 0.512], [0.875, 0.575], [0.823, 0.653], [0.771, 0.747], [0.704, 0.839], [0.637, 0.932], [0.613, 0.947], [0.311, 0.920], [0.322, 0.882], [0.342, 0.843], [0.355, 0.766], [0.375, 0.727], [0.395, 0.688], [0.416, 0.649], [0.427, 0.610], [0.438, 0.571], [0.449, 0.532], [0.454, 0.490], [0.452, 0.454], [0.435, 0.414], [0.418, 0.375], [0.391, 0.335], [0.364, 0.295], [0.337, 0.255], [0.310, 0.216], [0.283, 0.176], [0.256, 0.136], [0.230, 0.096]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
