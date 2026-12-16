@@ -217,7 +217,10 @@ mgu.run({
                 if (!covers[e.ver]) {
                     Object.keys(covers).forEach((k) => delete covers[k]);
                     // the small cover, and a 300 px one for the backdrop (the same object while the song plays)
-                    covers[e.ver] = { px: ART.squareResample(e.cover, e.n, e.n, 150, 0).px, n: 150, big: { px: e.cover, n: e.n } };
+                    // (Dec 16) a block-average picture (quickOnly: the cluster shows this song's cover itself) is for the
+                    // HUD card only: never the widget's cover or backdrop, where it showed blurry
+                    covers[e.ver] = e.lowRes ? { px: ART.squareResample(e.cover, e.n, e.n, 150, 0).px, n: 150, big: null, lowRes: true }
+                        : { px: ART.squareResample(e.cover, e.n, e.n, 150, 0).px, n: 150, big: { px: e.cover, n: e.n } };
                 }
                 return (lastCover = covers[e.ver]);
             };
