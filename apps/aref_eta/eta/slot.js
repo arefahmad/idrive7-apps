@@ -251,12 +251,11 @@ const heart = () => {
     return pts;
 };
 const SHAPES = {
-    // BMW's: flat top, the right side follows the gauge, the left side an inverted half diamond (in to ML, back out)
-    // BMW's: flat top, the right side follows the gauge, the left side an inverted half diamond (in to ML, back out)
-    // (Dec 16, Aref: back to this, the shape he liked; Dec 15's cut-backs left too much dark with Fade edges. The
-    // numbers it lies under fade out on their own instead: NUMBER_HOLES)
-    bmw: poly([[0, 0], [0.64, 0], [0.87, 0.32], [0.9, 0.5],   // top right cut: clear of the tach's 40 (Nov 19)
-        [0.74, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // BMW's own gray face of the tach (Dec 16, Aref: "the music widget should fit inside that gray overlay"), traced
+    // from his Nov 12 photo of the bare gauge in Comfort, mapped onto the cluster by the seven Power % marks measured
+    // with the Cluster test grid (within 3 px): the inner diagonal beside the map, the outer edge along the orange ring
+    // (over the 60 and 40, which his Fade edges fade out), the bottom at the Power % label
+    bmw: poly([[0.197, 0.035], [0.320, 0.039], [0.446, 0.062], [0.571, 0.098], [0.679, 0.179], [0.756, 0.224], [0.815, 0.331], [0.859, 0.402], [0.870, 0.497], [0.858, 0.575], [0.823, 0.653], [0.771, 0.747], [0.704, 0.839], [0.637, 0.932], [0.613, 0.947], [0.311, 0.920], [0.322, 0.882], [0.342, 0.843], [0.355, 0.766], [0.375, 0.727], [0.395, 0.688], [0.416, 0.649], [0.427, 0.610], [0.438, 0.571], [0.449, 0.532], [0.454, 0.490], [0.452, 0.454], [0.435, 0.414], [0.418, 0.375], [0.391, 0.335], [0.364, 0.295], [0.337, 0.255], [0.310, 0.216], [0.283, 0.176], [0.256, 0.136], [0.230, 0.096], [0.197, 0.035]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
@@ -267,25 +266,6 @@ const SHAPES = {
 // every other shape is drawn in the same safe area: clear of the tach's needle and the gauge's rim
 const SAFE = { x: 0.04, y: 0, s: 0.9 };
 const SHAPE_NAMES = ['bmw', 'full', 'circle', 'half', 'diamond', 'heart', 'square', 'off'];
-
-/**
- * The Power % numbers and the battery icon in the cluster's own pixels (Dec 16, Aref's Cluster test grid photos):
- * the bmw backdrop fades to nothing over each, out to HOLE_PX around it, so the art comes right up to them and
- * fades into them (Aref: "it was just blocking the 40 a little bit"), whatever the edge setting.
- */
-const NUMBER_HOLES = [[1469, 100, 1530, 138], [1576, 151, 1639, 184], [1668, 228, 1730, 260], [1741, 324, 1777, 364], [1687, 524, 1719, 549]];
-const HOLE_PX = 16;
-const BOX0 = { x: 1268.5, y: 94, w: 525, h: 520 };     // the backdrop's box at the slot's own place (DEF, no nudge)
-function holeFactor(u, v) {
-    const x = BOX0.x + u * BOX0.w, y = BOX0.y + v * BOX0.h;
-    let f = 1;
-    for (let i = 0; i < NUMBER_HOLES.length; i++) {
-        const b = NUMBER_HOLES[i], dx = Math.max(b[0] - 2 - x, 0, x - b[2] - 2), dy = Math.max(b[1] - 2 - y, 0, y - b[3] - 2);
-        const t = Math.min(1, Math.hypot(dx, dy) / HOLE_PX), g = t * t * (3 - 2 * t);
-        if (g < f) f = g;
-    }
-    return f;
-}
 
 /** Signed distance from (u, v) to shape s, in box units: > 0 inside. Works for any simple polygon (bmw isn't convex). */
 function dist(s, u, v) {
@@ -362,7 +342,6 @@ function backdropMask(shape, L) {
                 }
             }
             a = Math.min(1, a); a = a * a * (3 - 2 * a);
-            if (s0 === SHAPES.bmw) a *= holeFactor(u, v);
             A[y * BW + x] = Math.round(a * 240 * L.opacity);
         }
     }
