@@ -252,17 +252,11 @@ const heart = () => {
 };
 const SHAPES = {
     // BMW's: flat top, the right side follows the gauge, the left side an inverted half diamond (in to ML, back out)
-    // the right side runs just inside the Power % numbers (Dec 15, Aref: with a sharp right edge the old line, out at the
-    // ring, cut through the 40, 20 and 0): about 16 cluster px clear of each (40, 20, 0 and the battery icon measured
-    // from his photo, mapped onto the cluster by the rim's landmarks), so any edge, sharp too, leaves them whole
-    // the top slants down under the 80 and the 60 (Dec 15, Aref: "a little bit of clipping near the 60"; they sat
-    // 0.06 and 0.10 of the box below its old flat top, so its fade showed behind them)
-    // (Dec 16, from the cluster test grid photo: the numbers in the cluster's own pixels, 100 x 1185-1269 y 71-105,
-    // 80 1336-1395 83-117, 60 1469-1530 100-138, 40 1576-1639 151-184, 20 1668-1730 228-260, 0 1741-1777 324-364,
-    // battery 1687-1719 524-549): the top and right edge one smooth curve along them, 1.5-3.5 px clear of each (Aref: "right on
-    // the edge", so a fade fades into the numbers)
-    // (guide points just inside each number's inner corner, rounded with Chaikin's corner cutting, which never bulges out)
-    bmw: poly([[0, 0.058], [0.003, 0.027], [0.011, 0.029], [0.023, 0.031], [0.039, 0.034], [0.06, 0.037], [0.086, 0.042], [0.116, 0.046], [0.15, 0.051], [0.189, 0.056], [0.232, 0.062], [0.279, 0.068], [0.325, 0.076], [0.369, 0.086], [0.412, 0.098], [0.453, 0.112], [0.492, 0.128], [0.53, 0.146], [0.567, 0.166], [0.602, 0.189], [0.636, 0.213], [0.669, 0.24], [0.7, 0.269], [0.731, 0.296], [0.76, 0.322], [0.788, 0.347], [0.815, 0.372], [0.841, 0.395], [0.862, 0.417], [0.878, 0.438], [0.889, 0.457], [0.895, 0.475], [0.897, 0.491], [0.895, 0.512], [0.888, 0.54], [0.878, 0.576], [0.864, 0.619], [0.846, 0.67], [0.827, 0.722], [0.811, 0.766], [0.8, 0.801], [0.792, 0.828], [0.789, 0.846], [0.788, 0.856], [0.787, 0.867], [0.782, 0.88], [0.776, 0.895], [0.767, 0.912], [0.756, 0.931], [0.746, 0.948], [0.738, 0.962], [0.732, 0.971], [0.728, 0.978], [0.727, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // BMW's: flat top, the right side follows the gauge, the left side an inverted half diamond (in to ML, back out)
+    // (Dec 16, Aref: back to this, the shape he liked; Dec 15's cut-backs left too much dark with Fade edges. The
+    // numbers it lies under fade out on their own instead: NUMBER_HOLES)
+    bmw: poly([[0, 0], [0.64, 0], [0.87, 0.32], [0.9, 0.5],   // top right cut: clear of the tach's 40 (Nov 19)
+        [0.74, 0.98], [0.23, 0.98], [0.42, 0.5]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
@@ -273,6 +267,25 @@ const SHAPES = {
 // every other shape is drawn in the same safe area: clear of the tach's needle and the gauge's rim
 const SAFE = { x: 0.04, y: 0, s: 0.9 };
 const SHAPE_NAMES = ['bmw', 'full', 'circle', 'half', 'diamond', 'heart', 'square', 'off'];
+
+/**
+ * The Power % numbers and the battery icon in the cluster's own pixels (Dec 16, Aref's Cluster test grid photos):
+ * the bmw backdrop fades to nothing over each, out to HOLE_PX around it, so the art comes right up to them and
+ * fades into them (Aref: "it was just blocking the 40 a little bit"), whatever the edge setting.
+ */
+const NUMBER_HOLES = [[1469, 100, 1530, 138], [1576, 151, 1639, 184], [1668, 228, 1730, 260], [1741, 324, 1777, 364], [1687, 524, 1719, 549]];
+const HOLE_PX = 16;
+const BOX0 = { x: 1268.5, y: 94, w: 525, h: 520 };     // the backdrop's box at the slot's own place (DEF, no nudge)
+function holeFactor(u, v) {
+    const x = BOX0.x + u * BOX0.w, y = BOX0.y + v * BOX0.h;
+    let f = 1;
+    for (let i = 0; i < NUMBER_HOLES.length; i++) {
+        const b = NUMBER_HOLES[i], dx = Math.max(b[0] - 2 - x, 0, x - b[2] - 2), dy = Math.max(b[1] - 2 - y, 0, y - b[3] - 2);
+        const t = Math.min(1, Math.hypot(dx, dy) / HOLE_PX), g = t * t * (3 - 2 * t);
+        if (g < f) f = g;
+    }
+    return f;
+}
 
 /** Signed distance from (u, v) to shape s, in box units: > 0 inside. Works for any simple polygon (bmw isn't convex). */
 function dist(s, u, v) {
@@ -349,6 +362,7 @@ function backdropMask(shape, L) {
                 }
             }
             a = Math.min(1, a); a = a * a * (3 - 2 * a);
+            if (s0 === SHAPES.bmw) a *= holeFactor(u, v);
             A[y * BW + x] = Math.round(a * 240 * L.opacity);
         }
     }
