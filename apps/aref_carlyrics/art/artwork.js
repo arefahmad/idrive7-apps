@@ -379,7 +379,7 @@ class Artwork {
         // older iTunes pick (Dec 2, Aref: ETA's music widget showed other covers than Car Lyrics)
         for (const g of [fAlt, f]) {
             const v = g && await this._rawAsync(g);
-            if (v) { v.src = 'disk'; v.fromCar = g === f && fs.existsSync(f + '.car'); this.log.info('artwork: decoded cover' + (g === f ? '' : ' from the pack') + (v.fromCar ? ' (the car\'s own)' : '') + ' in ' + (Date.now() - t0) + ' ms'); return v; }
+            if (v) { v.src = 'disk'; v.fromCar = g === f && fs.existsSync(f + '.car'); v.albumMatch = g === f && fs.existsSync(f + '.album'); this.log.info('artwork: decoded cover' + (g === f ? '' : ' from the pack') + (v.fromCar ? ' (the car\'s own)' : '') + ' in ' + (Date.now() - t0) + ' ms'); return v; }
         }
         // the car's own copy of the phone's artwork (offline; the file can come a moment after the metadata)
         // (ahead: the next song, Dec 18: never the car's folder, which only ever holds the song playing now; a prefetch
@@ -391,7 +391,7 @@ class Artwork {
         if (car) return car;
         // the homelab's pack keeps covers by title and artist only (no album): that file too
         if (f && !fs.existsSync(f) && fAlt && fs.existsSync(fAlt)) { try { const buf = fs.readFileSync(fAlt); const cur = this.cache.get(Artwork.key(track)); const v = (await this._both(track, buf, f, 'disk', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'disk'), await this._decode(buf, { f: f, reuse: this._soft(track) })); v.src = 'disk'; this.log.info('artwork: from the pack in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* unreadable */ } }
-        if (f) { try { const buf = fs.readFileSync(f); const cur = this.cache.get(Artwork.key(track)); const v = (await this._both(track, buf, f, 'disk', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'disk'), await this._decode(buf, { f: f, reuse: this._soft(track) })); v.src = 'disk'; v.fromCar = fs.existsSync(f + '.car'); this.log.info('artwork: from disk in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* not cached */ } }
+        if (f) { try { const buf = fs.readFileSync(f); const cur = this.cache.get(Artwork.key(track)); const v = (await this._both(track, buf, f, 'disk', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'disk'), await this._decode(buf, { f: f, reuse: this._soft(track) })); v.src = 'disk'; v.fromCar = fs.existsSync(f + '.car'); v.albumMatch = fs.existsSync(f + '.album'); this.log.info('artwork: from disk in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* not cached */ } }
         const term = [LyricsLib.baseTitle(track.title), String(track.artist || '').split(/,|&/)[0]].join(' ');
         const q = querystring.stringify({ term: term, media: 'music', entity: 'song', limit: 10 });
         const r = await this.request('GET', 'itunes.apple.com', '/search?' + q, { Accept: 'application/json' });
@@ -419,7 +419,7 @@ class Artwork {
         // (exact: norm() drops '(Deluxe)', '[Remastered]', and those editions often have their own cover)
         const exact = (x) => (LyricsLib.foldAscii || LyricsLib.fold)(String(x || '')).toLowerCase().replace(/\s+/g, ' ').trim();
         v.albumMatch = !!(track.album && best && exact(best.collectionName) === exact(track.album));
-        if (f) this._save(f, img.body);
+        if (f) this._save(f, img.body, false, v.albumMatch);
         this.log.info('artwork: ready in ' + (Date.now() - t0) + ' ms (search ' + (t1 - t0) + ', image ' + (t2 - t1) + ', decode ' + (Date.now() - t2) + ')');
         return v;
     }
@@ -523,11 +523,13 @@ class Artwork {
         return null;
     }
 
-    _save(f, buf, fromCar) {
+    _save(f, buf, fromCar, albumMatch) {
         try {
-            require('fs').writeFileSync(f, buf);
-            // (Dec 18) the car's own picture: marked, so a later play of this song can trust it (opts.trustReady)
-            if (fromCar) require('fs').writeFileSync(f + '.car', ''); else try { require('fs').unlinkSync(f + '.car'); } catch (e) { /* none */ }
+            const fs = require('fs'), mark = (ext, on) => { if (on) fs.writeFileSync(f + ext, ''); else try { fs.unlinkSync(f + ext); } catch (e) { /* none */ } };
+            fs.writeFileSync(f, buf);
+            // (Dec 18) the car's own picture, or iTunes' for this exact album: marked, so a later play of this song,
+            // read back from the disk, can still trust it (opts.trustReady)
+            mark('.car', !!fromCar); mark('.album', !!albumMatch);
         } catch (e) { /* quota or full disk: no cache */ }
         this._trim();
     }
