@@ -52,8 +52,10 @@ const IFACES = [
     { iface: 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', instances: ['HMI_CID'], only: true, fields: ['mainMenuMetadata', 'playerMetadata', 'trackProgress'] },
 ];
 // pixel picture ids (record.setImage): two sets, so the last song's pictures stay while the new ones fade in over them
-// blobs: 4 ids from blob. The third set (Dec 18) holds the next song's pictures, sent to the renderer ahead of the skip
-const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }, { art: 81, bg: 82, bg2: 83, blob: 84 }];
+// blobs: 4 ids from blob. The third and fourth sets (Dec 18) hold the next and the previous song's pictures, sent to the
+// renderer ahead of the skip
+const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }, { art: 81, bg: 82, bg2: 83, blob: 84 }, { art: 101, bg: 102, bg2: 103, blob: 104 }];
+const SETS = [0, 1, 2, 3];
 const ids = (a) => (a && a.ids) || SLOTS[0];
 const ART_FADE_MS = 320;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
 const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
@@ -245,10 +247,12 @@ mgu.run({
 
             /* ---------- artwork: uploaded to the renderer once per song ---------- */
             let lastArt = null, artState = null;
-            const slotVer = [null, null, null];         // the artwork version in each picture set
-            const slotBlobs = [null, null, null];       // ... and whose blobs it holds
-            const stripSong = [null, null, null], stripVer = [-1, -1, -1];   // ... and whose flip strips (by song; -1: being cut)
-            let staged = null;   // the next song's pictures in a set ahead of its skip: { k, ver, key, send: [image ids still to send] }
+            const slotVer = [null, null, null, null];         // the artwork version in each picture set
+            const slotBlobs = [null, null, null, null];       // ... and whose blobs it holds
+            const stripSong = [null, null, null, null], stripVer = [-1, -1, -1, -1];   // ... and whose flip strips (by song; -1: being cut)
+            // the next and the previous song's pictures held ahead of a skip: { k, ver, key, send: [image ids still to send] }
+            const stages = { next: null, prev: null };
+            const stagedIn = (k) => (stages.next && stages.next.k === k) || (stages.prev && stages.prev.k === k);
             /** A cover cut in FLIP_STRIPS strips of a FLIP_PX copy (every ART_PX / FLIP_PX-th pixel: ~5 ms). */
             function cutStrips(k, src) {
                 const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, SW = ART.ART_PX;
@@ -278,13 +282,22 @@ mgu.run({
              * to it then sends nothing: the decode, backdrops, blobs and strips were already done by the prefetch, and the
              * upload the car's renderer took up to 0.75 s for happens beforehand, a picture at a time).
              */
-            function stageNext() {
-                if (!nextTrack || !cur || staged) return;
-                const e = artwork.cache.get(ART.Artwork.key(nextTrack));
-                if (!e || e.state !== 'ready' || e.soft || !e.cover || !e.blur || !e.blobs || slotVer.indexOf(e.ver) >= 0) return;
-                const used = setsInUse(), k = [2, 0, 1].find((i) => !used.has(i));
+            function stage(which, track) {
+                if (!track || !cur || (track.title === cur.title && track.artist === cur.artist)) return;
+                const st = stages[which], key = track.title + '|' + track.artist;
+                if (st && st.key === key) return;                                     // (already held)
+                const e = artwork.cache.get(ART.Artwork.key(track));
+                if (!e || e.state !== 'ready' || e.soft || !e.cover || !e.blur || !e.blobs) { if (process.env.STAGE_DEBUG) log.info('stage ' + which + ': not ready (' + (e ? e.state + (e.soft ? ' soft' : '') + (e.blobs ? '' : ' no blobs') : 'not in the cache') + ')'); return; }
+                const have = slotVer.indexOf(e.ver);
+                if (have >= 0) {
+                    // its pictures are in a set already (the previous song: the set it was shown from): held there, nothing to send
+                    if (have !== slotOf(lastArt)) { stages[which] = { k: have, ver: e.ver, key: key, send: [] }; log.info(which + ' song held: "' + track.title + '" in set ' + have + ' (already sent)'); }
+                    return;
+                }
+                const used = setsInUse(), other = stages[which === 'next' ? 'prev' : 'next'];
+                const k = [3, 2, 0, 1].find((i) => !used.has(i) && !(other && other.k === i));
                 if (k === undefined) return;
-                const sl = SLOTS[k], key = nextTrack.title + '|' + nextTrack.artist;
+                const sl = SLOTS[k];
                 record.setImage(sl.art, ART.ART_PX, ART.ART_PX, e.cover);
                 record.setImage(sl.bg, ART.BG_W, ART.BG_H, e.blur); record.setImage(sl.bg2, ART.BG_W, ART.BG_H, e.blur2);
                 e.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
@@ -292,8 +305,8 @@ mgu.run({
                 cutStrips(k, e.cover); stripSong[k] = key; stripVer[k] = e.ver;
                 const send = [sl.art, sl.bg, sl.bg2, sl.blob, sl.blob + 1, sl.blob + 2, sl.blob + 3];
                 for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(k, i));
-                staged = { k: k, ver: e.ver, key: key, send: send };
-                log.info('next song staged: "' + nextTrack.title + '" in set ' + k + ' (' + send.length + ' pictures to send ahead)');
+                stages[which] = { k: k, ver: e.ver, key: key, send: send };
+                log.info(which + ' song staged: "' + track.title + '" in set ' + k + ' (' + send.length + ' pictures to send ahead)');
             }
             const artFor = () => {
                 if (!cur) return null;
@@ -303,15 +316,15 @@ mgu.run({
                 if (a.state !== 'ready') return (lastArt = null);
                 lastArt = a;
                 let k = slotVer.indexOf(a.ver);
-                if (k >= 0 && staged && staged.k === k) { log.info('next song: its pictures were sent ahead (' + (staged.send.length ? staged.send.length + ' still to go' : 'all') + ')'); staged = null; }
+                ['next', 'prev'].forEach((w) => { const st = stages[w]; if (k >= 0 && st && st.k === k) { log.info(w + ' song: its pictures were ready (' + (st.send.length ? st.send.length + ' still to send' : 'all sent ahead') + ')'); stages[w] = null; } });
                 if (k < 0) {
                     // into the set the picture on screen isn't using (that one stays for the fade)
                     // (a flip's front still turning away is on screen too: never into its set, Dec 14)
                     // (three sets, Dec 18: not one on screen, under a flip or a fade, nor the next song's staged one if it can be
                     // helped)
                     const used = setsInUse();
-                    k = [0, 1, 2].find((i) => !used.has(i) && !(staged && staged.k === i)); if (k === undefined) k = [0, 1, 2].find((i) => !used.has(i)); if (k === undefined) k = 0;
-                    if (staged && staged.k === k) staged = null;
+                    k = SETS.find((i) => !used.has(i) && !stagedIn(i)); if (k === undefined) k = SETS.find((i) => !used.has(i)); if (k === undefined) k = 0;
+                    ['next', 'prev'].forEach((w) => { if (stages[w] && stages[w].k === k) stages[w] = null; });
                     const sl = SLOTS[k];
                     record.setImage(sl.art, ART.ART_PX, ART.ART_PX, a.cover);
                     newCover = true;      // (its first frame is timed: artwork timing, below)
@@ -600,7 +613,7 @@ mgu.run({
             }
 
             /* ---------- the next song, loaded ahead: its cover and lyrics are ready when it starts ---------- */
-            let nextTrack = null;
+            let nextTrack = null, prevTrack = null;
             /**
              * A moment the page can take a little work without a visible hitch (Dec 18): no flip, no glide or fade running,
              * and the next lyric line more than 0.7 s away.
@@ -613,6 +626,13 @@ mgu.run({
                 const p = position(n) + LEAD_MS, i = LyricsLib.lineAt(lyr.lines, p), nx = lyr.lines[i + 1];
                 return !nx || nx.t - p > 700;
             }
+            // (Dec 18) the previous song too (prevItemMetadata): Previous within a song's first seconds goes to it
+            const onPrev = guard('previous song', (v) => {
+                const t = NP.trackIn('prevItemMetadata', v);
+                if (!t || !t.title || (prevTrack && prevTrack.title === t.title && prevTrack.artist === t.artist)) return;
+                prevTrack = { title: t.title, artist: t.artist, album: t.album };
+                log.info('previous song: "' + t.title + '" by "' + t.artist + '"');
+            });
             const onNext = guard('next song', (v) => {
                 const t = NP.trackIn('nextItemMetadata', v);
                 if (!t || !t.title || (nextTrack && nextTrack.title === t.title && nextTrack.artist === t.artist)) return;
@@ -621,17 +641,18 @@ mgu.run({
             });
             ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'].forEach((inst) => {
                 try {
-                    Promise.resolve(ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst, { nextItemMetadata: onNext }, log, { pollMs: 20000 }))
+                    Promise.resolve(ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst, { nextItemMetadata: onNext, prevItemMetadata: onPrev }, log, { pollMs: 20000 }))
                         .catch((e) => log.warn('next song (' + inst + '): ' + e.message));
                 } catch (e) { log.warn('next song (' + inst + '): ' + e.message); }
             });
             // every few seconds while a song plays: the next one's cover (when nothing else loads) and its lyrics
             // (Dec 18: at a quiet moment only, and then staged into a free picture set and sent ahead)
             setInterval(guard('prefetch', () => {
-                if (idle || !nextTrack || !cur || (nextTrack.title === cur.title && nextTrack.artist === cur.artist) || !quietNow()) return;
-                artwork.prefetch(nextTrack);
-                lyrics.get(nextTrack);
-                stageNext();
+                if (idle || !cur || !quietNow()) return;
+                // the next song first; then the previous one (most often the song just played: its pictures are still in a
+                // set, held there; else looked up from the disk like the next)
+                if (nextTrack && !(nextTrack.title === cur.title && nextTrack.artist === cur.artist)) { artwork.prefetch(nextTrack); lyrics.get(nextTrack); stage('next', nextTrack); }
+                if (prevTrack && !(prevTrack.title === cur.title && prevTrack.artist === cur.artist)) { artwork.prefetch(prevTrack); lyrics.get(prevTrack); stage('prev', prevTrack); }
             }), 1500);
 
             /* ---------- back, play / pause, forward (Settings > Screen > Playback buttons) ---------- */
@@ -1174,7 +1195,8 @@ mgu.run({
                 if (vol.show && Date.now() < vol.show.until + 300) drawVolume(cv, A, vol.show);
                 // the next song's staged pictures, one a frame at a quiet moment: drawn once at 1 px off the page, which
                 // is what makes the renderer take it (it uploads a picture the first time a frame draws it)
-                if (staged && staged.send.length && quietNow()) { cv.image(staged.send.shift(), -8, -8, 1, 1); if (!staged.send.length) log.info('next song: all its pictures sent ahead'); }
+                { const st = stages.next && stages.next.send.length ? stages.next : stages.prev && stages.prev.send.length ? stages.prev : null;
+                  if (st && quietNow()) cv.image(st.send.shift(), -8, -8, 1, 1); }
                 const tSend = Date.now();
                 await ui.image('MAIN_GFX', cv);
                 // the frame a new cover first shows in: its pictures (cover, backdrops) go to the renderer with it
