@@ -95,7 +95,7 @@ const onImage = (name, cv) => {
     let pos = 0, cur = 0;
     const time = setInterval(() => { pos += 500; if (mp) mp.currentItemTime({ elapsed: pos, total: songs[cur].dur }); }, 500);
     const nextMeta = (s) => [{ key: 'TITLE', value: { stringValue: s.title } }, { key: 'ARTIST', value: { stringValue: s.artist } }, { key: 'ALBUM', value: { stringValue: s.album } }];
-    const play = (i) => { cur = i; pos = 0; mp.currentItemMetadata(meta(songs[i])); if (mpNext) mpNext.nextItemMetadata(nextMeta(songs[(i + 1) % songs.length])); mp.playerState('PLAYER_STATE_PLAY'); mp.playbackSpeed(1000); mp.currentItemTime({ elapsed: 0, total: songs[i].dur }); };
+    const play = (i) => { cur = i; pos = 0; mp.currentItemMetadata(meta(songs[i])); if (mpNext) { mpNext.nextItemMetadata(nextMeta(songs[(i + 1) % songs.length])); if (i > 0 && mpNext.prevItemMetadata) mpNext.prevItemMetadata(nextMeta(songs[i - 1])); } mp.playerState('PLAYER_STATE_PLAY'); mp.playbackSpeed(1000); mp.currentItemTime({ elapsed: 0, total: songs[i].dur }); };
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const marks = [];
     play(0); await wait(4000);
@@ -104,8 +104,9 @@ const onImage = (name, cv) => {
     // a burst: 4 skips 300 ms apart
     for (let i = 0; i < 4; i++) { marks.push(['fast', Date.now()]); play((N + i) % songs.length); await wait(300); }
     await wait(4000);
-    // Previous twice
-    for (let i = 0; i < 2; i++) { marks.push(['previous', Date.now()]); play((N + 2 - i) % songs.length); await wait(4000); }
+    // back to the regular songs, then Previous three times at a normal pace (the previous song held ahead)
+    play(N - 1); await wait(7000);
+    for (let i = 2; i <= 4; i++) { marks.push(['previous', Date.now()]); play(N - i); await wait(7000); }
     running = false; clearInterval(probe); clearInterval(time);
     await wait(200);
     // results
@@ -117,6 +118,7 @@ const onImage = (name, cv) => {
     const blobs = pick(/colour blobs/).map((s) => num(/blobs (\d+) ms/, s)), strips = pick(/strips cut in/).map((s) => num(/in (\d+) ms/, s));
     const st = stalls.map((x) => x[1]).sort((a, b) => b - a);
     // per skip: the biggest frame in the 1.5 s after it, and all it sent then
+    const prevSend = marks.filter((m) => m[0] === 'previous').map((m) => imgLog.filter((x) => x[0] >= m[1] && x[0] < m[1] + 1500).reduce((a, x) => a + x[2], 0));
     const skipSend = marks.filter((m) => m[0] === 'next').map((m) => { const f = sendLog.filter((x) => x[0] >= m[1] && x[0] < m[1] + 1500); return { max: Math.max.apply(null, f.map((x) => x[1]).concat([0])), sum: f.reduce((a, x) => a + x[1], 0) }; });
     const kb = (x) => Math.round(x / 1024);
     const pct = (a, p) => (a.length ? a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))] : null);
@@ -124,13 +126,14 @@ const onImage = (name, cv) => {
         first_frame_ms: { median: pct(first, 0.5), worst: Math.max.apply(null, first.concat([0])) }, sending_ms_worst: Math.max.apply(null, sending.concat([0])),
         next_skip_biggest_frame_kb: { median: kb(pct(skipSend.map((x) => x.max), 0.5)), worst: kb(Math.max.apply(null, skipSend.map((x) => x.max))) },
         next_skip_sent_kb_median: kb(pct(skipSend.map((x) => x.sum), 0.5)),
+        pictures_kb_per_skip: { next: marks.filter((m) => m[0] === 'next').map((m) => kb(imgLog.filter((x) => x[0] >= m[1] && x[0] < m[1] + 1500).reduce((a, x) => a + x[2], 0))), previous: prevSend.map(kb) },
         biggest_frame_mid_song_kb: kb(Math.max.apply(null, sendLog.filter((x) => !marks.some((m) => x[0] >= m[1] && x[0] < m[1] + 1500)).map((x) => x[1]).concat([0]))),
         decode_ms: { median: pct(decodes, 0.5), worst: Math.max.apply(null, decodes.concat([0])) }, blobs_ms_worst: Math.max.apply(null, blobs.concat([0])), strips_ms_worst: Math.max.apply(null, strips.concat([0])) };
     console.log(JSON.stringify(res, null, 1));
     // each stall over 80 ms with what the app logged just before or after it (what caused it)
     const blame = stalls.filter((x) => x[1] > 80).map((x) => ({ ms: x[1], near: lines.filter((l) => l[0] >= x[0] - x[1] - 50 && l[0] <= x[0] + 30).map((l) => l[1].slice(0, 90)) }));
     console.log('stalls over 80 ms and what ran:'); blame.forEach((b) => console.log('  ' + b.ms + ' ms: ' + (b.near.join(' | ') || '(nothing logged)')));
-    if (OUT) fs.writeFileSync(OUT, JSON.stringify({ res, stalls, marks, blame, imgLog, sendLog: sendLog.filter((x) => x[1] > 20000), lines: lines.map((l) => l[1]).filter((s) => /timing|frames:|track:|artwork|next song/.test(s)) }, null, 1));
+    if (OUT) fs.writeFileSync(OUT, JSON.stringify({ res, stalls, marks, blame, imgLog, sendLog: sendLog.filter((x) => x[1] > 20000), lines: lines.map((l) => l[1]).filter((s) => /timing|frames:|track:|artwork|song|stage/.test(s)) }, null, 1));
     // (the fake car folder goes: left behind, it made the cover tests wait on it, Dec 18)
     try { fs.rmSync('/tmp/mediaramdisk_hu', { recursive: true, force: true }); } catch (e) { /* */ }
     setTimeout(() => process.exit(0), 100);
