@@ -232,7 +232,8 @@ test('artwork lookup goes through iTunes and caches the result', async () => {
     assert.strictEqual(e.state, 'ready');
     assert.ok(e.ver >= 1);
     assert.ok(calls.indexOf('itunes.apple.com/search?term=Night%20Drive%20Sample%20Artist&media=music&entity=song&limit=10') >= 0);
-    assert.ok(calls.indexOf('is1-ssl.mzstatic.com/image/x/600x600bb.jpg') >= 0);
+    // (the picture is asked for at the app's own cover size, ART_PX, not Apple's 600: Nov 27)
+    assert.ok(calls.indexOf('is1-ssl.mzstatic.com/image/x/' + ART.ART_PX + 'x' + ART.ART_PX + 'bb.jpg') >= 0, calls.join(' '));
 });
 
 test('artwork disk cache: a song played again shows offline', async () => {
@@ -246,7 +247,8 @@ test('artwork disk cache: a song played again shows offline', async () => {
     a.get(t); await new Promise((r) => setTimeout(r, 750)); a.get(t); await new Promise((r) => setTimeout(r, 200));
     const e = a.get(t);
     assert.strictEqual(e.state, 'ready'); assert.strictEqual(e.n, 300); assert.ok(!e.blur);
-    assert.strictEqual(fs.readdirSync(dir).length, 1);
+    // the JPEG, and its decoded pixels beside it (.rgba.z, kept since Nov 28)
+    assert.strictEqual(fs.readdirSync(dir).filter((f) => /\.jpg$/.test(f)).length, 1, fs.readdirSync(dir).join(' '));
     const b = new ART.Artwork(() => Promise.reject(new Error('offline')), log, undefined, { px: 300, blur: false, dir: dir });
     b.get(t); await new Promise((r) => setTimeout(r, 200));
     assert.strictEqual(b.get(t).state, 'ready');          // no wait and no network: from disk

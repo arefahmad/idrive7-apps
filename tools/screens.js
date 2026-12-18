@@ -111,7 +111,7 @@ function harness(id, opts) {
     let widgetFn = null;
     const ctx = {
         spec, dataDir, display: null,
-        log: { info() {}, warn() {}, error(m) { console.error(id + ': ' + m); }, debug() {} },
+        log: opts.log || { info() {}, warn() {}, error(m) { console.error(id + ': ' + m); }, debug() {} },
         settings: { get: (k) => values[k], set: (k, v) => { values[k] = v; }, onChange() {} },
         theme: () => themes.theme(values.theme),
         canvas: (w, h) => {                     // what the car gives an app to draw on: a recording
@@ -127,7 +127,7 @@ function harness(id, opts) {
         ui: {
             onClick: (b, fn) => { clicks[b] = fn; }, text() { return Promise.resolve(); }, visible() { return Promise.resolve(); },
             open() { return Promise.resolve(); }, isVisible: () => visible, onVisible: (fn) => { visibleFns.push(fn); },
-            image: (name, cv) => { images[name] = cv; return Promise.resolve(); },
+            image: (name, cv) => { images[name] = cv; return opts.onImage ? opts.onImage(name, cv) : Promise.resolve(); },
         },
     };
     stubs['./kit/mgu'] = { run: (app) => { ctx.started = app.start(ctx); } };
@@ -174,7 +174,7 @@ const DAY = 86400000, NOW = Date.UTC(2026, 10, 6, 23, 30);
 const realNow = Date.now;
 let later = 0;
 let visible = true; const visibleFns = [];   // the page on screen or not (Car Lyrics' idle and wake)                 // ms the clock has moved on (animations)
-Date.now = () => NOW + later;
+if (!process.env.SCREENS_REALTIME) Date.now = () => NOW + later;   // (the replay rig runs on real time)
 const tick = (s) => NOW - s * 1000;
 
 async function carCare() {
@@ -558,7 +558,8 @@ async function appManager() {
     await h.shot('MAIN', 'main.png');
 }
 
-(async () => {
+if (require.main !== module) module.exports = { harness: harness, stubs: stubs };
+else (async () => {
     const only = process.argv[2];
     const all = { carcare: carCare, drivelog: driveLog, faultwatch: faultWatch, carlyrics: carLyrics, explorer, misfire, carwatch: carWatch, eta, tires, startclimate: startClimate, hud: hudApp, ambient: cabinLight, apps: appManager };
     for (const k of Object.keys(all)) if (!only || only === k) await all[k]();
