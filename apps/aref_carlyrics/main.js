@@ -54,8 +54,11 @@ const IFACES = [
 // pixel picture ids (record.setImage): two sets, so the last song's pictures stay while the new ones fade in over them
 // blobs: 4 ids from blob. The third and fourth sets (Dec 18) hold the next and the previous song's pictures, sent to the
 // renderer ahead of the skip
-const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }, { art: 81, bg: 82, bg2: 83, blob: 84 }, { art: 101, bg: 102, bg2: 103, blob: 104 }];
-const SETS = [0, 1, 2, 3];
+// (Dec 19: three sets, each with a second cover, artB: the same song's sharper picture goes there, crossfading over the
+// soft one, its backdrops and blobs not sent again. 3 x 8 + 2 x 16 strips = 56 pictures, under mgu-render's 64. The car
+// never says the next song, so a fourth set had nothing to hold)
+const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44, artB: 48 }, { art: 61, bg: 62, bg2: 63, blob: 64, artB: 68 }, { art: 81, bg: 82, bg2: 83, blob: 84, artB: 88 }];
+const SETS = [0, 1, 2];
 const ids = (a) => (a && a.ids) || SLOTS[0];
 const ART_FADE_MS = 320;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
 const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
@@ -102,7 +105,10 @@ const FLIP_PX = 240;             // the strips' picture (the cover itself is ART
 // the flip's strips: two banks (200-215, 220-235), each a song's cover cut in FLIP_STRIPS strips (Dec 19: per picture set
 // they came to 64 strips with four sets; mgu-render holds at most 64 pictures an app, and refused the rest: a blank cover)
 const stripId = (b, i) => 200 + b * 20 + i;
-const slotOf = (a) => Math.max(0, a && a.ids ? SLOTS.indexOf(a.ids) : 0);
+// which way the cover turns: Next to the right (its left edge comes toward you and sweeps right), Previous to the left
+// (Dec 19, Aref: forward flipped the other way). The perspective's sign per song direction (1 Next, -1 Previous)
+const FLIP_SENSE = -1;
+const slotOf = (a) => (a && a.slotK !== undefined ? a.slotK : 0);
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
 const mmss = (ms) => { const s2 = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s2 / 60) + ':' + (s2 % 60 < 10 ? '0' : '') + (s2 % 60); };
 
@@ -254,8 +260,11 @@ mgu.run({
 
             /* ---------- artwork: uploaded to the renderer once per song ---------- */
             let lastArt = null, artState = null;
-            const slotVer = [null, null, null, null];         // the artwork version in each picture set
-            const slotBlobs = [null, null, null, null];       // ... and whose blobs it holds
+            const slotVer = [null, null, null];         // the artwork version in each picture set
+            const slotBlobs = [null, null, null];       // ... and whose blobs it holds
+            const slotBg = [null, null, null], slotBlobArr = [null, null, null], slotArtCur = ['art', 'art', 'art'];   // its backdrop and blobs (the pixels), and which cover id is current
+            /** The ids an entry draws with: its set's, its cover id the one it was put in. */
+            const idsOf = (k, artKey) => Object.assign({}, SLOTS[k], { art: SLOTS[k][artKey || 'art'] });
             // the two strip banks: whose song's strips each holds, and whether they're cut (4 sets x 7 + 2 x 16 = 60 pictures)
             const bankKey = [null, null], bankReady = [false, false];
             const bankOf = (song) => (song ? bankKey.indexOf(song) : -1);
@@ -316,13 +325,14 @@ mgu.run({
                     return;
                 }
                 const used = setsInUse(), other = stages[which === 'next' ? 'prev' : 'next'];
-                const k = [3, 2, 0, 1].find((i) => !used.has(i) && !(other && other.k === i));
+                const k = [2, 0, 1].find((i) => !used.has(i) && !(other && other.k === i));
                 if (k === undefined) return;
                 const sl = SLOTS[k];
                 record.setImage(sl.art, ART.ART_PX, ART.ART_PX, e.cover);
                 record.setImage(sl.bg, ART.BG_W, ART.BG_H, e.blur); record.setImage(sl.bg2, ART.BG_W, ART.BG_H, e.blur2);
                 e.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
-                slotVer[k] = e.ver; slotBlobs[k] = e.ver; e.ids = sl; e.songKey = key;
+                slotVer[k] = e.ver; slotBlobs[k] = e.ver; e.ids = idsOf(k); e.slotK = k; e.songKey = key;
+                slotBg[k] = e.blur; slotBlobArr[k] = e.blobs; slotArtCur[k] = 'art';
                 const send = [sl.art, sl.bg, sl.bg2, sl.blob, sl.blob + 1, sl.blob + 2, sl.blob + 3];
                 // its flip strips, when a bank is free (the next song's, mostly; a previous song's face turns in whole)
                 const bk = claimBank(key, keepSongs().filter((x) => x !== key));
@@ -339,6 +349,19 @@ mgu.run({
                 lastArt = a;
                 let k = slotVer.indexOf(a.ver);
                 ['next', 'prev'].forEach((w) => { const st = stages[w]; if (k >= 0 && st && st.k === k) { log.info(w + ' song: its pictures were ready (' + (st.send.length ? st.send.length + ' still to send' : 'all sent ahead') + ')'); stages[w] = null; } });
+                // the same song's sharper picture on the same page (artwork.js keeps the soft one's backdrops and blobs): only
+                // the cover goes, into its set's other cover id, so the soft one stays for the crossfade (Dec 19: the whole set
+                // went again, ~0.7 MB the car's renderer took 0.1-0.45 s over while the page waited)
+                if (k < 0 && a.blur) {
+                    const j = slotBg.indexOf(a.blur);
+                    if (j >= 0) {
+                        const alt = slotArtCur[j] === 'art' ? 'artB' : 'art';
+                        record.setImage(SLOTS[j][alt], ART.ART_PX, ART.ART_PX, a.cover);
+                        slotArtCur[j] = alt; slotVer[j] = a.ver; k = j; newCover = true;
+                        a.ids = idsOf(j, alt); a.slotK = j;
+                        if (a.blobs && a.blobs === slotBlobArr[j]) slotBlobs[j] = a.ver;
+                    }
+                }
                 if (k < 0) {
                     // into the set the picture on screen isn't using (that one stays for the fade)
                     // (a flip's front still turning away is on screen too: never into its set, Dec 14)
@@ -360,11 +383,16 @@ mgu.run({
                     }   // (the same song's sharper picture: its strips stay)
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
-                    slotVer[k] = a.ver; slotBlobs[k] = null;
+                    slotVer[k] = a.ver; slotBlobs[k] = null; slotBg[k] = a.blur; slotBlobArr[k] = null; slotArtCur[k] = 'art';
+                    a.ids = idsOf(k); a.slotK = k;
                 }
                 // the blobs come a moment after the cover (artwork.js): into its set once they're there
-                if (a.blobs && slotBlobs[k] !== a.ver) { const sl = SLOTS[k]; a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b)); slotBlobs[k] = a.ver; }
-                a.ids = SLOTS[k]; a.songKey = cur && cur.key;
+                if (a.blobs && slotBlobs[k] !== a.ver) {
+                    if (a.blobs !== slotBlobArr[k]) { const sl = SLOTS[k]; a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b)); slotBlobArr[k] = a.blobs; }
+                    slotBlobs[k] = a.ver;
+                }
+                if (!a.ids || a.slotK !== k) { a.ids = idsOf(k, slotArtCur[k]); a.slotK = k; }
+                a.songKey = cur && cur.key;
                 return a;
             };
 
@@ -500,7 +528,7 @@ mgu.run({
                 glassRect(cv, cx, cy, s + tw + 52, s + 16, (s + 16) / 2);
                 // the small cover turns on a skip too (Dec 15: "every single time")
                 const run = flipNow(now);
-                if (run) { flipFace(cv, run.front ? slide.prev.a : a, cx + 8, cy + 8, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th)); busy(now + 40); }
+                if (run) { flipFace(cv, run.front ? slide.prev.a : a, cx + 8, cy + 8, s, run.front ? run.th : run.th - Math.PI, slide.dir * FLIP_SENSE, Math.max(0, run.th)); busy(now + 40); }
                 coverDraw(cv, now, cx + 8, cy + 8, s, 12, a, P, run);
                 cv.text(fit(cv, cur.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
                 cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
@@ -777,7 +805,7 @@ mgu.run({
                     let sx = x, sw = s, sh = s, sy = y, k0 = 1;
                     if (run) {
                         const ang = run.front ? run.th : run.th - Math.PI, co = Math.cos(ang), si = Math.sin(ang), L = 1 - FLIP_LIFT * Math.sin(Math.max(0, run.th));
-                        const cx = x + s / 2, cy = y + s / 2, ed = (X) => { const z = 1 / (1 - FLIP_PERSP * (2 * X / s) * si * slide.dir); return { x: cx + X * co * z * L, z: z }; };
+                        const cx = x + s / 2, cy = y + s / 2, ed = (X) => { const z = 1 / (1 - FLIP_PERSP * (2 * X / s) * si * slide.dir * FLIP_SENSE); return { x: cx + X * co * z * L, z: z }; };
                         const l = ed(-s / 2), rr = ed(s / 2);
                         sx = Math.min(l.x, rr.x); sw = Math.abs(rr.x - l.x); sh = s * L * Math.min(l.z, rr.z); sy = cy - sh / 2; k0 = Math.max(0, co);
                     }
@@ -785,7 +813,7 @@ mgu.run({
                 }
                 if (run) {
                     // the flip (a skip): the front (the last cover) turns away, edge on at the middle, the back (this one) turns in
-                    flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th));
+                    flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir * FLIP_SENSE, Math.max(0, run.th));
                     busy(now + 40);
                 }
                 coverDraw(cv, now, x, y, s, r, a, P, run);
@@ -1410,6 +1438,25 @@ mgu.run({
                 }
             }));
             if (ui.isVisible && !ui.isVisible('MAIN')) idleTimer = setTimeout(goIdle, IDLE_MS);
+
+            /* ---------- stalls: any freeze of the app's thread over 150 ms, with what was logged just before it ---------- */
+            // (Dec 19, Aref: still lag and stutter. The car's own numbers: the next drive's log names each freeze's cause)
+            {
+                const recent = [], info0 = log.info.bind(log);
+                log.info = (m) => { recent.push([Date.now(), String(m).slice(0, 90)]); if (recent.length > 12) recent.shift(); return info0(m); };
+                let last = process.hrtime(), told = 0, toldAt = 0;
+                const probe = setInterval(() => {
+                    const d = process.hrtime(last), ms = d[0] * 1000 + d[1] / 1e6 - 50;
+                    last = process.hrtime();
+                    if (ms < 150 || idle) return;
+                    const now = Date.now();
+                    if (now - toldAt > 60000) { toldAt = now; told = 0; }
+                    if (++told > 20) return;
+                    const before = recent.filter((x) => x[0] >= now - ms - 400 && !/^stall /.test(x[1])).map((x) => x[1]);
+                    info0('stall ' + Math.round(ms) + ' ms' + (before.length ? '; just before: ' + before.slice(-3).join(' | ') : ' (nothing logged: drawing or the renderer)'));
+                }, 50);
+                if (probe.unref) probe.unref();
+            }
             log.info('started ' + VERSION);
         } catch (e) {
             log.error('start: ' + (e && e.stack || e));
