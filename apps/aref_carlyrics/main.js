@@ -177,7 +177,8 @@ mgu.run({
             /* ---------- the track, and the clock that follows the car's time in it ---------- */
             let cur = null;           // { key, title, artist, album, duration, playing }
             const songsSeen = [];     // the songs played, oldest first (the last: this one): Previous goes back one
-            let flipIds = 0;          // one per song change (a corrected artist isn't one): each turns the cover once
+            let flipIds = 0;
+            const heard = new Map();  // key -> { title, artist, album } of the songs played (for the one before, below)          // one per song change (a corrected artist isn't one): each turns the cover once
             let songDir = 1;          // the last change: 1 on to the next song, -1 back to the one before
             let clk = null;           // { pos, at, playing, last }: the song's time pos (ms) at at (ms epoch)
             let idle = false;         // off screen a minute: subscriptions closed (see "idle off screen" below)
@@ -203,6 +204,10 @@ mgu.run({
                     // song's or comes with this song's first time update (below)
                     const last = cur ? cur.duration : 0;
                     const fid = fix ? cur.flipId : ++flipIds;
+                    // (Dec 19) the song before, from our own history: the car never fills prevItemMetadata or nextItemMetadata
+                    // for CarPlay (none in any log), so Previous is the one we can hold ready
+                    if (cur && !fix) heard.set(cur.key, { title: cur.title, artist: cur.artist, album: cur.album, key: cur.key });
+                    if (heard.size > 60) heard.delete(heard.keys().next().value);
                     cur = { key: key, title: t.title, artist: t.artist, album: t.album, duration: t.duration && t.duration !== last ? t.duration : 0, playing: true, since: Date.now(), lastLen: last, from: t.from, flipId: fid };
                     if (cur.duration) log.info('track length: "' + cur.title + '" by "' + cur.artist + '" = ' + cur.duration + ' ms');
                     clk = null; startAt = Date.now();
@@ -669,7 +674,10 @@ mgu.run({
                 // the next song first; then the previous one (most often the song just played: its pictures are still in a
                 // set, held there; else looked up from the disk like the next)
                 if (nextTrack && !(nextTrack.title === cur.title && nextTrack.artist === cur.artist)) { artwork.prefetch(nextTrack); lyrics.get(nextTrack); stage('next', nextTrack); }
-                if (prevTrack && !(prevTrack.title === cur.title && prevTrack.artist === cur.artist)) { artwork.prefetch(prevTrack); lyrics.get(prevTrack); stage('prev', prevTrack); }
+                // the previous song: the car's (never seen yet), else the last one we heard that isn't this one
+                // (songsSeen is the queue as we've walked it: Previous pops it, so its next-to-last is where Previous goes)
+                const before = prevTrack || (songsSeen.length >= 2 ? heard.get(songsSeen[songsSeen.length - 2]) : null);
+                if (before && !(before.title === cur.title && before.artist === cur.artist)) { artwork.prefetch(before); lyrics.get(before); stage('prev', before); }
             }), 1500);
 
             /* ---------- back, play / pause, forward (Settings > Screen > Playback buttons) ---------- */

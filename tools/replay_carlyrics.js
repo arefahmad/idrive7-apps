@@ -15,7 +15,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const { harness, stubs } = require('./screens');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
-const N = Number(arg('songs', 12)), OUT = arg('json', null);
+const N = Number(arg('songs', 12)), OUT = arg('json', null), SEND_NEXT = process.argv.indexOf('--next') > 0;
 
 // the songs: real titles, real 600 px covers from the homelab's pack
 const PACK = '/opt/ai-stack/car_media/pack/covers';
@@ -95,7 +95,8 @@ const onImage = (name, cv) => {
     let pos = 0, cur = 0;
     const time = setInterval(() => { pos += 500; if (mp) mp.currentItemTime({ elapsed: pos, total: songs[cur].dur }); }, 500);
     const nextMeta = (s) => [{ key: 'TITLE', value: { stringValue: s.title } }, { key: 'ARTIST', value: { stringValue: s.artist } }, { key: 'ALBUM', value: { stringValue: s.album } }];
-    const play = (i) => { cur = i; pos = 0; mp.currentItemMetadata(meta(songs[i])); if (mpNext) { mpNext.nextItemMetadata(nextMeta(songs[(i + 1) % songs.length])); if (i > 0 && mpNext.prevItemMetadata) mpNext.prevItemMetadata(nextMeta(songs[i - 1])); } mp.playerState('PLAYER_STATE_PLAY'); mp.playbackSpeed(1000); mp.currentItemTime({ elapsed: 0, total: songs[i].dur }); };
+    const play = (i) => { cur = i; pos = 0; mp.currentItemMetadata(meta(songs[i])); // (CarPlay on Aref's car never fills these: none in any log, Dec 19; --next sends them anyway)
+        if (mpNext && SEND_NEXT) { mpNext.nextItemMetadata(nextMeta(songs[(i + 1) % songs.length])); if (i > 0 && mpNext.prevItemMetadata) mpNext.prevItemMetadata(nextMeta(songs[i - 1])); } mp.playerState('PLAYER_STATE_PLAY'); mp.playbackSpeed(1000); mp.currentItemTime({ elapsed: 0, total: songs[i].dur }); };
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const marks = [];
     play(0); await wait(4000);
@@ -105,8 +106,9 @@ const onImage = (name, cv) => {
     for (let i = 0; i < 4; i++) { marks.push(['fast', Date.now()]); play((N + i) % songs.length); await wait(300); }
     await wait(4000);
     // back to the regular songs, then Previous three times at a normal pace (the previous song held ahead)
-    play(N - 1); await wait(7000);
-    for (let i = 2; i <= 4; i++) { marks.push(['previous', Date.now()]); play(N - i); await wait(7000); }
+    // Previous three times at a normal pace from where the burst ended (CarPlay goes back the way it came)
+    await wait(3000);
+    for (let i = 2; i <= 4; i++) { marks.push(['previous', Date.now()]); play((N + 4 - i) % songs.length); await wait(7000); }
     running = false; clearInterval(probe); clearInterval(time);
     await wait(200);
     // results
