@@ -128,8 +128,11 @@ const onImage = (name, cv) => {
         next_skip_sent_kb_median: kb(pct(skipSend.map((x) => x.sum), 0.5)),
         pictures_kb_per_skip: { next: marks.filter((m) => m[0] === 'next').map((m) => kb(imgLog.filter((x) => x[0] >= m[1] && x[0] < m[1] + 1500).reduce((a, x) => a + x[2], 0))), previous: prevSend.map(kb) },
         biggest_frame_mid_song_kb: kb(Math.max.apply(null, sendLog.filter((x) => !marks.some((m) => x[0] >= m[1] && x[0] < m[1] + 1500)).map((x) => x[1]).concat([0]))),
+        // mgu-render keeps at most 64 pictures an app (Dec 19: over it, it refused new ones: a blank cover)
+        distinct_pictures: new Set(imgLog.map((x) => x[1])).size,
         decode_ms: { median: pct(decodes, 0.5), worst: Math.max.apply(null, decodes.concat([0])) }, blobs_ms_worst: Math.max.apply(null, blobs.concat([0])), strips_ms_worst: Math.max.apply(null, strips.concat([0])) };
     console.log(JSON.stringify(res, null, 1));
+    if (res.distinct_pictures > 64) console.log('OVER THE RENDERER\'S LIMIT: ' + res.distinct_pictures + ' pictures (mgu-render keeps 64)');
     // each stall over 80 ms with what the app logged just before or after it (what caused it)
     const blame = stalls.filter((x) => x[1] > 80).map((x) => ({ ms: x[1], near: lines.filter((l) => l[0] >= x[0] - x[1] - 50 && l[0] <= x[0] + 30).map((l) => l[1].slice(0, 90)) }));
     console.log('stalls over 80 ms and what ran:'); blame.forEach((b) => console.log('  ' + b.ms + ' ms: ' + (b.near.join(' | ') || '(nothing logged)')));

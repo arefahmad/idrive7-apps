@@ -99,7 +99,9 @@ const easeOut = (e) => 1 - Math.pow(1 - Math.max(0, Math.min(1, e)), 3);
 // decode, the colour blobs) waits until it has landed (artwork.js fullDelay / blobsDelay), so the flip never stutters
 const FLIP_MS = 600, FLIP_STRIPS = 16, FLIP_PERSP = 0.17, FLIP_LIFT = 0.06;
 const FLIP_PX = 240;             // the strips' picture (the cover itself is ART_PX 480)
-const stripId = (k, i) => 200 + k * 20 + i;          // each picture set's cover, cut in FLIP_STRIPS strips
+// the flip's strips: two banks (200-215, 220-235), each a song's cover cut in FLIP_STRIPS strips (Dec 19: per picture set
+// they came to 64 strips with four sets; mgu-render holds at most 64 pictures an app, and refused the rest: a blank cover)
+const stripId = (b, i) => 200 + b * 20 + i;
 const slotOf = (a) => Math.max(0, a && a.ids ? SLOTS.indexOf(a.ids) : 0);
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
 const mmss = (ms) => { const s2 = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s2 / 60) + ':' + (s2 % 60 < 10 ? '0' : '') + (s2 % 60); };
@@ -249,12 +251,25 @@ mgu.run({
             let lastArt = null, artState = null;
             const slotVer = [null, null, null, null];         // the artwork version in each picture set
             const slotBlobs = [null, null, null, null];       // ... and whose blobs it holds
-            const stripSong = [null, null, null, null], stripVer = [-1, -1, -1, -1];   // ... and whose flip strips (by song; -1: being cut)
+            // the two strip banks: whose song's strips each holds, and whether they're cut (4 sets x 7 + 2 x 16 = 60 pictures)
+            const bankKey = [null, null], bankReady = [false, false];
+            const bankOf = (song) => (song ? bankKey.indexOf(song) : -1);
+            /** A bank for song's strips: its own, else one whose song isn't in keep (the songs a flip may draw now or next). */
+            function claimBank(song, keep) {
+                const have = bankOf(song);
+                if (have >= 0) return have;
+                const b = [0, 1].find((i) => !bankKey[i] || keep.indexOf(bankKey[i]) < 0);
+                if (b === undefined) return -1;
+                bankKey[b] = song; bankReady[b] = false;
+                return b;
+            }
+            /** The songs whose strips must stay: the one playing, a flip's front, the staged next. */
+            const keepSongs = () => [cur && cur.key, slide && slide.prev && slide.prev.a && slide.prev.a.songKey, stages.next && stages.next.key].filter(Boolean);
             // the next and the previous song's pictures held ahead of a skip: { k, ver, key, send: [image ids still to send] }
             const stages = { next: null, prev: null };
             const stagedIn = (k) => (stages.next && stages.next.k === k) || (stages.prev && stages.prev.k === k);
             /** A cover cut in FLIP_STRIPS strips of a FLIP_PX copy (every ART_PX / FLIP_PX-th pixel: ~5 ms). */
-            function cutStrips(k, src) {
+            function cutStrips(b, src) {
                 const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, SW = ART.ART_PX;
                 for (let i = 0; i < FLIP_STRIPS; i++) {
                     const st = new Uint8Array(w * P * 4);
@@ -265,8 +280,9 @@ mgu.run({
                             st[di] = src[si]; st[di + 1] = src[si + 1]; st[di + 2] = src[si + 2]; st[di + 3] = src[si + 3];
                         }
                     }
-                    record.setImage(stripId(k, i), w, P, st);
+                    record.setImage(stripId(b, i), w, P, st);
                 }
+                bankReady[b] = true;
             }
             let newCover = false;
             /** The picture sets something on screen uses now: the cover, a flip's front, the backdrop and what fades out. */
@@ -301,10 +317,11 @@ mgu.run({
                 record.setImage(sl.art, ART.ART_PX, ART.ART_PX, e.cover);
                 record.setImage(sl.bg, ART.BG_W, ART.BG_H, e.blur); record.setImage(sl.bg2, ART.BG_W, ART.BG_H, e.blur2);
                 e.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
-                slotVer[k] = e.ver; slotBlobs[k] = e.ver; e.ids = sl;
-                cutStrips(k, e.cover); stripSong[k] = key; stripVer[k] = e.ver;
+                slotVer[k] = e.ver; slotBlobs[k] = e.ver; e.ids = sl; e.songKey = key;
                 const send = [sl.art, sl.bg, sl.bg2, sl.blob, sl.blob + 1, sl.blob + 2, sl.blob + 3];
-                for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(k, i));
+                // its flip strips, when a bank is free (the next song's, mostly; a previous song's face turns in whole)
+                const bk = claimBank(key, keepSongs().filter((x) => x !== key));
+                if (bk >= 0 && !bankReady[bk]) { cutStrips(bk, e.cover); for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(bk, i)); }
                 stages[which] = { k: k, ver: e.ver, key: key, send: send };
                 log.info(which + ' song staged: "' + track.title + '" in set ' + k + ' (' + send.length + ' pictures to send ahead)');
             }
@@ -331,18 +348,18 @@ mgu.run({
                     // its strips, for the flip: once per song (its first picture: mid-turn a soft one doesn't show), cut
                     // after this frame (Dec 15: every picture, in the frame, cost the busy car ~20-30 ms a cover); a face
                     // whose strips aren't cut yet is drawn whole (flipFace)
-                    if (stripSong[k] !== (cur && cur.key)) {
-                        stripSong[k] = cur && cur.key; stripVer[k] = -1;
-                        const src = a.cover, ver = a.ver, kk = k;
-                        setTimeout(() => { if (slotVer[kk] === ver) { const t0 = Date.now(); cutStrips(kk, src); stripVer[kk] = ver; log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
-                    } else if (stripVer[k] !== -1) stripVer[k] = a.ver;      // (the same song's sharper picture: its strips stay)
+                    const song = cur && cur.key;
+                    if (song && bankOf(song) < 0) {
+                        const b = claimBank(song, keepSongs().filter((x) => x !== song)), src = a.cover;
+                        if (b >= 0) setTimeout(() => { if (bankKey[b] === song && !bankReady[b]) { const t0 = Date.now(); cutStrips(b, src); log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
+                    }   // (the same song's sharper picture: its strips stay)
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
                     slotVer[k] = a.ver; slotBlobs[k] = null;
                 }
                 // the blobs come a moment after the cover (artwork.js): into its set once they're there
                 if (a.blobs && slotBlobs[k] !== a.ver) { const sl = SLOTS[k]; a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b)); slotBlobs[k] = a.ver; }
-                a.ids = SLOTS[k];
+                a.ids = SLOTS[k]; a.songKey = cur && cur.key;
                 return a;
             };
 
@@ -724,12 +741,12 @@ mgu.run({
             function flipFace(cv, fa, x, y, s, ang, dir, th) {
                 const cx = x + s / 2, cy = y + s / 2, co = Math.cos(ang), si = Math.sin(ang), L = 1 - FLIP_LIFT * Math.sin(th);
                 if (co < 0.07) return;                          // (edge on: nothing worth drawing)
-                const k = slotOf(fa), edge = (X) => { const d = -FLIP_PERSP * (2 * X / s) * si * dir, z = 1 / (1 + d); return { x: cx + X * co * z * L, z: z }; };
+                const b = fa ? bankOf(fa.songKey) : -1, edge = (X) => { const d = -FLIP_PERSP * (2 * X / s) * si * dir, z = 1 / (1 + d); return { x: cx + X * co * z * L, z: z }; };
                 for (let i = 0; i < FLIP_STRIPS; i++) {
                     const X0 = (i / FLIP_STRIPS - 0.5) * s, X1 = ((i + 1) / FLIP_STRIPS - 0.5) * s;
                     const a0 = edge(X0), a1 = edge(X1), zm = (a0.z + a1.z) / 2, h = s * L * zm;
                     const sx = Math.min(a0.x, a1.x), sw = Math.abs(a1.x - a0.x) + 0.7;     // (a hair of overlap: no seams)
-                    if (fa && stripVer[k] !== -1) cv.image(stripId(k, i), sx, cy - h / 2, sw, h);
+                    if (fa && b >= 0 && bankReady[b]) cv.image(stripId(b, i), sx, cy - h / 2, sw, h);
                     else if (fa) { if (i === 0) wholeFace(cv, fa, edge, s, cy, L); }      // (strips not cut yet: the picture whole)
                     else cv.fillRect(sx, cy - h / 2, sw, h, G.withAlpha(WHITE, 0.08));
                     const shade = 0.42 * Math.abs(si) * (0.75 + 0.25 * Math.max(0, 1 - zm));
