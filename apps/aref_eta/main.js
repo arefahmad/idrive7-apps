@@ -129,7 +129,7 @@ mgu.run({
             const STALE_MS = 90000;
             // traffic colour, guessed from the time and distance left (CarPlay never sends Apple Maps' delay)
             const tg = new R.TrafficGuess();
-            let tgGone = 0, tgLevel = -1;
+            let tgGone = 0, tgLevel = -1, tgParked = false;
             // what the waypoints hold, without places (no names, addresses or coordinates): their count and the last's
             // time, distance and flag fields, so a route that shows no ETA can be read from the log
             const wpSummary = (v) => {
@@ -149,6 +149,12 @@ mgu.run({
                     stripRoute.told = now;
                     note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', trip ' + (r0 ? r0.src : 'none') + ', ' + wpSummary(w && w.v));
                 }
+                // in Park the trip starts fresh: time parked isn't traffic (Dec 19, Aref's ETA went red: parked 6:12-6:14 with
+                // the route gone 108 s, under the 120 s that let go of it, and the next leg's 6:26 counted as 16 min slipped)
+                let inPark = false;
+                try { inPark = car.data().stage === 'P'; } catch (e) { /* (not made yet) */ }
+                if (inPark && !tgParked) { tg.reset(); tgLevel = -1; note2('traffic guess: in Park, the trip starts fresh'); }
+                tgParked = inPark;
                 if (!r) { if (!tgGone) tgGone = now; else if (now - tgGone > 120000) { tg.reset(); tgLevel = -1; } return null; }
                 tgGone = 0;
                 const g = tg.apply(r, now);
