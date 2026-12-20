@@ -986,7 +986,11 @@ mgu.run({
             // (Dec 20 later, Aref: the lift too much and jerky: 0.07 rose with the light, so a short word jumped ~3.5 px in ~0.1 s.
             // Now 0.04 (~2 px), and each letter eases up over LIFT_MS from when the light reaches it, whatever the word's length)
             const LIFT = 0.04, LIFT_MS = 600, G_LIT = 4, G_LIFT = 5;
-            let liftAt = { key: null, at: [] };     // when the light reached each letter of the line being sung (Date.now ms)
+            // (Dec 20 later, Aref: the motion stopped dead once a word was sung; it should keep moving into the next word.
+            // A word's letters keep rising till the next word starts, plus FLOW_OVERLAP_MS, when the silence between them
+            // is short (FLOW_GAP_MS); at most FLOW_MAX_MS. A long pause: the plain LIFT_MS rise)
+            const FLOW_OVERLAP_MS = 220, FLOW_GAP_MS = 450, FLOW_MAX_MS = 1800;
+            let liftAt = { key: null, at: [], ms: [] };     // when the light reached each letter of the line being sung (Date.now ms)
             const liftPx = () => LYR.size * LIFT;
             const smoother = (t) => t * t * t * (t * (6 * t - 15) + 10);
             let wordFrac = { line: null, f: 0 };    // how far through the line being sung (0-1), for its pronunciation line
@@ -1075,7 +1079,7 @@ mgu.run({
                 const t0 = lines[i].t, next = lines[i + 1] ? lines[i + 1].t : t0 + 8000;
                 // no word times: the words before the last at about 75 ms a letter, the last one held like a sung note
                 // (Dec 2, Aref: Beanie's "So cold, for you": "you" is held for seconds, it lit in one)
-                let done = 0;
+                let done = 0, estStart = null;
                 {
                     const flat0 = [].concat.apply([], wordLay.rows), last = flat0[flat0.length - 1];
                     if (last) {
@@ -1083,6 +1087,7 @@ mgu.run({
                         // 75 ms a letter and at most 2.5x that (a long gap is often a break, not singing)
                         const S = lineSpan(wordLay.chars, next - t0);
                         const tPre = t0 + S * last.c0 / Math.max(1, wordLay.chars);
+                        estStart = (c0) => (c0 < last.c0 ? t0 + (tPre - t0) * c0 / Math.max(1, last.c0) : tPre);   // (when the estimate reaches a word)
                         const endL = Math.max(t0 + S, holdEnd(tPre, last.w.length, next));
                         done = p < tPre ? Math.max(0, (p - t0) / Math.max(1, tPre - t0)) * last.c0
                             : last.c0 + Math.max(0, Math.min(1, (p - tPre) / Math.max(60, endL - tPre))) * (last.c1 - last.c0);
@@ -1104,7 +1109,9 @@ mgu.run({
                             // as it's held and a short word doesn't drag into the pause after it
                             const we = lines[i].we, he = we && we[k];
                             // (the line's last word: only longer, never shorter: Whisper caps a word at ~1 s at a line's end)
-                            if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? Math.min(he, wt[k + 1]) : Math.max(end, Math.min(he, next - 100));
+                            // (Dec 20 later: a short silence before the next word, FLOW_GAP_MS or less: the light keeps moving
+                            // through the word till the next one starts, instead of parking at its end; a real pause still parks)
+                            if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? (wt[k + 1] - he <= FLOW_GAP_MS ? wt[k + 1] : Math.min(he, wt[k + 1])) : Math.max(end, Math.min(he, next - 100));
                             const f = Math.max(0, Math.min(1, (p - wt[k]) / Math.max(60, end - wt[k])));
                             done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
                         }
@@ -1128,12 +1135,25 @@ mgu.run({
                 if (done > 0 && done < wordLay.chars - 1) wordUntil = Math.max(wordUntil, Date.now() + 120);
                 wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
                 const lift = liftPx(), tl = Date.now();
-                if (liftAt.key !== wordLay.key) liftAt = { key: wordLay.key, at: [] };
+                if (liftAt.key !== wordLay.key) liftAt = { key: wordLay.key, at: [], ms: [] };
+                // how long a letter of word k rises: till the next word starts (+ overlap) when they follow closely
+                const realT = wt && flatW.length === wt.length;
+                const startOf = (k) => (realT ? wt[k] : estStart ? estStart(flatW[k].c0) : null);
+                const riseMs = (c) => {
+                    let k = 0;
+                    while (k + 1 < flatW.length && flatW[k + 1].c0 <= c) k++;
+                    if (k + 1 >= flatW.length) return LIFT_MS;                     // the line's last word
+                    const nx = startOf(k + 1);
+                    if (typeof nx !== 'number') return LIFT_MS;
+                    const we = realT && lines[i].we, end = we && typeof we[k] === 'number' ? we[k] : nx;   // (estimates have no gaps)
+                    if (nx - end > FLOW_GAP_MS) return LIFT_MS;                    // a real pause: it settles
+                    return Math.max(LIFT_MS, Math.min(FLOW_MAX_MS, nx - p + FLOW_OVERLAP_MS));
+                };
                 // a letter's rise: from the moment the light's middle passed it, eased over LIFT_MS (the singing going back: down again)
                 const upAt = (c) => {
                     if (done < c + 0.5) { liftAt.at[c] = undefined; return 0; }
-                    if (liftAt.at[c] === undefined) liftAt.at[c] = tl;
-                    const u = (tl - liftAt.at[c]) / LIFT_MS;
+                    if (liftAt.at[c] === undefined) { liftAt.at[c] = tl; liftAt.ms[c] = riseMs(c); }
+                    const u = (tl - liftAt.at[c]) / (liftAt.ms[c] || LIFT_MS);
                     if (u < 1) wordUntil = Math.max(wordUntil, tl + 120);   // (the word light's 40 frames a second, not 60: CPU)
                     return lift * smoother(Math.max(0, Math.min(1, u)));
                 };
@@ -1142,7 +1162,7 @@ mgu.run({
                     row.forEach((wd) => {
                         const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
                         // sung and fully risen: in one piece (still rising: letter by letter below)
-                        if (f >= 1 && !wd.rtl && liftAt.at[wd.c1 - 1] !== undefined && tl - liftAt.at[wd.c1 - 1] >= LIFT_MS) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
+                        if (f >= 1 && !wd.rtl && liftAt.at[wd.c1 - 1] !== undefined && tl - liftAt.at[wd.c1 - 1] >= (liftAt.ms[wd.c1 - 1] || LIFT_MS)) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
                         if (f >= 1 && wd.rtl) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
                         if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
                         if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM), lift); return; }
