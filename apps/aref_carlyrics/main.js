@@ -963,7 +963,10 @@ mgu.run({
             // Dec 20 (Aref: letters should rise as they're sung, like Apple Music; white should blend into the text): each
             // letter rises LIFT of the text size as the light passes it and stays up, over a slower edge than the light's,
             // so the word swells up in a gentle wave; the light's edge widened from 2.5 to 4 letters, smootherstep
-            const LIFT = 0.07, G_LIT = 4, G_LIFT = 5;
+            // (Dec 20 later, Aref: the lift too much and jerky: 0.07 rose with the light, so a short word jumped ~3.5 px in ~0.1 s.
+            // Now 0.04 (~2 px), and each letter eases up over LIFT_MS from when the light reaches it, whatever the word's length)
+            const LIFT = 0.04, LIFT_MS = 600, G_LIT = 4, G_LIFT = 5;
+            let liftAt = { key: null, at: [] };     // when the light reached each letter of the line being sung (Date.now ms)
             const liftPx = () => LYR.size * LIFT;
             const smoother = (t) => t * t * t * (t * (6 * t - 15) + 10);
             let wordFrac = { line: null, f: 0 };    // how far through the line being sung (0-1), for its pronunciation line
@@ -1019,7 +1022,7 @@ mgu.run({
             const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
             let wordLay = { key: null, rows: null };
             let edgeSm = { line: null, v: 0, t: 0 };
-            const EDGE_TAU = 45;
+            const EDGE_TAU = 70;   // (Dec 20: 45 still moved the light in small jerks)
             /** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (held) */
             function lineSpan(chars, gap) { const c = chars * CHAR_MS; return Math.max(Math.min(c, gap - 250), Math.min(gap * 0.75, gap - 250, c * 2.5)); }
             function holdEnd(start, letters, next) {
@@ -1104,22 +1107,33 @@ mgu.run({
                 // head unit 86 % busy; 30 looked steppy, Dec 2). Glides and crossfades keep 60 (busy)
                 if (done > 0 && done < wordLay.chars - 1) wordUntil = Math.max(wordUntil, Date.now() + 120);
                 wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
-                const lift = liftPx();
+                const lift = liftPx(), tl = Date.now();
+                if (liftAt.key !== wordLay.key) liftAt = { key: wordLay.key, at: [] };
+                // a letter's rise: from the moment the light's middle passed it, eased over LIFT_MS (the singing going back: down again)
+                const upAt = (c) => {
+                    if (done < c + 0.5) { liftAt.at[c] = undefined; return 0; }
+                    if (liftAt.at[c] === undefined) liftAt.at[c] = tl;
+                    const u = (tl - liftAt.at[c]) / LIFT_MS;
+                    if (u < 1) wordUntil = Math.max(wordUntil, tl + 120);   // (the word light's 40 frames a second, not 60: CPU)
+                    return lift * smoother(Math.max(0, Math.min(1, u)));
+                };
                 wordLay.rows.forEach((row, k) => {
                     const by = y + k * LYR.lh + Math.round(size * 0.8);
                     row.forEach((wd) => {
                         const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
-                        if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
+                        // sung and fully risen: in one piece (still rising: letter by letter below)
+                        if (f >= 1 && !wd.rtl && liftAt.at[wd.c1 - 1] !== undefined && tl - liftAt.at[wd.c1 - 1] >= LIFT_MS) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
+                        if (f >= 1 && wd.rtl) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
                         if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
                         if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM), lift); return; }
                         // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
                         // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
                         if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
                         // a soft edge G_LIT letters wide (Dec 2: one letter wide read as steps; Dec 20: 2.5 still read hard)
-                        const n = wd.cx.length, pos = f * (n + G_LIT - 1), posL = f * (n + G_LIFT - 1);
+                        const n = wd.cx.length, pos = f * (n + G_LIT - 1);
                         wd.cx.forEach(([ch, cx], j) => {
                             const e = smoother(Math.max(0, Math.min(1, (pos - j) / G_LIT)));
-                            const up = lift * smoother(Math.max(0, Math.min(1, (posL - j) / G_LIFT)));
+                            const up = upAt(wd.c0 + j);
                             cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by - up, size, WHITE, o);
                         });
                         cv.alpha(1);
