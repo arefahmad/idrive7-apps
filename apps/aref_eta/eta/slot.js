@@ -78,9 +78,13 @@ function content(kind, d, now, track, cover) {
     }
     if (kind === 'music') {
         if (!track || !track.title) return null;
-        // the progress bar moves in 5 s steps: the slot is a picture, redrawn only when it changes
-        const pos = typeof track.position === 'number' ? Math.floor(track.position / 5000) * 5000 : null;
+        // the time and bar each second (Dec 20, Aref: it moved every 5 s). The car reports the position now and then, so
+        // while playing it counts on from that report; the bar's picture sends only what changed (Slot._sendBar)
         const dur = typeof track.duration === 'number' && track.duration > 0 ? track.duration : null;
+        let pos = typeof track.position === 'number' ? track.position : null;
+        if (pos !== null && track.playing === true && track.positionAt) pos += Math.max(0, now - track.positionAt);
+        if (pos !== null && dur) pos = Math.min(pos, dur);
+        if (pos !== null) pos = Math.floor(pos / 1000) * 1000;
         return { music: { title: track.title, artist: track.artist || '', cover: cover, pos: pos, dur: dur } };
     }
     return null;
@@ -721,6 +725,35 @@ class Slot {
         } catch (e) { this.note('slot: ' + e.message); }
     }
 
+    /**
+     * The bar's picture to the cluster: whole the first time (and after a new song or look), else only the columns that
+     * changed, in runs (the time's digits, the bar's moving end: a few KB a second instead of the 67 KB picture). The
+     * client keeps the whole picture, so a reconnect still sends all of it (as the strip's _sendStrip).
+     */
+    _sendBar(px, full) {
+        const was = this.barPx;
+        this.barPx = px;
+        if (full || !was || was.length !== px.length) { this.cr.pixels(this.bar, null, px); return; }
+        const W = BAR_W, H = BAR_H, runs = [];
+        let r = null;
+        for (let x = 0; x < W; x++) {
+            let y0 = -1, y1 = -1;
+            for (let y = 0; y < H; y++) {
+                const o = (y * W + x) * 4;
+                if (px[o] !== was[o] || px[o + 1] !== was[o + 1] || px[o + 2] !== was[o + 2] || px[o + 3] !== was[o + 3]) { if (y0 < 0) y0 = y; y1 = y; }
+            }
+            if (y0 < 0) continue;
+            if (r && x - r.x1 <= 24) { r.x1 = x; r.y0 = Math.min(r.y0, y0); r.y1 = Math.max(r.y1, y1); }
+            else { r = { x0: x, x1: x, y0: y0, y1: y1 }; runs.push(r); }
+        }
+        runs.forEach((b) => {
+            const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, out = Buffer.alloc(w * h * 4);
+            for (let y = 0; y < h; y++) px.copy(out, y * w * 4, ((b.y0 + y) * W + b.x0) * 4, ((b.y0 + y) * W + b.x0 + w) * 4);
+            this.barBytes = (this.barBytes || 0) + out.length;
+            this.cr.pixels(this.bar, [{ x: b.x0, y: b.y0, w: w, h: h }], out);
+        });
+    }
+
     /** want: the bottom strip is on the cluster now; c: content() or null. */
     update(want, c) {
         if (!this.ref) return;
@@ -745,7 +778,7 @@ class Slot {
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
                 const bk = Math.floor(bm.pos / 1000) + '/' + bm.dur + '/' + JSON.stringify(this.music);
-                if (bk !== this.barKey) { this.barKey = bk; this.cr.pixels(this.bar, null, drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends })); }
+                if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends }), full); }
             }
             if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
             // the music's backdrop: uploaded once per cover (bg: { px, n } the large cover, from c.music.bg)
