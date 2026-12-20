@@ -66,6 +66,7 @@ const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and 
 // cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
 // cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
 const SWAP_HOLD_MS = 400;        // (1000 till Dec 15: the flip now starts at once, the cover turns in when it's ready)
+const NOLYR_WAIT_MS = 4000;       // lyrics still not here this long into a song (a slow or dead hotspot: each try waits up to 10 s): the cover goes to the middle
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
@@ -1244,8 +1245,17 @@ mgu.run({
                     const lyr = lyricsNow();
                     // no lyrics to show (can't reach them, none, instrumental, letters it can't draw): the cover alone in the
                     // middle, Apple Music style, no message (Dec 20, Aref). It glides there and back
-                    const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable';
-                    if ((noLyr ? 1 : 0) !== centerTo) { centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now; }
+                    // (Dec 20, Aref: the cover stayed left when no lyrics came. It only moved on a failed lookup; one still
+                    // waiting on a slow or dead connection kept the page empty. Now also: still loading after NOLYR_WAIT_MS, or
+                    // offline after the quiet moment, or synced with no lines. Lyrics that come later bring the page back.)
+                    const since = Date.now() - (cur.since || 0);
+                    const waited = lyr.state === 'loading' && (since > NOLYR_WAIT_MS || (since > LOADING_QUIET_MS && !net.online()));
+                    const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable'
+                        || (lyr.state === 'synced' && !(lyr.lines && lyr.lines.length)) || waited;
+                    if ((noLyr ? 1 : 0) !== centerTo) {
+                        centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now;
+                        log.info(noLyr ? 'no lyrics (' + lyr.state + (waited ? ', ' + Math.round(since / 100) / 10 + ' s' : '') + '): cover to the middle' : 'lyrics (' + lyr.state + '): cover back beside them');
+                    }
                     centerMix = centerFrom + (centerTo - centerFrom) * easeInOut(Math.min(1, (now - centerAt) / CENTER_MS));
                     if (centerMix !== centerTo) busy(now + 40);
                     const C = geoCenter(A), cm = centerMix;

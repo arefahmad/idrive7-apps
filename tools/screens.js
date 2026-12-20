@@ -300,6 +300,7 @@ async function carLyrics() {
     const cover = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'cover_demo.jpg'));
     stubs['./http'] = { client: () => ({ online: () => true, request: (m, host) => {
         if (host === 'itunes.apple.com') return Promise.resolve({ status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Night Drive', artistName: 'Sample Artist', artworkUrl100: 'https://is1-ssl.mzstatic.com/x/100x100bb.jpg' }] })) });
+        if (host === 'lrclib.net' && process.env.SCREENS_LRC_HANG) return new Promise(() => {});   // a dead hotspot: no answer, ever
         if (host === 'lrclib.net') return Promise.resolve({ status: 200, body: Buffer.from(JSON.stringify({ syncedLyrics: lrc })) });
         return Promise.resolve({ status: 200, body: cover });
     } }) };
@@ -307,6 +308,7 @@ async function carLyrics() {
     const h = harness('aref_carlyrics', { signals, own: { scale: 1.165, ox: 70, oy: 36, extra: 53 } });
     await h.ready();
     await h.shot('MAIN', 'lyrics.png');           // the first frame starts the lookups
+    if (process.env.SCREENS_LRC_HANG) { for (const ms of [1000, 3500, 4200, 4700, 5200]) { later = ms; await h.shot('MAIN', 'nolyr-' + ms + '.png'); } return; }
     await new Promise((r) => setTimeout(r, 400));
     await h.shot('MAIN', 'lyrics.png');           // the line lights up: a moment later
     later = 1000;
