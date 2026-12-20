@@ -154,6 +154,12 @@ function draw(c, fonts) {
             const cy = y0 + (n + 80) / 2, ry = Math.min((n + 80) / 2 + 70, cy, SH - cy), rx = Math.min(SW / 2, ry * 1.25);
             softGlow(cv, SW / 2, cy, rx, ry, 0.66);
         }
+        // BMW's look (Dec 20, Aref's photos of both widgets): a nearly square cover on a thin light frame with a soft
+        // shadow, so it stands off the backdrop. Drawn here, under the cover (the native one lies on top, z 25)
+        if (m.nativeCover || (m.cover && m.cover.px && !m.cover.lowRes)) {
+            softPatch(cv, x0, y0, x0 + n, y0 + n, 18, 0.5);
+            cv.roundRect(x0 - COVER_FRAME, y0 - COVER_FRAME, n + 2 * COVER_FRAME, n + 2 * COVER_FRAME, COVER_R + COVER_FRAME, [205, 205, 210, 150]);
+        }
         if (m.nativeCover) {
             // the cluster tool draws the cover itself from the car's file (Slot.showCarCover): its own layer here
         } else if (m.cover && m.cover.lowRes) {
@@ -161,7 +167,7 @@ function draw(c, fonts) {
             // blurry" cover); the cluster's own sharp one comes into this place a moment later
         } else if (m.cover && m.cover.px) {
             // the cover, scaled into n x n with rounded corners (nearest from the square it came as)
-            const src = m.cover.px, sn = m.cover.n, r = 14;
+            const src = m.cover.px, sn = m.cover.n, r = COVER_R;
             for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
                 const dx = Math.min(x, n - 1 - x), dy = Math.min(y, n - 1 - y);
                 if (dx < r && dy < r && Math.hypot(r - dx - 0.5, r - dy - 0.5) > r) continue;
@@ -186,6 +192,7 @@ function draw(c, fonts) {
  * The progress bar and time left, a small picture of its own (BAR_W x BAR_H): it changes every second, the cover and
  * names only once a song, so the big picture isn't sent to the cluster each second (Nov 19: ~10 MB a minute).
  */
+const COVER_R = 3, COVER_FRAME = 2;                 // the cover's corners (14 till Dec 20) and its light frame (px of the picture)
 const BAR_W = 380, BAR_H = 44, BAR_Y = 30;           // the bar's line inside its picture (room above for the time)
 function barTop(n) { return 106 - Math.round((n - 140) / 2) + n + 92 + 9 - BAR_Y; }
 /**
@@ -650,7 +657,7 @@ class Slot {
                 sampling: 'bilinear', fps: 2, visible: false });
             this.coverN = n; this.coverShown = false;
         }
-        if (!this.cr.jpeg(this.coverRef, file, { crop: this.look.crop || 1, radius: 14 })) return false;
+        if (!this.cr.jpeg(this.coverRef, file, { crop: this.look.crop || 1, radius: COVER_R })) return false;
         this.nativeFor = title; this.key = null;
         const bgNative = this._nativeBg(title, file);
         this.note('slot: cover' + (bgNative ? ' and backdrop' : '') + ' from the car file natively (' + require('path').basename(file) + ')');
