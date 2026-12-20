@@ -43,6 +43,7 @@ const MISSING_MS = 600000;    // no match found: asked again after 10 min (a ski
 // Files the homelab copies in belong to another user and don't count. Our own covers (iTunes, the car's, decoded
 // pixels) stay under OWN_MAX together, the oldest let go first.
 const OWN_MAX = 5e6;
+const SAME_ARTIST_MS = 12000;      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -424,6 +425,22 @@ class Artwork {
         return v;
     }
 
+    /**
+     * Whether the car's picture the last song took may be this one's too: the same album (the car keeps one file per
+     * album), or the same artist taken moments ago (Dec 20, ETA Bar offline: the title flipped between the HMI's and
+     * CarPlay's names for one song, "@ my worst" / "Please Don't Go" by Joel Adams, each flip a new song; the file the
+     * other name took was refused for 2.5 minutes and the widget had no cover). Only once the car has written nothing
+     * newer in the ~2.4 s it gets (late): a new song with its own picture always gets that.
+     */
+    _sameSource(track, late) {
+        const L = this.lastCar;
+        if (!L) return false;
+        const artist = norm(String(track.artist || '').split(/,|&/)[0]);
+        if (!artist || artist !== L.artist) return false;
+        // (the same artist only on the last try: a new picture the car writes within the ~2.4 s always wins)
+        return (!!track.album && norm(track.album) === L.album) || (!!late && Date.now() - (L.at || 0) < SAME_ARTIST_MS);
+    }
+
     /** The car's own cover file for track (track.cover), or null: tried for up to ~2.4 s while the car writes it. */
     async _fromCar(track, f) {
         const fs = require('fs'), t0 = Date.now();
@@ -464,8 +481,7 @@ class Artwork {
                     } catch (e) { /* unreadable */ }
                     // the same album as the last song the car's picture showed: the car keeps the file (Dec 6: these
                     // waited 2.4 s, then went to iTunes, and offline never got a cover)
-                    const same = this.lastCar && this.lastCar.file === file && this.lastCar.mtime === st.mtime.getTime() && track.album &&
-                        norm(track.album) === this.lastCar.album && norm(String(track.artist || '').split(/,|&/)[0]) === this.lastCar.artist;
+                    const same = this.lastCar && this.lastCar.file === file && this.lastCar.mtime === st.mtime.getTime() && this._sameSource(track, i === 23);
                     if (newer) { file = newer.f; st = fs.statSync(file); }
                     else if (!same) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
                     else if (i === 0) this.log.info('artwork: the same album as the last song: its picture');
@@ -473,12 +489,11 @@ class Artwork {
                 // the picture another song already took (the same file, not rewritten since) isn't this one's, unless
                 // it's the same album (the car keeps one file for an album)
                 const k0 = Artwork.key(track), mt = st.mtime.getTime();
-                if (this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt &&
-                    !(track.album && norm(track.album) === this.lastCar.album && norm(String(track.artist || '').split(/,|&/)[0]) === this.lastCar.artist)) {
+                if (this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt && !this._sameSource(track, i === 23)) {
                     if (i === 23) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
                     throw Object.assign(new Error('stale'), { code: 'STALE' });
                 }
-                this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]) };
+                this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]), at: Date.now() };
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
                 let native = false;
                 if (this.opts.onCarFile) { try { native = this.opts.onCarFile(track, file) === true; } catch (e) { /* the decode below */ } }

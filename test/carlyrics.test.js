@@ -285,6 +285,28 @@ test('artwork: the car\'s own cover replaces an iTunes one when it shows up late
     assert.strictEqual(e2.src, 'car'); assert.ok(e2.ver > e1.ver);
 });
 
+test('artwork: offline, a title that flips between two names for one song still gets the car\'s picture', async () => {
+    // Dec 20, ETA Bar offline: "@ my worst" (HMI) / "Please Don't Go" (CarPlay), both Joel Adams, each flip a new song;
+    // the file the other name took was refused for minutes: no cover. Another artist's song still never takes it.
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_9.jpg';
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    fs.writeFileSync(file, jpg);
+    const A = { title: 'Please Don\'t Go', artist: 'Joel Adams', album: 'Please Don\'t Go - Single', cover: file };
+    a.get(A); await wait(400);
+    assert.strictEqual(a.get(A).src, 'car', 'the first name gets the car\'s picture');
+    const B = { title: '@ my worst', artist: 'Joel Adams', album: 'misery lake - EP', cover: file };   // (the file not rewritten)
+    a.get(B); await wait(200);
+    assert.notStrictEqual((a.get(B) || {}).src, 'car', 'not taken at once: the car may still write a new picture');
+    await wait(3000);
+    assert.strictEqual(a.get(B).src, 'car', 'the same artist moments later: the car\'s picture, once nothing newer came');
+    const C = { title: 'Other Song', artist: 'Someone Else', album: 'Elsewhere', cover: file };
+    a.get(C); await wait(3200);
+    assert.notStrictEqual((a.get(C) || {}).src, 'car', 'another artist never takes the last song\'s picture');
+});
+
 test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
     // Dec 10, Aref: after a couple of skips ETA Bar's music widget showed no covers until the app restarted
     const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
