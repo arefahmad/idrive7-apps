@@ -250,7 +250,7 @@ mgu.run({
                     // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
                     if (np.onChange) np.onChange(() => { if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
                     const net = http.client(ctx.dataDir);
-                    artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers'),
+                    artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 300, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers',
                         // (Dec 15) while the cluster draws the cover and backdrop itself, the decode here is only for the HUD
                         // card's 50 px cover: block averages are plenty (a full decode was 0.4-0.9 s a song on the hub)
                         // (only for the song the cluster shows natively now, Dec 15: a song drawn by us, its cover from the pack
