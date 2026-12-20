@@ -307,6 +307,45 @@ test('artwork: offline, a title that flips between two names for one song still 
     assert.notStrictEqual((a.get(C) || {}).src, 'car', 'another artist never takes the last song\'s picture');
 });
 
+test('artwork: the two apps share covers: whoever gets the picture first, the other takes it at once', async () => {
+    // Dec 20, Aref: Car Lyrics and ETA Bar's widget showed a song's cover at different times, either one first
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const shared = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aref_covers-'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_4.jpg';
+    const offline = () => Promise.reject(new Error('offline'));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const quiet = { info() {}, warn() {} };
+    const lyr = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const eta = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    // Car Lyrics reads the car's file for the song; ETA Bar's view of the car's folder has nothing for it (its file
+    // already taken, a name that doesn't exist yet: the cases where it waited or gave up)
+    fs.writeFileSync(file, jpg);
+    const S = { title: 'Night Drive', artist: 'Sample Artist', album: 'Demo Tapes', cover: file };
+    lyr.get(S); await wait(400);
+    assert.strictEqual(lyr.get(S).src, 'car', 'the first app has the car\'s picture');
+    const old = (Date.now() - 60000) / 1000; fs.utimesSync(file, old, old);      // (to the other app: an old file, the last song's)
+    const S2 = Object.assign({}, S, { album: 'Demo Tapes (Deluxe)', cover: '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_99.jpg' });
+    const t0 = Date.now();
+    eta.get(S2); let e;
+    for (let k = 0; k < 30 && !(e && e.state === 'ready'); k++) { await wait(50); e = eta.get(S2); }
+    assert.strictEqual(e && e.src, 'car', 'the other app takes it from the shared folder');
+    assert.ok(Date.now() - t0 < 1000, 'at once, not after the ~2.4 s wait (' + (Date.now() - t0) + ' ms)');
+    // iTunes: one app online finds it, the other (offline) takes that picture
+    const online = (m, host) => Promise.resolve(host === 'itunes.apple.com'
+        ? { status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Morning Light', artistName: 'Sample Artist', collectionName: 'Demo', artworkUrl100: 'https://x/100x100bb.jpg' }] })) }
+        : { status: 200, body: jpg });
+    const on = new ART.Artwork(online, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const off = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const M = { title: 'Morning Light', artist: 'Sample Artist', album: 'Demo' };
+    on.get(M); await wait(400);
+    assert.strictEqual(on.get(M).src, 'itunes');
+    off.get(M); await wait(400);
+    assert.strictEqual((off.get(M) || {}).state, 'ready', 'offline, the other app\'s iTunes picture');
+    const names = fs.readdirSync(shared);
+    assert.ok(names.every((n) => /^[0-9a-f]{16}(\.car)?\.jpg$/.test(n)), 'only finished copies in the shared folder: ' + names.join(' '));
+});
+
 test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
     // Dec 10, Aref: after a couple of skips ETA Bar's music widget showed no covers until the app restarted
     const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
