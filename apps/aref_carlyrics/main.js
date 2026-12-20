@@ -73,9 +73,9 @@ const WORD_MS = 1000 / 40;        // a word lighting (and nothing faster moving)
 const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
 const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment); its words don't:
                                   // they light on the song's own time (Dec 8, Aref: the first word lit before it was sung)
-const GLIDE_MS = 620;             // the lyrics glide to the next line over this long
+const GLIDE_MS = 760;             // the lyrics glide to the next line over this long (a spring: starts soft, settles slow; Dec 20)
 const STAGGER_MS = 45;            // ... each line below a little after the one above (Apple Music's ripple)
-const FADE_MS = 320;              // a line brightens (and the last one fades) over this long
+const FADE_MS = 520;              // a line brightens (and the last one fades) over this long, eased both ends (Dec 20: 320 linear-ish read as abrupt)
 const NUDGE = 0.3;                // share of a big gap to a new time from the car that the clock takes (over SLEW_MS)
 // the car's time comes in ~0.45 s steps (Dec 2: elapsed 9473 / 9925 / 10372 / 10826): a smaller gap is that rounding,
 // not drift, so the clock takes only a little of it, and every correction is spread over SLEW_MS (an instant nudge
@@ -110,6 +110,12 @@ const stripId = (b, i) => 200 + b * 20 + i;
 const FLIP_SENSE = -1;
 const slotOf = (a) => (a && a.slotK !== undefined ? a.slotK : 0);
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
+// a critically damped spring (Apple Music's lyric scroll): no jolt at the start (speed 0, unlike easeOut's fastest-first),
+// a long soft settle, exactly 1 at e = 1
+const SPRING_K = 6.6, SPRING_END = 1 - (1 + SPRING_K) * Math.exp(-SPRING_K);
+const spring = (e) => { e = Math.max(0, Math.min(1, e)); const k = SPRING_K * e; return (1 - (1 + k) * Math.exp(-k)) / SPRING_END; };
+// a smooth fade, gentle at both ends (sine): brightening and dimming lines (Dec 20, Aref: fades too linear, too fast)
+const easeSine = (e) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, e)));
 const mmss = (ms) => { const s2 = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s2 / 60) + ':' + (s2 % 60 < 10 ? '0' : '') + (s2 % 60); };
 
 /** Cut s to fit width w at size (an ellipsis when cut). */
@@ -920,7 +926,7 @@ mgu.run({
                     busy(now + GLIDE_MS + 6 * STAGGER_MS);
                 }
                 const top = Q.top || Q.A.y, bottom = Q.bottom || Q.A.bottom, anchor = top + Math.round((bottom - top) * (Q.glass ? 0.22 : 0.3));
-                const fadeIn = easeOut((now - (glide.fat || glide.at)) / FADE_MS);
+                const fadeIn = easeSine((now - (glide.fat || glide.at)) / FADE_MS);
                 cv.clip(Q.LX - 20, top, W - (Q.LX - 20), bottom - top);
                 sweepClip = [Q.LX - 20, top, W - (Q.LX - 20), bottom - top];
                 const first = Math.max(0, i - 3);
@@ -939,7 +945,9 @@ mgu.run({
                     if (!b.rows.length) { dots(cv, Q.LX, y, j === i ? 1 : a, lines, j, p); continue; }
                     drawSubs(cv, b, Q.LX, y, a, blur);
                     if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p - LEAD_MS, Q.LX, y, a, [Q.LX - 20, top, W - (Q.LX - 20), bottom - top]); continue; }
-                    b.rows.forEach((row, k) => soft(cv, row, Q.LX, y + k * LYR.lh + Math.round(LYR.size * 0.8), LYR.size, a, blur));
+                    // the line just sung keeps its words' lift and settles back down as it fades (no 3 px drop)
+                    const down = j === glide.prev && glide.prev >= 0 && settings.get('word_highlight') !== false ? Math.round(liftPx() * (1 - fadeIn)) : 0;
+                    b.rows.forEach((row, k) => soft(cv, row, Q.LX, y + k * LYR.lh + Math.round(LYR.size * 0.8) - down, LYR.size, a, blur));
                 }
                 cv.noclip();
             }
@@ -951,6 +959,12 @@ mgu.run({
             // Apple Music's word light, from a frame-by-frame look at its lyrics (Nov 30): the unsung letters at about half
             // white, the sung ones full white, and between them a smooth gradient about a letter wide, no steps
             const WORD_DIM = 0.5, CHAR_MS = 75, LINE_MIN_MS = 500, FEATHER = 20;
+            // Dec 20 (Aref: letters should rise as they're sung, like Apple Music; white should blend into the text): each
+            // letter rises LIFT of the text size as the light passes it and stays up, over a slower edge than the light's,
+            // so the word swells up in a gentle wave; the light's edge widened from 2.5 to 4 letters, smootherstep
+            const LIFT = 0.07, G_LIT = 4, G_LIFT = 5;
+            const liftPx = () => LYR.size * LIFT;
+            const smoother = (t) => t * t * t * (t * (6 * t - 15) + 10);
             let wordFrac = { line: null, f: 0 };    // how far through the line being sung (0-1), for its pronunciation line
             let sweepClip = null;                    // the lyrics' clip (drawSynced), put back after each sweep slice
             /**
@@ -964,7 +978,7 @@ mgu.run({
              * word) drawn one by one in the order they're read, right to left (Dec 6, Aref: Arabic only lit when done).
              */
             const letterPos = new Map();
-            function letters(cv, str, x, by, size, o, f, base, lit) {
+            function letters(cv, str, x, by, size, o, f, base, lit, lift) {
                 const key = size + '|' + str;
                 let L = letterPos.get(key);
                 if (!L) {
@@ -974,11 +988,12 @@ mgu.run({
                     if (letterPos.size > 400) letterPos.clear();
                     letterPos.set(key, L);
                 }
-                const n = L.ch.length, G = 2.5, pos = f * (n + G - 1);
+                const n = L.ch.length, pos = f * (n + G_LIT - 1), posL = f * (n + G_LIFT - 1);
                 L.ch.forEach(([ch, cx], j) => {
                     const r = L.rtl ? n - 1 - j : j;                       // its place in reading order
-                    const t = Math.max(0, Math.min(1, (pos - r) / G)), e = t * t * (3 - 2 * t);
-                    cv.alpha(base + lit * e); cv.text(ch, x + cx, by, size, WHITE, o);
+                    const e = smoother(Math.max(0, Math.min(1, (pos - r) / G_LIT)));
+                    const up = lift ? lift * smoother(Math.max(0, Math.min(1, (posL - r) / G_LIFT))) : 0;
+                    cv.alpha(base + lit * e); cv.text(ch, x + cx, by - up, size, WHITE, o);
                 });
                 cv.alpha(1);
             }
@@ -1088,21 +1103,23 @@ mgu.run({
                 // head unit 86 % busy; 30 looked steppy, Dec 2). Glides and crossfades keep 60 (busy)
                 if (done > 0 && done < wordLay.chars - 1) wordUntil = Math.max(wordUntil, Date.now() + 120);
                 wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
+                const lift = liftPx();
                 wordLay.rows.forEach((row, k) => {
                     const by = y + k * LYR.lh + Math.round(size * 0.8);
                     row.forEach((wd) => {
                         const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
-                        if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
+                        if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by - lift, size, WHITE, o); cv.alpha(1); return; }
                         if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
-                        if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM)); return; }
+                        if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM), lift); return; }
                         // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
                         // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
                         if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
-                        // a soft edge about 2.5 letters wide (Dec 2: one letter wide read as steps)
-                        const n = wd.cx.length, G = 2.5, pos = f * (n + G - 1);
+                        // a soft edge G_LIT letters wide (Dec 2: one letter wide read as steps; Dec 20: 2.5 still read hard)
+                        const n = wd.cx.length, pos = f * (n + G_LIT - 1), posL = f * (n + G_LIFT - 1);
                         wd.cx.forEach(([ch, cx], j) => {
-                            const lit = Math.max(0, Math.min(1, (pos - j) / G)), e = lit * lit * (3 - 2 * lit);
-                            cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by, size, WHITE, o);
+                            const e = smoother(Math.max(0, Math.min(1, (pos - j) / G_LIT)));
+                            const up = lift * smoother(Math.max(0, Math.min(1, (posL - j) / G_LIFT)));
+                            cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by - up, size, WHITE, o);
                         });
                         cv.alpha(1);
                     });
@@ -1125,7 +1142,7 @@ mgu.run({
             }
             /** The scroll (px) of a line `lag` lines below the one being sung: each starts its glide a little later. */
             function scrollOf(g, lag, now) {
-                return g.from + (g.to - g.from) * easeOut((now - g.at - Math.min(lag, 6) * STAGGER_MS) / GLIDE_MS);
+                return g.from + (g.to - g.from) * spring((now - g.at - Math.min(lag, 6) * STAGGER_MS) / GLIDE_MS);
             }
             /** An instrumental break: three dots that fill up as the next line comes closer. */
             function dots(cv, x, y, a, lines, j, p) {
