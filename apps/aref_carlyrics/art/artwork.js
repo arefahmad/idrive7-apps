@@ -43,7 +43,12 @@ const MISSING_MS = 600000;    // no match found: asked again after 10 min (a ski
 // Files the homelab copies in belong to another user and don't count. Our own covers (iTunes, the car's, decoded
 // pixels) stay under OWN_MAX together, the oldest let go first.
 const OWN_MAX = 5e6;
-const SAME_ARTIST_MS = 12000;      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
+const SAME_ARTIST_MS = 12000;
+// covers both apps share (Dec 20, Aref: Car Lyrics and ETA Bar's widget showed a song's cover at different times, either
+// one first): /tmp (RAM, emptied on a restart, outside the apps' disk quota; each app's own folder is closed to the
+// other). Whoever gets this song's picture first (the car's file, or iTunes) puts a copy there under its title and
+// artist; the other takes it from there at once. At most SHARED_MAX files each.
+const SHARED_MAX = 40;      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -370,6 +375,48 @@ class Artwork {
         while (this.cache.size > this.opts.cache) this.cache.delete(this.cache.keys().next().value);
     }
 
+    /** The shared copy of track's picture: <hash>.car.jpg (the car's own) or <hash>.jpg (iTunes); null without opts.shared. */
+    _sharedFile(track, car) {
+        if (!this.opts.shared || !track || !track.title) return null;
+        const h = require('crypto').createHash('sha1').update('s1|' + norm(track.title) + '|' + norm(String(track.artist || '').split(/,|&/)[0])).digest('hex').slice(0, 16);
+        return require('path').join(this.opts.shared, h + (car ? '.car.jpg' : '.jpg'));
+    }
+    _sharedCar(track) { const f = this._sharedFile(track, true); try { return f && require('fs').statSync(f).size > 100 ? f : null; } catch (e) { return null; } }
+    _shareDir() {
+        if (this._sharedOk) return true;
+        const fs = require('fs');
+        // world-writable with the sticky bit, as /tmp: both apps (other users) write; each removes only its own
+        try { fs.mkdirSync(this.opts.shared, { recursive: true }); } catch (e) { /* there */ }
+        try { fs.chmodSync(this.opts.shared, 0o1777); } catch (e) { /* the other app made it */ }
+        // once: copies left half-written by an app that stopped mid-copy (a small folder: at most ~80 files)
+        fs.readdir(this.opts.shared, (e, names) => (names || []).filter((n) => n.endsWith('.tmp')).forEach((n) => {
+            const f = require('path').join(this.opts.shared, n);
+            fs.stat(f, (e2, st) => { if (!e2 && Date.now() - st.mtimeMs > 60000) fs.unlink(f, () => {}); });
+        }));
+        this._sharedOk = true;
+        return true;
+    }
+    /** A copy of the car's file for the other app (async; written beside and renamed, so it's never read half done). */
+    _shareCopy(track, file) {
+        const out = this._sharedFile(track, true);
+        if (!out || !this._shareDir()) return;
+        const fs = require('fs'), tmp = out + '.' + process.pid + '.tmp';
+        fs.copyFile(file, tmp, (e) => { if (e) return; fs.chmod(tmp, 0o644, () => fs.rename(tmp, out, () => this._shareTrim(out))); });
+    }
+    _shareOut(track, buf, car) {
+        const out = this._sharedFile(track, car);
+        if (!out || !buf || !this._shareDir()) return;
+        const fs = require('fs'), tmp = out + '.' + process.pid + '.tmp';
+        fs.writeFile(tmp, buf, { mode: 0o644 }, (e) => { if (!e) fs.rename(tmp, out, () => this._shareTrim(out)); });
+    }
+    /** Our own shared copies, newest SHARED_MAX kept (the list in memory: the folder is never listed). */
+    _shareTrim(out) {
+        const L = this._shared || (this._shared = []), i = L.indexOf(out);
+        if (i >= 0) L.splice(i, 1);
+        L.push(out);
+        while (L.length > SHARED_MAX) require('fs').unlink(L.shift(), () => {});
+    }
+
     _file(k) { return this.opts.dir ? require('path').join(this.opts.dir, require('crypto').createHash('sha1').update('v2|' + k).digest('hex').slice(0, 16) + '.jpg') : null; }
 
     async _load(track, ahead) {
@@ -393,6 +440,17 @@ class Artwork {
         // the homelab's pack keeps covers by title and artist only (no album): that file too
         if (f && !fs.existsSync(f) && fAlt && fs.existsSync(fAlt)) { try { const buf = fs.readFileSync(fAlt); const cur = this.cache.get(Artwork.key(track)); const v = (await this._both(track, buf, f, 'disk', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'disk'), await this._decode(buf, { f: f, reuse: this._soft(track) })); v.src = 'disk'; this.log.info('artwork: from the pack in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* unreadable */ } }
         if (f) { try { const buf = fs.readFileSync(f); const cur = this.cache.get(Artwork.key(track)); const v = (await this._both(track, buf, f, 'disk', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'disk'), await this._decode(buf, { f: f, reuse: this._soft(track) })); v.src = 'disk'; v.fromCar = fs.existsSync(f + '.car'); v.albumMatch = fs.existsSync(f + '.album'); this.log.info('artwork: from disk in ' + (Date.now() - t0) + ' ms'); return v; } catch (e) { /* not cached */ } }
+        // the other app found it on iTunes already (shared): that picture, no search
+        const shIt = ahead ? null : this._sharedFile(track, false);
+        if (shIt && fs.existsSync(shIt)) {
+            try {
+                const buf = fs.readFileSync(shIt), cur = this.cache.get(Artwork.key(track));
+                const v = (await this._both(track, buf, f, 'itunes', !(cur && cur.state === 'ready'))) || (await this._quick(track, buf, 'itunes'), await this._decode(buf, { f: f, reuse: this._soft(track) }));
+                v.src = 'itunes'; if (f) this._save(f, buf, false);
+                this.log.info('artwork: iTunes\' picture from the other app (shared) in ' + (Date.now() - t0) + ' ms');
+                return v;
+            } catch (e) { /* a half-written or unreadable copy: search */ }
+        }
         const term = [LyricsLib.baseTitle(track.title), String(track.artist || '').split(/,|&/)[0]].join(' ');
         const q = querystring.stringify({ term: term, media: 'music', entity: 'song', limit: 10 });
         const r = await this.request('GET', 'itunes.apple.com', '/search?' + q, { Accept: 'application/json' });
@@ -421,6 +479,7 @@ class Artwork {
         const exact = (x) => (LyricsLib.foldAscii || LyricsLib.fold)(String(x || '')).toLowerCase().replace(/\s+/g, ' ').trim();
         v.albumMatch = !!(track.album && best && exact(best.collectionName) === exact(track.album));
         if (f) this._save(f, img.body, false, v.albumMatch);
+        this._shareOut(track, img.body, false);
         this.log.info('artwork: ready in ' + (Date.now() - t0) + ' ms (search ' + (t1 - t0) + ', image ' + (t2 - t1) + ', decode ' + (Date.now() - t2) + ')');
         return v;
     }
@@ -448,7 +507,7 @@ class Artwork {
         // the newest picture its media service wrote in its folder since this song started (below), so covers come
         // from the car offline too, as BMW's own widget shows them
         const named = !!(track.cover && /^\/tmp\/mediaramdisk/.test(track.cover) && /\.(jpe?g)$/i.test(track.cover));
-        if (!named && !fs.existsSync(CAR_DIR)) return null;
+        if (!named && !fs.existsSync(CAR_DIR) && !this._sharedCar(track)) return null;
         track = named ? track : Object.assign({}, track, { cover: CAR_DIR + '__current__.jpg' });
         // the car reuses a few file names (cover_..._3.jpg): right after a skip the name can still hold the last song's
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
@@ -462,7 +521,10 @@ class Artwork {
         for (let i = 0; i < 24; i++) {
             try {
                 let file = track.cover, st = null;
-                try { st = fs.statSync(file); } catch (e) {
+                // the other app already has this song's picture from the car (the shared folder): that, no waiting
+                const viaShared = this._sharedCar(track);
+                if (viaShared) { file = viaShared; st = fs.statSync(file); if (i === 0) this.log.info('artwork: the car\'s picture from the other app (shared)'); }
+                else try { st = fs.statSync(file); } catch (e) {
                     // the name in the metadata doesn't exist (often: the car writes the picture under another number):
                     // the newest picture in the same folder written since the song changed
                     const dir = require('path').dirname(file);
@@ -471,7 +533,7 @@ class Artwork {
                     if (!pick) throw e;
                     file = pick.f; st = fs.statSync(file);
                 }
-                if (!fresh(st.mtime.getTime())) {
+                if (!viaShared && !fresh(st.mtime.getTime())) {
                     // a newer picture in the folder than the named one (the car moved on to another number): that one
                     const dir = require('path').dirname(file);
                     let newer = null;
@@ -489,11 +551,11 @@ class Artwork {
                 // the picture another song already took (the same file, not rewritten since) isn't this one's, unless
                 // it's the same album (the car keeps one file for an album)
                 const k0 = Artwork.key(track), mt = st.mtime.getTime();
-                if (this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt && !this._sameSource(track, i === 23)) {
+                if (!viaShared && this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt && !this._sameSource(track, i === 23)) {
                     if (i === 23) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
                     throw Object.assign(new Error('stale'), { code: 'STALE' });
                 }
-                this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]), at: Date.now() };
+                if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]), at: Date.now() }; this._shareCopy(track, file); }
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
                 let native = false;
                 if (this.opts.onCarFile) { try { native = this.opts.onCarFile(track, file) === true; } catch (e) { /* the decode below */ } }
