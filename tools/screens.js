@@ -312,6 +312,8 @@ async function carLyrics() {
     later = 1000;
     await h.shot('MAIN', 'lyrics.png');
     if (process.env.BENCH) await bench(h, 'MAIN', 'carlyrics');
+    // the word light and lift through a line, frame by frame (SCREENS_WORDSEQ=n frames, 80 ms apart)
+    for (let k = 0; k < Number(process.env.SCREENS_WORDSEQ || 0); k++) { later += 80; await h.shot('MAIN', 'lyrics-word-' + String(k).padStart(2, '0') + '.png'); }
     if (process.env.HEAPSNAP) { if (global.gc) global.gc(); require('v8').writeHeapSnapshot(process.env.HEAPSNAP); console.log('heap snapshot ' + process.env.HEAPSNAP); }
     // the other layouts and looks (Settings): big cover beside the lyrics, glass and classic; bigger lyrics
     later = 1000;
