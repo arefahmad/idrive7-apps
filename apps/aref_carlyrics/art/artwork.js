@@ -527,6 +527,7 @@ class Artwork {
         try {
             const fs = require('fs'), mark = (ext, on) => { if (on) fs.writeFileSync(f + ext, ''); else try { fs.unlinkSync(f + ext); } catch (e) { /* none */ } };
             fs.writeFileSync(f, buf);
+            this._noteOwn(f, buf.length);
             // (Dec 18) the car's own picture, or iTunes' for this exact album: marked, so a later play of this song,
             // read back from the disk, can still trust it (opts.trustReady)
             mark('.car', !!fromCar); mark('.album', !!albumMatch);
@@ -552,31 +553,39 @@ class Artwork {
      * Our own files in the covers folder kept under OWN_MAX (the app's disk quota; see OWN_MAX), newest kept; the
      * homelab's files (another owner) are never touched. Old uncompressed .rgba files (0.16.x) always go.
      */
+    /**
+     * Our own files in the covers folder: a list kept beside them (.own.json: name, bytes, when), so trimming never
+     * lists or stats the folder (Dec 20: the homelab pack fills it with thousands of files; the once-a-minute scan
+     * froze the app 4.5-4.9 s on the car, and it took the pack's files for ours, as they're the app's user's, and
+     * deleted them past 5 MB). Files from before the list aren't ours to count: they stay.
+     */
+    _ownList() {
+        if (this._own) return this._own;
+        try { this._own = JSON.parse(require('fs').readFileSync(require('path').join(this.opts.dir, '.own.json'), 'utf8')); } catch (e) { this._own = []; }
+        if (!Array.isArray(this._own)) this._own = [];
+        return this._own;
+    }
+    _noteOwn(f, bytes) {
+        if (!this.opts.dir) return;
+        const L = this._ownList(), n = require('path').basename(f), i = L.findIndex((x) => x.n === n);
+        if (i >= 0) L.splice(i, 1);
+        L.push({ n: n, b: bytes, t: Date.now() });
+        this._ownDirty = true;
+    }
     _trim() {
-        // at most once a minute (Dec 9: each song's save listed and statted the whole folder)
+        // at most once a minute, and never the folder: only our own list, the deletes and the list's write in the background
         if (!this.opts.dir || this._trimming || Date.now() - (this._trimAt || 0) < 60000) return;
         this._trimAt = Date.now();
-        this._trimming = true;
-        const fs = require('fs'), path = require('path'), me = process.getuid ? process.getuid() : -1, max = this.opts.ownMax || OWN_MAX;
-        setImmediate(() => {
-            try {
-                const own = [];
-                fs.readdirSync(this.opts.dir).forEach((n) => {
-                    const p = path.join(this.opts.dir, n);
-                    try {
-                        const st = fs.statSync(p);
-                        if (st.uid !== me) return;
-                        if (/\.rgba$/.test(n)) { fs.unlinkSync(p); return; }
-                        own.push({ p: p, t: st.mtimeMs, b: st.size });
-                    } catch (e) { /* gone */ }
-                });
-                own.sort((a, b) => b.t - a.t);
-                let sum = 0, freed = 0;
-                own.forEach((x) => { sum += x.b; if (sum > max) { try { fs.unlinkSync(x.p); freed += x.b; } catch (e) { /* next time */ } } });
-                if (freed) this.log.info('artwork: let go of ' + Math.round(freed / 1024) + ' KB of old covers (own files kept under ' + Math.round(max / 1e6) + ' MB)');
-            } catch (e) { /* next time */ }
-            this._trimming = false;
-        });
+        const fs = require('fs'), path = require('path'), max = this.opts.ownMax || OWN_MAX, L = this._ownList();
+        let sum = 0, cut = -1;
+        for (let i = L.length - 1; i >= 0; i--) { sum += L[i].b || 0; if (sum > max) { cut = i; break; } }
+        const gone = cut >= 0 ? L.splice(0, cut + 1) : [];
+        if (!gone.length && !this._ownDirty) return;
+        this._trimming = true; this._ownDirty = false;
+        let freed = 0;
+        gone.forEach((x) => { freed += x.b || 0; fs.unlink(path.join(this.opts.dir, x.n), () => {}); });
+        fs.writeFile(path.join(this.opts.dir, '.own.json'), JSON.stringify(L), () => { this._trimming = false; });
+        if (freed) this.log.info('artwork: let go of ' + Math.round(freed / 1024) + ' KB of old covers (own files kept under ' + Math.round(max / 1e6) + ' MB)');
     }
 
     /** The entry made from JPEG bytes (also for tests); f: the song's cover file, to keep the decoded pixels beside. */
@@ -763,7 +772,7 @@ class Artwork {
         const fs = require('fs'), out = f.replace(/\.jpg$/, '.' + this.opts.px + '.rgba.z');
         require('zlib').deflate(Buffer.from(px.buffer, px.byteOffset, px.length), { level: 1 }, (e, z) => {
             if (e) return;
-            fs.writeFile(out, z, () => this._trim());
+            fs.writeFile(out, z, () => { this._noteOwn(out, z.length); this._trim(); });
         });
     }
 
