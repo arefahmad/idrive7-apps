@@ -60,8 +60,12 @@ const IFACES = [
 const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44, artB: 48 }, { art: 61, bg: 62, bg2: 63, blob: 64, artB: 68 }, { art: 81, bg: 82, bg2: 83, blob: 84, artB: 88 }];
 const SETS = [0, 1, 2];
 const ids = (a) => (a && a.ids) || SLOTS[0];
-const ART_FADE_MS = 320;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
-const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
+const ART_FADE_MS = 420;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
+const LYR_IN_MS = ART_FADE_MS;    // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
+// a song change as one move (Dec 20, Aref: lyrics, cover and blurred background changed at different times): the last
+// lyrics fade out over SWAP_OUT_MS; then, once the cover and lyrics are both ready (at least REVEAL_MIN_MS in, as the
+// turning cover shows its new face; at most REVEAL_MAX_MS), the background and lyrics fade in together over ART_FADE_MS
+const SWAP_OUT_MS = 260, REVEAL_MIN_MS = 260, REVEAL_MAX_MS = 1500;
 // a skip: the last song stays on screen as it was until the new cover is ready, up to this long, then the title, lyrics,
 // cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
 // cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
@@ -408,6 +412,17 @@ mgu.run({
             let back = { a: null, P: null, key: '' }, backPrev = null, backAt = 0;
             let busyUntil = 0, lastDrawAt = 0, wordUntil = 0;
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
+            let swap = { key: null, at: 0, rev: 0, old: null };   // the song change: when, when it was revealed, the last song's lyrics
+            let lastSynced = null;                  // the synced lyrics last drawn: { key, lines, p } (to fade out on a change)
+            // the song's name on screen: changes at the reveal, crossfading with the background (not at the first event)
+            let songShown = null, songPrev = null, songAt = 0;
+            /** fn(t) draws a name (t: { title, artist, album }); during the crossfade the last one fades out under the new. */
+            function withSong(cv, now, fn) {
+                const t = songShown || cur, f = songPrev ? easeInOut((now - songAt) / ART_FADE_MS) : 1;
+                if (f >= 1 || !songPrev) { songPrev = null; fn(t); return; }
+                const base = cv.fade();
+                cv.fade(base * (1 - f)); fn(songPrev); cv.fade(base * f); fn(t); cv.fade(base);
+            }
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
             let flipEnd = 0;       // when the running flip lands (artwork.js waits till then for its slow work)
@@ -532,14 +547,16 @@ mgu.run({
             function glassChrome(cv, Q, a, P, now) {
                 const A = Q.A, B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
                 // the capsule: cover, title, artist
-                const s = 76, cx = A.x + 24, cy = A.y + 18, tw = Math.min(620, Math.max(cv.textWidth(LyricsLib.fold(cur.title), 28, B), cv.textWidth(LyricsLib.fold(cur.artist || ''), 22, M)));
+                const sn = songShown || cur, s = 76, cx = A.x + 24, cy = A.y + 18, tw = Math.min(620, Math.max(cv.textWidth(LyricsLib.fold(sn.title), 28, B), cv.textWidth(LyricsLib.fold(sn.artist || ''), 22, M)));
                 glassRect(cv, cx, cy, s + tw + 52, s + 16, (s + 16) / 2);
                 // the small cover turns on a skip too (Dec 15: "every single time")
                 const run = flipNow(now);
                 if (run) { flipFace(cv, run.front ? slide.prev.a : a, cx + 8, cy + 8, s, run.front ? run.th : run.th - Math.PI, slide.dir * FLIP_SENSE, Math.max(0, run.th)); busy(now + 40); }
                 coverDraw(cv, now, cx + 8, cy + 8, s, 12, a, P, run);
-                cv.text(fit(cv, cur.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
-                cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
+                withSong(cv, now, (t) => {
+                    cv.text(fit(cv, t.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
+                    cv.text(fit(cv, t.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
+                });
                 moreButton(cv, A);
                 // back, play / pause, forward: a glass pill beside the (...) button, top right
                 if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
@@ -833,12 +850,15 @@ mgu.run({
                 }
                 coverDraw(cv, now, x, y, s, r, a, P, run);
                 const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
-                let ty = y + s + 46, size = 30;
-                while (size > 22 && cv.textWidth(LyricsLib.fold(cur.title), size, B) > s) size -= 2;
-                cv.text(fit(cv, cur.title, size, s, B), x, ty, size, WHITE, B);
+                let ty = y + s + 46;
+                withSong(cv, now, (t) => {
+                    let size = 30;
+                    while (size > 22 && cv.textWidth(LyricsLib.fold(t.title), size, B) > s) size -= 2;
+                    cv.text(fit(cv, t.title, size, s, B), x, ty, size, WHITE, B);
+                    const by = [t.artist, t.album].filter(Boolean).join('  ·  ');
+                    cv.text(fit(cv, by, 22, s, M), x, ty + 32, 22, G.withAlpha(WHITE, 0.62), M);
+                });
                 ty += 32;
-                const by = [cur.artist, cur.album].filter(Boolean).join('  ·  ');
-                cv.text(fit(cv, by, 22, s, M), x, ty, 22, G.withAlpha(WHITE, 0.62), M);
                 // the progress line, and the times under it
                 const py = ty + 28, pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0;
                 // Apple Music's: a rounded bar a little thicker than a line, the played part white, the times under its ends
@@ -914,8 +934,8 @@ mgu.run({
                 });
             }
             let glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 };    // the scroll to line i
-            function drawSynced(cv, Q, lines, now) {
-                const L = layout(cv, lines, Q.LW), B = L.blocks, p = position(now) + LEAD_MS, i = LyricsLib.lineAt(lines, p);
+            function drawSynced(cv, Q, lines, now, pFix) {
+                const L = layout(cv, lines, Q.LW), B = L.blocks, p = pFix !== undefined ? pFix : position(now) + LEAD_MS, i = LyricsLib.lineAt(lines, p);
                 const target = B[Math.max(0, i)].top;
                 if (i !== glide.i) {
                     const shown = glide.i === -2 ? target : scrollOf(glide, 0, now);
@@ -1254,9 +1274,30 @@ mgu.run({
                     // (back on screen after a while: no turn for songs that changed off screen)
                     // (Settings > Skip animation: Fade, Dec 20: no turn; the cover crossfades as before the flip)
                     if (cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000 && flipOn()) startFlip(now); flipSeen = cur.flipId; }
-                    if (a || !back.a || artState !== 'loading') setBack(a, P, now);
-                    backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(a, P); hmiBg(a, P);
                     const lyr = lyricsNow();
+                    // the song change revealed at one moment (SWAP_OUT_MS / REVEAL_*): till then the last song's background stays
+                    if (swap.key !== cur.key) {
+                        const first = swap.key === null;
+                        swap = { key: cur.key, at: now, rev: first ? now : 0, old: !first && lastSynced && lastSynced.key !== cur.key ? lastSynced : null };
+                        if (first) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
+                    }
+                    // (the same song's name filled in later, an album that came after the title: straight away, no fade)
+                    if (swap.rev && songShown && !songPrev && swap.key === cur.key && (songShown.title !== cur.title || songShown.artist !== cur.artist || songShown.album !== cur.album)) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
+                    if (!swap.rev) {
+                        const t = now - swap.at, artReady = !!a || artState === 'error' || artState === 'missing', lyrReady = lyr.state !== 'loading';
+                        if ((t >= REVEAL_MIN_MS && artReady && lyrReady) || t >= REVEAL_MAX_MS) {
+                            swap.rev = now; busy(now + ART_FADE_MS);
+                            songPrev = songShown; songShown = { title: cur.title, artist: cur.artist, album: cur.album }; songAt = now;
+                            glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 };    // (the last song's lines may have set it while fading out)
+                            if (t > REVEAL_MIN_MS + 100) log.info('song change shown ' + Math.round(t) + ' ms in (' + (artReady ? '' : 'cover not ready, ') + (lyrReady ? '' : 'lyrics not ready, ') + 'waited for both)');
+                        } else busy(now + 40);
+                    }
+                    const revealed = !!swap.rev, aV = revealed ? a : back.a, PV = revealed ? P : (back.P || P);
+                    // (Settings > Skip animation: Fade, no turn: the cover crossfades with the background; the turn shows the new
+                    // face itself, mid-turn, with the tile till the cover is ready)
+                    const aC = flipOn() ? a : aV;
+                    if (revealed && (a || !back.a || artState !== 'loading')) setBack(a, P, now);
+                    backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(aV, PV); hmiBg(aV, PV);
                     // no lyrics to show (can't reach them, none, instrumental, letters it can't draw): the cover alone in the
                     // middle, Apple Music style, no message (Dec 20, Aref). It glides there and back
                     // (Dec 20, Aref: the cover stayed left when no lyrics came. It only moved on a failed lookup; one still
@@ -1266,7 +1307,7 @@ mgu.run({
                     const waited = lyr.state === 'loading' && (since > NOLYR_WAIT_MS || (since > LOADING_QUIET_MS && !net.online()));
                     const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable'
                         || (lyr.state === 'synced' && !(lyr.lines && lyr.lines.length)) || waited;
-                    if ((noLyr ? 1 : 0) !== centerTo) {
+                    if (revealed && (noLyr ? 1 : 0) !== centerTo) {
                         centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now;
                         log.info(noLyr ? 'no lyrics (' + lyr.state + (waited ? ', ' + Math.round(since / 100) / 10 + ' s' : '') + '): cover to the middle' : 'lyrics (' + lyr.state + '): cover back beside them');
                     }
@@ -1276,13 +1317,13 @@ mgu.run({
                     if (Q.glass) {
                         // the glass page: its capsule fades out as the big centred cover fades in
                         const fb = cv.fade();
-                        if (cm < 1) { cv.fade(fb * (1 - cm)); glassChrome(cv, Q, a, P, now); }
-                        if (cm > 0) { cv.fade(fb * cm); coverColumn(cv, C, a, P, now); }
+                        if (cm < 1) { cv.fade(fb * (1 - cm)); glassChrome(cv, Q, aC, P, now); }
+                        if (cm > 0) { cv.fade(fb * cm); coverColumn(cv, C, aC, P, now); }
                         cv.fade(fb);
                         if (cm >= 1) moreButton(cv, A);
                     } else {
                         const Qm = cm > 0 ? Object.assign({}, Q, { x0: Q.x0 + (C.x0 - Q.x0) * cm, y0: Q.y0 + (C.y0 - Q.y0) * cm, S: Math.round(Q.S + (C.S - Q.S) * cm) }) : Q;
-                        coverColumn(cv, Qm, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
+                        coverColumn(cv, Qm, aC, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
                     }
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
@@ -1292,10 +1333,21 @@ mgu.run({
                     const quiet = lyr.state === 'loading' && now - (cur.since || 0) < LOADING_QUIET_MS;
                     const lk = quiet ? lyrShown : lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
                     if (lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
-                    const lb = cv.fade(); cv.fade(lb * easeOut((now - lyrAt) / LYR_IN_MS) * (1 - cm));
+                    const lb = cv.fade();
+                    // the last song's lyrics, where they were, fading out
+                    if (swap.old && now - swap.at < SWAP_OUT_MS && cm < 1) {
+                        cv.fade(lb * (1 - easeInOut((now - swap.at) / SWAP_OUT_MS)) * (1 - cm)); busy(swap.at + SWAP_OUT_MS);
+                        drawSynced(cv, Q, swap.old.lines, now, swap.old.p);
+                    }
+                    // the new ones in with the background: from the reveal or from when they came, whichever is later
+                    cv.fade(lb * (revealed ? easeInOut((now - Math.max(lyrAt, swap.rev)) / LYR_IN_MS) : 0) * (1 - cm));
                     // (no messages any more, Dec 20: while they load the lyrics' place stays empty; with none, the cover is centred)
-                    if (cm < 1 && lyr.state === 'synced' && lyr.lines.length) drawSynced(cv, Q, lyr.lines, now);
-                    else if (cm < 1 && lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
+                    if (cm < 1 && revealed && lyr.state === 'synced' && lyr.lines.length) {
+                        drawSynced(cv, Q, lyr.lines, now);
+                        if (!lastSynced || lastSynced.key !== cur.key || lastSynced.lines !== lyr.lines) lastSynced = { key: cur.key, lines: lyr.lines, p: 0 };
+                        lastSynced.p = position(now) + LEAD_MS;
+                    }
+                    else if (cm < 1 && revealed && lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
                     cv.fade(lb);
                 }
                 if (toast && Date.now() < toast.until) {

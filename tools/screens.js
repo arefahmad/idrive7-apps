@@ -343,6 +343,8 @@ async function carLyrics() {
     h.ctx.settings.set('arrangement', 'side');
     later += 1000; await h.shot('MAIN', 'lyrics-flip.png');
     mp.currentItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
+    // the whole change frame by frame (SCREENS_SKIPSEQ=1: 100 ms apart, 1.4 s): cover, background and lyrics together
+    if (process.env.SCREENS_SKIPSEQ) { mp.currentItemTime({ elapsed: 0, total: 190000 }); for (let k = 0; k < 16; k++) { await h.shot('MAIN', 'skip-' + String(k).padStart(2, '0') + '.png'); for (let q = 0; q < 6; q++) { later += 16.7; await h.loops.MAIN(); } } return; }
     for (let k = 0; k < 40; k++) { later += 16; await h.loops.MAIN(); }      // (the 400 ms hold for the cover, then into the turn)
     await h.shot('MAIN', 'lyrics-flip.png');      // a quarter of the way: the last cover turning away
     for (let k = 0; k < 60; k++) { later += 16; await h.loops.MAIN(); }
