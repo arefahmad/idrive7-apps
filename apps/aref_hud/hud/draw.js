@@ -37,10 +37,11 @@ function drawWarm(cv, o, t) {
     cv.roundRect(x, y, w, h, h / 2, C.track);
     const f = Math.max(0, Math.min(1, o.rpm / max)), lim = Math.max(0, Math.min(1, o.limit / max));
     const col = o.rpm > o.limit ? C.red : o.rpm > o.limit * 0.85 ? C.amber : C.green;
-    if (f > 0) cv.roundRect(x, y, Math.max(h, w * f), h, h / 2, col);
+    // (o.noFill, Dec 20: the HUD draws the fill itself, a shader layer over this picture, moved 25 times a second)
+    if (f > 0 && !o.noFill) cv.roundRect(x, y, Math.max(h, w * f), h, h / 2, col);
     // the limit for now: a bright tick and its number (the number only at full size: no room under it otherwise)
     const lx = x + w * lim, tk = lerp(8, 5, t);
-    cv.roundRect(lx - 2, y - tk, 4, h + 2 * tk, 2, C.white);
+    if (!o.noFill) cv.roundRect(lx - 2, y - tk, 4, h + 2 * tk, 2, C.white);   // (with the shader bar: drawn by it, over the fill)
     if (t < 0.4) cv.text(Math.round(o.limit / 100) / 10 + 'k', Math.max(x + 20, Math.min(W - 40, lx)), y + h + 30, 20, A(C.dim, 1 - t / 0.4), Object.assign({ align: 'center' }, M));
 }
 
@@ -150,4 +151,11 @@ const warm = (o) => frame({ top: Object.assign({ kind: 'warm' }, o) });
 const ready = () => frame({ top: { kind: 'ready' } });
 const parked = (rows) => frame({ rows: rows });
 
-module.exports = { frame, side, warm, ready, parked, setFonts, W, H, SW, SH };
+/** Where the rev bar is in the picture at mix t (0-1, eased as frame() eases it), for the HUD's own fill layer. */
+function barRect(t) {
+    const e = t * t * (3 - 2 * t);
+    return { x: 20, y: lerp(78, 40, e), w: W - 40, h: lerp(16, 10, e), tk: lerp(8, 5, e) };
+}
+const barColour = (rpm, limit) => (rpm > limit ? C.red : rpm > limit * 0.85 ? C.amber : C.green);
+
+module.exports = { frame, side, warm, ready, parked, setFonts, barRect, barColour, W, H, SW, SH };
