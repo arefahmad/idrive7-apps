@@ -37,6 +37,7 @@ const ART = require('./artwork');
 const http = require('./http');
 const TR = require('./translate');
 const WD = require('./words');
+const OF = require('./ownfiles');
 const HW = require('./kit/homewidget');
 const { HudLyrics } = require('./hudlyrics');
 
@@ -174,6 +175,11 @@ mgu.run({
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
             const translator = new TR.Translator((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
+            // our own lyrics files (LRCLIB's, and pack files rewritten with word times or translations) under a budget: the
+            // head unit's disk quota was full Dec 20 (-122). Never the playing song's file; the older ones found once, later
+            const ownLyrics = new OF.OwnFiles(path.join(ctx.dataDir, 'lyrics'), log, { keep: () => (cur && cur.title ? [LyricsLib.Lyrics.diskKey(cur) + '.json'] : []) });
+            lyrics.own = ownLyrics; words.own = ownLyrics; translator.own = ownLyrics;
+            setTimeout(guard('own lyrics files', () => ownLyrics.scanOnce()), 45000);
             const np = new NP.NowPlaying(ctx.signals, log, IFACES);
             // Inter (OFL), the open look-alike of Apple's SF Pro: data/fonts/, baked by tools/bake_fonts.py
             let F_BOLD = 'bold', F_MED = 'label';
