@@ -277,6 +277,7 @@ mgu.run({
                 bankKey[b] = song; bankReady[b] = false;
                 return b;
             }
+            const flipOn = () => settings.get('skip_anim') !== 'fade';
             /** The songs whose strips must stay: the one playing, a flip's front, the staged next. */
             const keepSongs = () => [cur && cur.key, slide && slide.prev && slide.prev.a && slide.prev.a.songKey, stages.next && stages.next.key].filter(Boolean);
             // the next and the previous song's pictures held ahead of a skip: { k, ver, key, send: [image ids still to send] }
@@ -336,7 +337,7 @@ mgu.run({
                 const send = [sl.art, sl.bg, sl.bg2, sl.blob, sl.blob + 1, sl.blob + 2, sl.blob + 3];
                 // its flip strips, when a bank is free (the next song's, mostly; a previous song's face turns in whole)
                 const bk = claimBank(key, keepSongs().filter((x) => x !== key));
-                if (bk >= 0 && !bankReady[bk]) { cutStrips(bk, e.cover); for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(bk, i)); }
+                if (bk >= 0 && !bankReady[bk] && flipOn()) { cutStrips(bk, e.cover); for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(bk, i)); }
                 stages[which] = { k: k, ver: e.ver, key: key, send: send };
                 log.info(which + ' song staged: "' + track.title + '" in set ' + k + ' (' + send.length + ' pictures to send ahead)');
             }
@@ -377,7 +378,7 @@ mgu.run({
                     // after this frame (Dec 15: every picture, in the frame, cost the busy car ~20-30 ms a cover); a face
                     // whose strips aren't cut yet is drawn whole (flipFace)
                     const song = cur && cur.key;
-                    if (song && bankOf(song) < 0) {
+                    if (song && bankOf(song) < 0 && flipOn()) {
                         const b = claimBank(song, keepSongs().filter((x) => x !== song)), src = a.cover;
                         if (b >= 0) setTimeout(() => { if (bankKey[b] === song && !bankReady[b]) { const t0 = Date.now(); cutStrips(b, src); log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
                     }   // (the same song's sharper picture: its strips stay)
@@ -547,6 +548,13 @@ mgu.run({
                 // sensor view before the car's time did)
             }
 
+            /** No lyrics (Dec 20): the cover alone in the middle, as big as fits with its names and progress under it. */
+            function geoCenter(A) {
+                const S = Math.round(Math.max(200, Math.min(480, A.h - 170))), colH = S + 150;
+                return { A: A, S: S, x0: A.x + Math.round((A.w - S) / 2), y0: A.y + Math.max(0, Math.round((A.h - colH) / 2)), LX: A.x, LW: A.w };
+            }
+            let centerMix = 0, centerFrom = 0, centerTo = 0, centerAt = 0;
+            const CENTER_MS = 450;
             function geo(A) {
                 const S = Math.round(Math.max(200, Math.min(480, (A.h - 150) * (COVER_SIZES[settings.get('cover_size')] || 1))));
                 const half = A.x + Math.round(A.w * 0.46);
@@ -1212,11 +1220,29 @@ mgu.run({
                     // new one, instead of a flash of the song's own colours in between
                     // (0.16.x let go after 4 s and showed the song's own colours: with slow covers that was the "green screen")
                     // (back on screen after a while: no turn for songs that changed off screen)
-                    if (cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000) startFlip(now); flipSeen = cur.flipId; }
+                    // (Settings > Skip animation: Fade, Dec 20: no turn; the cover crossfades as before the flip)
+                    if (cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000 && flipOn()) startFlip(now); flipSeen = cur.flipId; }
                     if (a || !back.a || artState !== 'loading') setBack(a, P, now);
                     backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(a, P); hmiBg(a, P);
-                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64); }
                     const lyr = lyricsNow();
+                    // no lyrics to show (can't reach them, none, instrumental, letters it can't draw): the cover alone in the
+                    // middle, Apple Music style, no message (Dec 20, Aref). It glides there and back
+                    const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable';
+                    if ((noLyr ? 1 : 0) !== centerTo) { centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now; }
+                    centerMix = centerFrom + (centerTo - centerFrom) * easeInOut(Math.min(1, (now - centerAt) / CENTER_MS));
+                    if (centerMix !== centerTo) busy(now + 40);
+                    const C = geoCenter(A), cm = centerMix;
+                    if (Q.glass) {
+                        // the glass page: its capsule fades out as the big centred cover fades in
+                        const fb = cv.fade();
+                        if (cm < 1) { cv.fade(fb * (1 - cm)); glassChrome(cv, Q, a, P, now); }
+                        if (cm > 0) { cv.fade(fb * cm); coverColumn(cv, C, a, P, now); }
+                        cv.fade(fb);
+                        if (cm >= 1) moreButton(cv, A);
+                    } else {
+                        const Qm = cm > 0 ? Object.assign({}, Q, { x0: Q.x0 + (C.x0 - Q.x0) * cm, y0: Q.y0 + (C.y0 - Q.y0) * cm, S: Math.round(Q.S + (C.S - Q.S) * cm) }) : Q;
+                        coverColumn(cv, Qm, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
+                    }
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
                     // new lyrics (or a message in their place): they fade in
@@ -1225,14 +1251,10 @@ mgu.run({
                     const quiet = lyr.state === 'loading' && now - (cur.since || 0) < LOADING_QUIET_MS;
                     const lk = quiet ? lyrShown : lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
                     if (lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
-                    const lb = cv.fade(); cv.fade(lb * easeOut((now - lyrAt) / LYR_IN_MS));
-                    if (lyr.state === 'synced' && lyr.lines.length) drawSynced(cv, Q, lyr.lines, now);
-                    else if (lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
-                    else if (lyr.state === 'loading') { if (!quiet) message(cv, Q, 'Finding the lyrics...', ''); }
-                    else if (lyr.state === 'instrumental') message(cv, Q, 'Instrumental', 'Nothing to sing along to.');
-                    else if (lyr.state === 'error') message(cv, Q, 'Can\'t reach the lyrics', net.online() ? 'Trying again in a moment.' : 'The car is offline: turn on Wi-Fi in the Store\'s settings, or connect to a phone hotspot.');
-                    else if (lyr.state === 'undrawable') message(cv, Q, 'Lyrics in letters this app can\'t draw yet', '');
-                    else message(cv, Q, 'No lyrics for this song', 'LRCLIB has no lyrics for this title and artist yet.');
+                    const lb = cv.fade(); cv.fade(lb * easeOut((now - lyrAt) / LYR_IN_MS) * (1 - cm));
+                    // (no messages any more, Dec 20: while they load the lyrics' place stays empty; with none, the cover is centred)
+                    if (cm < 1 && lyr.state === 'synced' && lyr.lines.length) drawSynced(cv, Q, lyr.lines, now);
+                    else if (cm < 1 && lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
                     cv.fade(lb);
                 }
                 if (toast && Date.now() < toast.until) {
