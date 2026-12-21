@@ -43,15 +43,15 @@ const MISSING_MS = 600000;    // no match found: asked again after 10 min (a ski
 // Files the homelab copies in belong to another user and don't count. Our own covers (iTunes, the car's, decoded
 // pixels) stay under OWN_MAX together, the oldest let go first.
 const OWN_MAX = 5e6;
-const SAME_ARTIST_MS = 12000;
+const SAME_ARTIST_MS = 12000;     // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // covers both apps share (Dec 20, Aref: Car Lyrics and ETA Bar's widget showed a song's cover at different times, either
 // one first): /tmp (RAM, emptied on a restart, outside the apps' disk quota; each app's own folder is closed to the
 // other). Whoever gets this song's picture first (the car's file, or iTunes) puts a copy there under its title and
 // artist; the other takes it from there at once. At most SHARED_MAX files each.
 const SHARED_MAX = 40;
-const STALE_SAME_MS = 6000;
-const CAR_FIRST_TRIES = 12;
-const SLICE_MS = 6;            // opts.sliced: the decode's pieces, ms of the app's thread each (the frames go between)     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
+const STALE_SAME_MS = 6000;     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)
+const CAR_FIRST_TRIES = 12;     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's
+const SLICE_MS = 6;            // opts.sliced: the decode's pieces, ms of the app's thread each (the frames go between)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -634,7 +634,7 @@ class Artwork {
                         this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms (decoder process)');
                         return both;
                     }
-                    if (this.opts.quick !== false && !this._quickOnly() && !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft)) {
+                    if (this._quickOk() && !this._quickOnly() && !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft)) {
                         try {
                             const q = await this._decode(buf, { dcOnly: true });
                             q.src = 'car'; q.soft = true; q.carPath = track.cover; q.carMtime = st.mtime.getTime();
@@ -731,7 +731,7 @@ class Artwork {
     async _both(track, buf, f, src, canQuick, extra) {
         if (!this.opts.offload || this._off === false || this._quickOnly() || !this._child()) return null;
         const k = Artwork.key(track);
-        const qP = canQuick && this.opts.quick !== false ? this._decode(buf, { dcOnly: true }).catch(() => null) : Promise.resolve(null);
+        const qP = canQuick && this._quickOk() ? this._decode(buf, { dcOnly: true }).catch(() => null) : Promise.resolve(null);
         let v = null;
         const vP = this._decode(buf, { f: f }).then((x) => (v = x));
         vP.catch(() => {});
@@ -755,7 +755,7 @@ class Artwork {
     _soft(track) { const e = this.cache.get(Artwork.key(track)); return e && e.state === 'ready' && e.soft ? e : null; }
 
     async _quick(track, buf, src) {
-        if (this.opts.quick === false || this._quickOnly()) return;
+        if (!this._quickOk() || this._quickOnly()) return;
         const k = Artwork.key(track), cur = this.cache.get(k);
         if (cur && cur.state === 'ready') return;
         try {
@@ -774,6 +774,16 @@ class Artwork {
         const t2 = Date.now(), e = this.fromPixels(sq.px, sq.avg);
         this._timing('soft', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
         return e;
+    }
+    /** quickFromJpeg with its decode in slices (opts.sliced, Dec 21: the Huffman scan was 0.1-0.3 s in one go on the car). */
+    quickFromJpegSliced(buf) {
+        const t0 = Date.now(), pause = () => new Promise((ok) => setImmediate(ok));
+        return this.decode.sliced(buf, { dcOnly: true, maxResolutionInMP: 4, maxMemoryUsageInMB: 48 }, pause, SLICE_MS).then((im) => {
+            const t1 = Date.now(), n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
+            const t2 = Date.now(), e = this.fromPixels(sq.px, sq.avg);
+            this._timing('soft, sliced', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
+            return e;
+        });
     }
     /**
      * One line per cover made (Dec 15, Aref: what in a cover costs the car its time): the JPEG's size and pixels, and
@@ -867,10 +877,10 @@ class Artwork {
                 return e;
             } catch (err) { this.log.warn('artwork: ' + err.message + ': decoding here'); }
         }
-        if (o.dcOnly) return this.quickFromJpeg(buf);
+        if (o.dcOnly) return this._slicedOk() && this.decode.sliced ? this.quickFromJpegSliced(buf) : this.quickFromJpeg(buf);
         // (Dec 21) opts.sliced: the full decode in slices, so the app's frames keep coming (46 % of Car Lyrics' freezes on
         // the Dec 20 drive came right after a cover decode: 0.3-0.9 s in one go on the car)
-        if (this.opts.sliced && this.decode.sliced && !this._quickOnly()) return this.fromJpegSliced(buf, o.f, reuse);
+        if (this._slicedOk() && this.decode.sliced && !this._quickOnly()) return this.fromJpegSliced(buf, o.f, reuse);
         return this.fromJpeg(buf, o.f, reuse);
     }
     /** Kept decoded pixels (.rgba.z) for f, in the decoder process when there is one; null when none are kept. */
@@ -885,6 +895,10 @@ class Artwork {
 
     /** opts.quickOnly: true, or a function (ETA Bar: while the cluster draws its covers itself, Dec 15). */
     _quickOnly() { const q = this.opts.quickOnly; return typeof q === 'function' ? !!q() : !!q; }
+    /** opts.quick (default on) and opts.sliced (default off): a value, or a function asked each time (Car Lyrics: neither
+     *  while it holds the screen still for a new song, Dec 21: the decode then goes in one go, nothing moving) */
+    _quickOk() { const q = this.opts.quick; return q === undefined ? true : typeof q === 'function' ? !!q() : q !== false; }
+    _slicedOk() { const q = this.opts.sliced; return typeof q === 'function' ? !!q() : !!q; }
     /** ms to wait before slow work: until opts.waitUntil() (Car Lyrics: a flip's end, Dec 15), at least min. */
     _wait(min) { const u = this.opts.waitUntil ? Number(this.opts.waitUntil()) || 0 : 0; return Math.max(min, u - Date.now()); }
 

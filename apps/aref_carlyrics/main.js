@@ -70,7 +70,10 @@ const SWAP_OUT_MS = 260, REVEAL_MIN_MS = 260, REVEAL_MAX_MS = 1500;
 // a skip: the last song stays on screen as it was until the new cover is ready, up to this long, then the title, lyrics,
 // cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
 // cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
-const SWAP_HOLD_MS = 400;        // (1000 till Dec 15: the flip now starts at once, the cover turns in when it's ready)
+const SWAP_HOLD_MS = 900;        // (1000 till Dec 15; 400 till Dec 21) a new song: the screen holds still this long at most while
+                                  // its cover (sharp) and colour blobs are made, then the flip and the change run with nothing
+                                  // heavy under them (Dec 21, Aref: "do the work when nothing is moving", as a game loads
+                                  // behind a fade: the cover decode right after the flip, as the lyrics began, was the stutter)
 const NOLYR_WAIT_MS = 4000;       // lyrics still not here this long into a song (a slow or dead hotspot: each try waits up to 10 s): the cover goes to the middle
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
@@ -170,7 +173,8 @@ mgu.run({
             const request = (m, h, p, hd) => net.request(m, h, p, hd);
             const lyrics = new LyricsLib.Lyrics(request, log, 'CarLyrics/' + VERSION + ' (iDrive 7 head-unit app; ' + HOMEPAGE + ')', path.join(ctx.dataDir, 'lyrics'));   // kept on disk: offline next time
             // covers kept on disk (replays show at once); the sharp decode and the colour blobs after the cover's slide (Dec 14)
-            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers', sliced: true, waitUntil: () => flipEnd, trustReady: true });   // (offload: true, the decoder process, was 2-9 s a cover on the car, Dec 15: off)
+            let holdNow = () => false;          // (set by the frame loop below: holding the screen still for a new song)
+            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers', sliced: () => !holdNow(), quick: () => !holdNow(), waitUntil: () => flipEnd, trustReady: true });   // (offload: true, the decoder process, was 2-9 s a cover on the car, Dec 15: off)
             // songs not in English: the homelab translates them live, lines arriving as they're written (stage/translate.js)
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
@@ -1298,16 +1302,27 @@ mgu.run({
             }
 
             const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
-            let holdKey = null, holdFrom = 0;
+            let holdKey = null, holdFrom = 0, holdDone = false;
+            /** Holding the screen still for a new song (its cover still being made): the decode then runs in one go. */
+            holdNow = () => !!(cur && holdKey === cur.key && !holdDone && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now()));
             ctx.loop('MAIN', 2, guard('main', async () => { const frameT0 = process.hrtime(); try {
                 if (probe) { await drawProbe(); return; }
                 // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
                 // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
-                if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); busy(holdFrom + SWAP_HOLD_MS + 50); }
+                if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); holdDone = false; busy(holdFrom + SWAP_HOLD_MS + 50); }
                 // (not while a cover is flipping: a skip mid-flip must not freeze it; its back face is the tile till then)
-                if (cur && lastDrawAt && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
-                    const artWait = !artFor() && artState !== 'error' && artState !== 'missing', lyrWait = lyricsNow().state === 'loading';
-                    if (artWait || lyrWait) return;
+                // (Dec 21) waited for: the sharp cover, not the quick soft one (no quick one is made while holding), and with
+                // Flow on its colour blobs; none of it is then made while things move
+                if (cur && lastDrawAt && !holdDone && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
+                    const a = artFor(), failed = artState === 'error' || artState === 'missing';
+                    const artWait = !failed && (!a || a.soft || (settings.get('bg_motion') === 'flow' && a.blur && !a.blobs));
+                    const lyrWait = lyricsNow().state === 'loading';
+                    if (artWait || lyrWait) { busy(Date.now() + 60); return; }
+                }
+                if (cur && holdKey === cur.key && !holdDone) {
+                    holdDone = true;
+                    const held = Date.now() - holdFrom;
+                    if (held > 120) log.info('song change held ' + held + ' ms (the cover made while the screen was still)' + (held >= SWAP_HOLD_MS ? ': not all ready, the rest in slices' : ''));
                 }
                 // one clock for the frame in FRAME_MS steps: a frame like the last one isn't sent again
                 const now = Math.floor(Date.now() / FRAME_MS) * FRAME_MS;
