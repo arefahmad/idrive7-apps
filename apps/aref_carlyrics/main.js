@@ -417,6 +417,7 @@ mgu.run({
             /* ---------- smooth changes: what's on screen, what it fades from, and the frame pace ---------- */
             let back = { a: null, P: null, key: '' }, backPrev = null, backAt = 0;
             let busyUntil = 0, lastDrawAt = 0, wordUntil = 0;
+            const slowFrames = [];             // [when, ms] frames whose own drawing took over 60 ms (the stall log)
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
             let swap = { key: null, at: 0, rev: 0, old: null };   // the song change: when, when it was revealed, the last song's lyrics
             let lastSynced = null;                  // the synced lyrics last drawn: { key, lines, p } (to fade out on a change)
@@ -1298,7 +1299,7 @@ mgu.run({
 
             const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
             let holdKey = null, holdFrom = 0;
-            ctx.loop('MAIN', 2, guard('main', async () => {
+            ctx.loop('MAIN', 2, guard('main', async () => { const frameT0 = process.hrtime(); try {
                 if (probe) { await drawProbe(); return; }
                 // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
                 // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
@@ -1470,7 +1471,11 @@ mgu.run({
                 await ui.image('MAIN_GFX', cv);
                 // the frame a new cover first shows in: its pictures (cover, backdrops) go to the renderer with it
                 if (newCover) { newCover = false; log.info('artwork timing: first frame with the new cover ' + (Date.now() - t) + ' ms (drawing ' + (tSend - t) + ', sending ' + (Date.now() - tSend) + ')'); }
-            }));
+            } finally {
+                // (Dec 21) slow frames, for the stall log: how long this frame's own drawing took
+                const d = process.hrtime(frameT0), fms = d[0] * 1000 + d[1] / 1e6;
+                if (fms > 60) { slowFrames.push([Date.now(), Math.round(fms)]); if (slowFrames.length > 8) slowFrames.shift(); }
+            } }));
             /** The volume pill: top centre, glass like the page's, a speaker, the level as a bar and its number. */
             function drawVolume(cv, A, v) {
                 const t = Date.now(), b = cv.fade();
@@ -1656,6 +1661,20 @@ mgu.run({
             if (ui.isVisible && !ui.isVisible('MAIN')) idleTimer = setTimeout(goIdle, IDLE_MS);
 
             /* ---------- stalls: any freeze of the app's thread over 150 ms, with what was logged just before it ---------- */
+            // (Dec 21: mid-song freezes of 150-350 ms every few seconds logged 'nothing logged: drawing or the renderer'. Now
+            // each says whether the garbage collector ran in it (and how long, major or minor) or a frame's own drawing took
+            // the time; Node's 'gc' performance entries where this Node has them)
+            const gcRecent = [];
+            try {
+                const PH = require('perf_hooks');
+                const obs = new PH.PerformanceObserver((list) => list.getEntries().forEach((e) => {
+                    const kind = e.detail && e.detail.kind !== undefined ? e.detail.kind : e.kind;   // (newer Node: detail; the car's older one: kind)
+                    const K = PH.constants || {};
+                    const name = kind === K.NODE_PERFORMANCE_GC_MAJOR ? 'major' : kind === K.NODE_PERFORMANCE_GC_MINOR ? 'minor' : kind === K.NODE_PERFORMANCE_GC_INCREMENTAL ? 'incremental' : 'gc';
+                    if (e.duration >= 20) { gcRecent.push([Date.now(), Math.round(e.duration), name]); if (gcRecent.length > 12) gcRecent.shift(); }
+                }));
+                obs.observe({ entryTypes: ['gc'] });
+            } catch (e) { log.info('stalls: no gc timings on this Node (' + process.version + ')'); }
             // (Dec 19, Aref: still lag and stutter. The car's own numbers: the next drive's log names each freeze's cause)
             {
                 const recent = [], info0 = log.info.bind(log);
@@ -1669,11 +1688,14 @@ mgu.run({
                     if (now - toldAt > 60000) { toldAt = now; told = 0; }
                     if (++told > 20) return;
                     const before = recent.filter((x) => x[0] >= now - ms - 400 && !/^stall /.test(x[1])).map((x) => x[1]);
-                    info0('stall ' + Math.round(ms) + ' ms' + (before.length ? '; just before: ' + before.slice(-3).join(' | ') : ' (nothing logged: drawing or the renderer)'));
+                    const gcs = gcRecent.filter((x) => x[0] >= now - ms - 100), gcMs = gcs.reduce((a, x) => a + x[1], 0);
+                    const fr = slowFrames.filter((x) => x[0] >= now - ms - 100);
+                    const why = (gcs.length ? ' [gc ' + gcMs + ' ms: ' + gcs.map((x) => x[2] + ' ' + x[1]).join(', ') + ']' : '') + (fr.length ? ' [frame drawing ' + fr.map((x) => x[1] + ' ms').join(', ') + ']' : '');
+                    info0('stall ' + Math.round(ms) + ' ms' + why + (before.length ? '; just before: ' + before.slice(-3).join(' | ') : why ? '' : ' (nothing logged, no gc, no slow frame: the renderer or the system)'));
                 }, 50);
                 if (probe.unref) probe.unref();
             }
-            log.info('started ' + VERSION);
+            log.info('started ' + VERSION + ' (node ' + process.version + ')');
         } catch (e) {
             log.error('start: ' + (e && e.stack || e));
         }
