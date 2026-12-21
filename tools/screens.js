@@ -115,7 +115,7 @@ function harness(id, opts) {
         settings: { get: (k) => values[k], set: (k, v) => { values[k] = v; }, onChange() {} },
         theme: () => themes.theme(values.theme),
         canvas: (w, h) => {                     // what the car gives an app to draw on: a recording
-            const r = new Recorder(w, h);
+            const r = new Recorder(w, h); ctx.lastRec = r;
             if (opts.own) { r.own = true; r.place = { scale: opts.own.scale, ox: opts.own.ox, oy: opts.own.oy, full: true }; r.extra = opts.own.extra; r.chrome = { tabs: null }; }
             return r;
         },
@@ -319,6 +319,19 @@ async function carLyrics() {
     later = 1000;
     await h.shot('MAIN', 'lyrics.png');
     if (process.env.BENCH) await bench(h, 'MAIN', 'carlyrics');
+    // the word light frame by frame at the car's pace (SCREENS_WORDBENCH=n frames, 25 ms apart): JS time, the recording's
+    // size (what goes to the renderer each frame) and the heap growth (garbage to collect)
+    if (process.env.SCREENS_WORDBENCH) {
+        const N = Number(process.env.SCREENS_WORDBENCH), ms = [], words = [];
+        if (global.gc) global.gc();
+        const h0 = process.memoryUsage();
+        for (let k = 0; k < N; k++) { later += 25; const t = process.hrtime.bigint(); await h.loops.MAIN(); ms.push(Number(process.hrtime.bigint() - t) / 1e6); const r = h.ctx.lastRec || null; words.push(r ? r.n : 0); }
+        const h1 = process.memoryUsage();
+        ms.sort((a, b) => a - b);
+        const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+        console.log('WORDBENCH ' + JSON.stringify({ frames: N, jsMsAvg: +avg(ms).toFixed(2), jsMsP95: +ms[Math.floor(N * 0.95)].toFixed(2), wordsAvg: Math.round(avg(words)), kbPerFrame: +(avg(words) * 4 / 1024).toFixed(1), heapGrowMB: +((h1.heapUsed - h0.heapUsed) / 1048576).toFixed(1), externalGrowMB: +((h1.external - h0.external) / 1048576).toFixed(1) }));
+        return;
+    }
     // the word light and lift through a line, frame by frame (SCREENS_WORDSEQ=n frames, 80 ms apart)
     for (let k = 0; k < Number(process.env.SCREENS_WORDSEQ || 0); k++) { later += 80; await h.shot('MAIN', 'lyrics-word-' + String(k).padStart(2, '0') + '.png'); }
     if (process.env.HEAPSNAP) { if (global.gc) global.gc(); require('v8').writeHeapSnapshot(process.env.HEAPSNAP); console.log('heap snapshot ' + process.env.HEAPSNAP); }
