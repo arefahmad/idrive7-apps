@@ -136,6 +136,16 @@ const onImage = (name, cv) => {
     console.log(JSON.stringify(res, null, 1));
     if (res.distinct_pictures > 64) console.log('OVER THE RENDERER\'S LIMIT: ' + res.distinct_pictures + ' pictures (mgu-render keeps 64)');
     // each stall over 80 ms with what the app logged just before or after it (what caused it)
+    // (Dec 21) the screen held still on purpose while a new song's cover is made ('song change held N ms'): freezes inside
+    // such a hold show nothing moving stop; the ones that count are those while things move
+    const holds = lines.filter((l) => /song change held (\d+) ms/.test(l[1])).map((l) => { const n = Number(/held (\d+) ms/.exec(l[1])[1]); return [l[0] - n - 60, l[0] + 60]; });
+    const inHold = (x) => holds.some((h) => x[0] - x[1] >= h[0] && x[0] <= h[1] + x[1]);
+    const moving = stalls.filter((x) => !inHold(x));
+    res.holds = holds.length;
+    res.moving_stalls_over_100ms = moving.filter((x) => x[1] > 100).length;
+    res.moving_longest_ms = moving.reduce((m, x) => Math.max(m, x[1]), 0);
+    res.moving_top5 = moving.map((x) => x[1]).sort((a, b) => b - a).slice(0, 5);
+    res.held_stalls = stalls.length - moving.length;
     const blame = stalls.filter((x) => x[1] > 80).map((x) => ({ ms: x[1], near: lines.filter((l) => l[0] >= x[0] - x[1] - 50 && l[0] <= x[0] + 30).map((l) => l[1].slice(0, 90)) }));
     console.log('stalls over 80 ms and what ran:'); blame.forEach((b) => console.log('  ' + b.ms + ' ms: ' + (b.near.join(' | ') || '(nothing logged)')));
     if (OUT) fs.writeFileSync(OUT, JSON.stringify({ res, stalls, marks, blame, imgLog, sendLog: sendLog.filter((x) => x[1] > 20000), lines: lines.map((l) => l[1]).filter((s) => /timing|frames:|track:|artwork|song|stage/.test(s)) }, null, 1));
