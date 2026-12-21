@@ -579,12 +579,9 @@ mgu.run({
             }
 
             /** No lyrics (Dec 20): the cover alone in the middle, as big as fits with its names and progress under it. */
-            function geoCenter(A) {
-                const S = Math.round(Math.max(200, Math.min(480, A.h - 170))), colH = S + 150;
-                return { A: A, S: S, x0: A.x + Math.round((A.w - S) / 2), y0: A.y + Math.max(0, Math.round((A.h - colH) / 2)), LX: A.x, LW: A.w };
-            }
             let centerMix = 0, centerFrom = 0, centerTo = 0, centerAt = 0;
-            const CENTER_MS = 450;
+            const CENTER_MS = 720;           // (Dec 21: the stage's whole move: the cover over STAGE_COVER_MS, then the names, staggered)
+            const STAGE_COVER_MS = 560, STAGE_TEXT_AT = 220, STAGE_TEXT_MS = 280;
             function geo(A) {
                 const S = Math.round(Math.max(200, Math.min(480, (A.h - 150) * (COVER_SIZES[settings.get('cover_size')] || 1))));
                 const half = A.x + Math.round(A.w * 0.46);
@@ -834,7 +831,7 @@ mgu.run({
                 cv.image(ids(fa).art, Math.min(l.x, r.x), cy - h / 2, Math.abs(r.x - l.x), h);
             }
 
-            function coverColumn(cv, Q, a, P, now) {
+            function coverColumn(cv, Q, a, P, now, textA) {
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
                 // a soft shadow under the cover: while it flips, under the turning card's own outline (Dec 15, Aref: the
                 // full-size shadow showed as a black square behind the flip), lighter as the card turns edge on
@@ -855,6 +852,9 @@ mgu.run({
                     busy(now + 40);
                 }
                 coverDraw(cv, now, x, y, s, r, a, P, run);
+                // (the no-lyrics stage draws its own names beside the cover: these fade out as it comes in)
+                if (textA !== undefined && textA <= 0.01) return;
+                const fbT = cv.fade(); if (textA !== undefined) cv.fade(fbT * textA);
                 const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
                 let ty = y + s + 46;
                 withSong(cv, now, (t) => {
@@ -874,6 +874,54 @@ mgu.run({
                 if (dur) cv.text('-' + mmss(dur - pos), x + s, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
                 const state = !cur.playing ? 'Paused' : !clk ? 'Timed from the song change' : '';
                 if (state) cv.text(state, x + s / 2, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
+                cv.fade(fbT);
+            }
+            /**
+             * No lyrics (Dec 21, Aref: the cover alone in the middle left the sides empty; "look at Apple's designs"): Apple's
+             * own layout for a wide screen with no lyrics panel, as CarPlay's and Apple TV's Now Playing: the cover large, left
+             * of centre, and beside it the song's title, artist and album stacked, left-aligned, the progress under them.
+             */
+            function geoStage(A) {
+                const S = Math.round(Math.max(220, Math.min(500, A.h - 120)));
+                const TW = Math.round(Math.max(360, Math.min(760, A.w * 0.42))), GAP = Math.round(S * 0.14);
+                const x0 = A.x + Math.round((A.w - (S + GAP + TW)) / 2), y0 = A.y + Math.round((A.h - S) / 2);
+                return { A: A, S: S, x0: x0, y0: y0, TX: x0 + S + GAP, TW: TW, LX: A.x, LW: A.w };
+            }
+            /**
+             * The names beside the stage's cover, coming in as the HUD's panels do (Dec 21, Aref): each line slides in from the
+             * right and fades up, one after another (STAGE_STAGGER_MS), and goes out the same way back. cm: the stage's mix.
+             */
+            const STAGE_STAGGER_MS = 70, STAGE_SLIDE = 56;
+            function stageText(cv, C, now, cm) {
+                const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true }, fb = cv.fade();
+                // (they start once the cover is well on its way, and on the way back they leave first)
+                const step = (k) => { const e = easeOut(Math.max(0, Math.min(1, (cm * CENTER_MS - STAGE_TEXT_AT - k * STAGE_STAGGER_MS) / STAGE_TEXT_MS))); return { a: e, dx: Math.round(STAGE_SLIDE * (1 - e)) }; };
+                const x = C.TX, w = C.TW, cy = C.y0 + C.S / 2;
+                withSong(cv, now, (t) => {
+                    // the title: big, down to 2 lines (fitted smaller first), then the artist and the album
+                    let size = 56;
+                    const fold = LyricsLib.fold(t.title || '');
+                    while (size > 38 && cv.textWidth(fold, size, B) > w * 1.9) size -= 2;
+                    const rows = wrap(cv, t.title || '', size, w, 2, B);
+                    const lh = Math.round(size * 1.12), titleH = rows.length * lh;
+                    const blockH = titleH + 14 + 40 + (t.album ? 34 : 0) + 64;
+                    let y = Math.round(cy - blockH / 2) + Math.round(size * 0.82);
+                    let st = step(0);
+                    cv.fade(fb * st.a); rows.forEach((r, i) => cv.text(r, x + st.dx, y + i * lh, size, WHITE, B));
+                    y += titleH - lh + 14 + 38;
+                    st = step(1); cv.fade(fb * st.a); cv.text(fit(cv, t.artist || '', 34, w, M), x + st.dx, y, 34, G.withAlpha(WHITE, 0.78), M);
+                    if (t.album) { y += 34; st = step(2); cv.fade(fb * st.a); cv.text(fit(cv, t.album, 24, w, M), x + st.dx, y, 24, G.withAlpha(WHITE, 0.5), M); }
+                    // the progress: Apple Music's bar, the times under its ends
+                    y += 40; st = step(3); cv.fade(fb * st.a);
+                    const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, px = x + st.dx;
+                    cv.roundRect(px, y, w, 7, 3.5, G.withAlpha(WHITE, 0.22));
+                    if (dur) cv.roundRect(px, y, Math.max(7, Math.min(1, pos / dur) * w), 7, 3.5, G.withAlpha(WHITE, 0.92));
+                    cv.text(mmss(pos), px, y + 30, 16, G.withAlpha(WHITE, 0.55), M);
+                    if (dur) cv.text('-' + mmss(dur - pos), px + w, y + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
+                    const state = !cur.playing ? 'Paused' : '';
+                    if (state) cv.text(state, px + w / 2, y + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
+                });
+                cv.fade(fb);
             }
 
             /* the lyrics' layout for a song: each line wrapped, and where it sits (cached; textWidth isn't free) */
@@ -1337,19 +1385,28 @@ mgu.run({
                         centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now;
                         log.info(noLyr ? 'no lyrics (' + lyr.state + (waited ? ', ' + Math.round(since / 100) / 10 + ' s' : '') + '): cover to the middle' : 'lyrics (' + lyr.state + '): cover back beside them');
                     }
-                    centerMix = centerFrom + (centerTo - centerFrom) * easeInOut(Math.min(1, (now - centerAt) / CENTER_MS));
+                    centerMix = centerFrom + (centerTo - centerFrom) * Math.min(1, (now - centerAt) / CENTER_MS);   // (linear: the cover and names ease on their own)
                     if (centerMix !== centerTo) busy(now + 40);
-                    const C = geoCenter(A), cm = centerMix;
+                    // no lyrics: the stage (geoStage). The cover moves there from where it was and grows, the names come in beside
+                    // it (stageText); with lyrics again, all of it back the same way
+                    const C = geoStage(A), cm = centerMix, em = easeInOut(Math.min(1, cm * CENTER_MS / STAGE_COVER_MS));
+                    const toward = (F) => ({ x0: F.x0 + (C.x0 - F.x0) * em, y0: F.y0 + (C.y0 - F.y0) * em, S: Math.round(F.S + (C.S - F.S) * em) });
                     if (Q.glass) {
-                        // the glass page: its capsule fades out as the big centred cover fades in
+                        // the glass page: the capsule's small cover grows into the stage's, the capsule fades out around it
                         const fb = cv.fade();
-                        if (cm < 1) { cv.fade(fb * (1 - cm)); glassChrome(cv, Q, aC, P, now); }
-                        if (cm > 0) { cv.fade(fb * cm); coverColumn(cv, C, aC, P, now); }
+                        if (em < 1) { cv.fade(fb * (1 - em)); glassChrome(cv, Q, aC, P, now); }
                         cv.fade(fb);
+                        if (cm > 0) {
+                            const from = { x0: A.x + 24 + 8, y0: A.y + 18 + 8, S: 76 };
+                            coverColumn(cv, Object.assign({}, C, toward(from)), aC, P, now, 0);
+                            stageText(cv, C, now, cm);
+                        }
                         if (cm >= 1) moreButton(cv, A);
                     } else {
-                        const Qm = cm > 0 ? Object.assign({}, Q, { x0: Q.x0 + (C.x0 - Q.x0) * cm, y0: Q.y0 + (C.y0 - Q.y0) * cm, S: Math.round(Q.S + (C.S - Q.S) * cm) }) : Q;
-                        coverColumn(cv, Qm, aC, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
+                        const Qm = cm > 0 ? Object.assign({}, Q, toward(Q)) : Q;
+                        coverColumn(cv, Qm, aC, P, now, cm > 0 ? Math.max(0, 1 - cm * 2) : undefined);
+                        if (cm > 0) stageText(cv, C, now, cm);
+                        moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
                     }
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
