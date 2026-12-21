@@ -48,7 +48,8 @@ const SAME_ARTIST_MS = 12000;
 // one first): /tmp (RAM, emptied on a restart, outside the apps' disk quota; each app's own folder is closed to the
 // other). Whoever gets this song's picture first (the car's file, or iTunes) puts a copy there under its title and
 // artist; the other takes it from there at once. At most SHARED_MAX files each.
-const SHARED_MAX = 40;      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
+const SHARED_MAX = 40;
+const STALE_SAME_MS = 6000;     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -271,6 +272,17 @@ class Artwork {
         this.cache = new Map();      // key -> entry
         this.busy = new Set();
         this._trim();                // frees the quota an older version filled
+        // once (Dec 21): our covers kept as 'the car's own' before the same-bytes check may hold the song before's picture,
+        // and Car Lyrics trusts that mark on every play; the marks go, so each is checked against the car once more
+        if (this.opts.dir && this.opts.trustReady) {
+            const fs = require('fs'), path = require('path'), flag = path.join(this.opts.dir, '.car-marks-v2');
+            if (!fs.existsSync(flag)) {
+                let n = 0;
+                this._ownList().forEach((x) => { n++; fs.unlink(path.join(this.opts.dir, x.n + '.car'), () => {}); });
+                fs.writeFile(flag, '', () => {});
+                if (n) this.log.info('artwork: our ' + n + ' kept covers checked against the car again (marks reset once)');
+            }
+        }
         this.want = { k: null, since: 0 };
         this.ver = 0;                // bumped whenever a cover becomes ready (the screen uploads it once)
         if (this.opts.dir) { try { require('fs').mkdirSync(this.opts.dir); } catch (e) { /* there */ } }
@@ -555,7 +567,27 @@ class Artwork {
                     if (i === 23) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
                     throw Object.assign(new Error('stale'), { code: 'STALE' });
                 }
-                if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]), at: Date.now() }; this._shareCopy(track, file); }
+                // the picture itself, checked against the last song's (Dec 21, Aref: going to a song without lyrics the cover
+                // sometimes stayed the last song's): the car reuses its file names, and a file it hadn't rewritten yet passed
+                // the time checks now and then; once kept on disk marked as the car's own it was trusted on every play after.
+                // The same bytes as the last song's picture, on another album: not this song's. Waited on for STALE_SAME_MS
+                // (the car writes the new one); after that it's taken (one song under two names, Dec 20), but never kept or shared
+                const buf0 = viaShared ? null : await new Promise((ok) => fs.readFile(file, (e, b) => ok(e ? null : b)));
+                const hash = buf0 ? require('crypto').createHash('md5').update(buf0).digest('hex') : null;
+                const albumNow = norm(track.album || ''), artistNow = norm(String(track.artist || '').split(/,|&/)[0]);
+                let provisional = false;
+                if (hash && this._carHash && this._carHash.k !== k0 && this._carHash.h === hash && !(albumNow && albumNow === this._carHash.album && artistNow === this._carHash.artist)) {
+                    const since0 = this.want && this.want.k === k0 ? this.want.since : t0;
+                    // (another artist: never; a song with no picture of its own keeps the tile, not the last song's)
+                    if (Date.now() - since0 < STALE_SAME_MS || artistNow !== this._carHash.artist) {
+                        if (i === 23) this.log.info('artwork: the car\'s file holds the last song\'s picture (the same bytes): waiting for this song\'s');
+                        throw Object.assign(new Error('stale'), { code: 'STALE' });
+                    }
+                    provisional = true;
+                    this.log.info('artwork: the last song\'s picture again after ' + Math.round((Date.now() - since0) / 1000) + ' s: shown, not kept (one song under two names?)');
+                }
+                if (hash) this._carHash = { k: k0, h: hash, album: albumNow, artist: artistNow };
+                if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: albumNow, artist: artistNow, at: Date.now() }; if (!provisional) this._shareCopy(track, file); }
                 // the app may show it natively right away (Cluster Render's jpeg op): the file is this song's
                 let native = false;
                 if (this.opts.onCarFile) { try { native = this.opts.onCarFile(track, file) === true; } catch (e) { /* the decode below */ } }
@@ -567,7 +599,7 @@ class Artwork {
                     await new Promise((ok) => setTimeout(ok, NATIVE_DEFER_MS));
                     if (this.want && this.want.k !== k0) { this.log.info('artwork: skipped the decode, shown natively (another song now)'); return { skipped: true }; }
                 }
-                const buf = await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
+                const buf = buf0 || await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
                     // a soft cover first (Dec 6: each 8x8 block's average, ~2.3x faster to decode than the whole JPEG),
                     // shown at once; the sharp one replaces it a moment later, as BMW's widget shows its cover in ~1 s
@@ -575,7 +607,7 @@ class Artwork {
                     const both = await this._both(track, buf, f, 'car', !(cur && cur.state === 'ready' && cur.src === 'car' && !cur.soft), { carPath: track.cover, carMtime: st.mtime.getTime() });
                     if (both) {
                         both.src = 'car'; both.carPath = track.cover; both.carMtime = st.mtime.getTime();
-                        if (f) this._save(f, buf, true);
+                        if (f && !provisional) this._save(f, buf, true);
                         this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms (decoder process)');
                         return both;
                     }
@@ -590,7 +622,7 @@ class Artwork {
                     }
                     const v = await this._decode(buf, { f: f, reuse: this._soft(track) });
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime();
-                    if (f) this._save(f, buf, true);
+                    if (f && !provisional) this._save(f, buf, true);
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
                 }
