@@ -308,7 +308,12 @@ async function carLyrics() {
     const h = harness('aref_carlyrics', { signals, own: { scale: 1.165, ox: 70, oy: 36, extra: 53 } });
     await h.ready();
     await h.shot('MAIN', 'lyrics.png');           // the first frame starts the lookups
-    if (process.env.SCREENS_LRC_HANG) { for (const ms of [1000, 3500, 4200, 4700, 5200]) { later = ms; await h.shot('MAIN', 'nolyr-' + ms + '.png'); } return; }
+    if (process.env.SCREENS_LRC_HANG) {
+        for (let ms = 3900; ms <= 5000; ms += 100) { later = ms; await h.shot('MAIN', 'nolyr-' + ms + '.png'); }
+        later = 6000; await h.shot('MAIN', 'nolyr-glass.png');
+        h.ctx.settings.set('arrangement', 'side'); later = 6100; await h.shot('MAIN', 'nolyr-side-a.png'); later = 7500; await h.shot('MAIN', 'nolyr-side.png');
+        h.ctx.settings.set('arrangement', 'full'); return;
+    }
     await new Promise((r) => setTimeout(r, 400));
     await h.shot('MAIN', 'lyrics.png');           // the line lights up: a moment later
     later = 1000;
