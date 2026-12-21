@@ -141,6 +141,13 @@ const onImage = (name, cv) => {
     const holds = lines.filter((l) => /song change held (\d+) ms/.test(l[1])).map((l) => { const n = Number(/held (\d+) ms/.exec(l[1])[1]); return [l[0] - n - 60, l[0] + 60]; });
     const inHold = (x) => holds.some((h) => x[0] - x[1] >= h[0] && x[0] <= h[1] + x[1]);
     const moving = stalls.filter((x) => !inHold(x));
+    // (Dec 21) the drawn frames' spacing while playing (not around song changes): even pacing is what reads as smooth
+    const sends = sendLog.map((x) => x[0]), gaps = [];
+    for (let i = 1; i < sends.length; i++) { const g = sends[i] - sends[i - 1]; if (g < 400 && !holds.some((h) => sends[i] >= h[0] && sends[i] <= h[1] + 1500)) gaps.push(g); }
+    if (gaps.length) {
+        const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length, sd = Math.sqrt(gaps.reduce((a, b) => a + (b - avg) * (b - avg), 0) / gaps.length);
+        res.frame_gap = { frames: gaps.length, avg_ms: +avg.toFixed(1), spread_ms: +sd.toFixed(1), over_1_5x: gaps.filter((g) => g > avg * 1.5).length, over_50: gaps.filter((g) => g > 50).length };
+    }
     res.holds = holds.length;
     res.moving_stalls_over_100ms = moving.filter((x) => x[1] > 100).length;
     res.moving_longest_ms = moving.reduce((m, x) => Math.max(m, x[1]), 0);
