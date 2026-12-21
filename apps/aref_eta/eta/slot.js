@@ -24,7 +24,11 @@ const DEF = { x: 1465, y: 340, scale: 1 };           // (Nov 16: moved toward th
 const SLOTS = ['off', 'engine', 'temps', 'g', 'clock', 'music'];
 const MIN_MS = 150;
 const NATIVE_LEAD_MS = 120;        // a native backdrop's fade starts after the tool decoded and wrote it
-const NATIVE_BG_WAIT_MS = 600;     // (Dec 21) a native backdrop: waited for the cluster's write count, at most this long (the cover with it)
+const NATIVE_BG_WAIT_MS = 250;     // (Dec 21) a native backdrop: waited for the cluster's write count, at most this long (the cover with it;
+                                   // 600 at first: the count rarely comes, so every cover waited the whole time)
+const FRAME_M = 22;
+// the cover, its frame and the backdrop fade in by these opacity steps, FADE_STEP_MS apart (Dec 21: 5 steps of 80 ms, ~0.4 s)
+const FADE_STEPS = [0.3, 0.6, 0.85, 1], FADE_STEP_MS = 60;                // the cover's frame layer: its margin round the cover (picture px), room for the shadow
 const BG_WAIT_MS = 3000;           // a new backdrop shown after this long even if no write count came              // (500 held the cover's redraw back up to half a second after the title's)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
@@ -157,7 +161,10 @@ function draw(c, fonts) {
         }
         // BMW's look (Dec 20, Aref's photos of both widgets): a nearly square cover on a thin light frame with a soft
         // shadow, so it stands off the backdrop. Drawn here, under the cover (the native one lies on top, z 25)
-        if (m.nativeCover || (m.cover && m.cover.px && !m.cover.lowRes)) {
+        // (Dec 21, Aref: the outline came after the cover: the picture holding it is redrawn and sent once the cover shows,
+        // and the cluster's write budget held it back. With the cluster's own cover the frame is a layer of its own,
+        // frameRef, shown with the cover; here only for a cover drawn into this picture)
+        if (!m.nativeCover && m.cover && m.cover.px && !m.cover.lowRes) {
             softPatch(cv, x0, y0, x0 + n, y0 + n, 18, 0.5);
             cv.roundRect(x0 - COVER_FRAME, y0 - COVER_FRAME, n + 2 * COVER_FRAME, n + 2 * COVER_FRAME, COVER_R + COVER_FRAME, [205, 205, 210, 150]);
         }
@@ -643,6 +650,11 @@ class Slot {
         const r = this.rect(), k = r.w / SW, x0 = (SW - n) / 2, y0 = 106 - Math.round((n - 140) / 2);
         return { x: r.x + Math.round(x0 * k), y: r.y + Math.round(y0 * k), w: Math.round(n * k), h: Math.round(n * k) };
     }
+    /** The cover's frame layer: the cover's place with FRAME_M round it. */
+    frameRect(n) {
+        const r = this.rect(), k = r.w / SW, x0 = (SW - n) / 2 - FRAME_M, y0 = 106 - Math.round((n - 140) / 2) - FRAME_M, fn = n + 2 * FRAME_M;
+        return { x: r.x + Math.round(x0 * k), y: r.y + Math.round(y0 * k), w: Math.round(fn * k), h: Math.round(fn * k) };
+    }
 
     /**
      * The song's cover from the car's own file, decoded by the cluster tool (its jpeg op; Dec 6: as BMW's widget does,
@@ -657,6 +669,18 @@ class Slot {
             this.coverRef = this.cr.image({ target: 'panel', klass: 'content', z: 25, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n,
                 sampling: 'bilinear', fps: 2, visible: false });
             this.coverN = n; this.coverShown = false;
+            // the cover's frame and shadow (BMW's look): one small picture, sent once, shown and faded with the cover
+            if (this.frameRef) { try { this.cr.drop(this.frameRef); } catch (e) { /* gone */ } }
+            const fr = this.frameRect(n), fn = n + 2 * FRAME_M;
+            this.frameRef = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: fr.x, y: fr.y, w: fr.w, h: fr.h, iw: fn, ih: fn,
+                sampling: 'bilinear', fps: 1, visible: false });
+            try {
+                const fcv = new Canvas(fn, fn);
+                fcv.clear([0, 0, 0, 0]);
+                softPatch(fcv, FRAME_M, FRAME_M, FRAME_M + n, FRAME_M + n, 18, 0.5);
+                fcv.roundRect(FRAME_M - COVER_FRAME, FRAME_M - COVER_FRAME, n + 2 * COVER_FRAME, n + 2 * COVER_FRAME, COVER_R + COVER_FRAME, [205, 205, 210, 150]);
+                this.cr.pixels(this.frameRef, null, Buffer.from(fcv.d.buffer, fcv.d.byteOffset, fcv.d.length));
+            } catch (e) { this.note('slot: cover frame: ' + e.message); }
         }
         if (!this.cr.jpeg(this.coverRef, file, { crop: this.look.crop || 1, radius: COVER_R })) return false;
         this.nativeFor = title; this.key = null;
@@ -833,7 +857,8 @@ class Slot {
             if (nat && c.music.nativeCover !== true) this.key = null;      // (the picture leaves its cover out at the next draw)
             if (this.coverRef && nat !== !!this.coverShown) {
                 this.coverShown = nat;
-                if (nat) this._fadeIn(this.coverRef, this.fadeLead || 0); else this.cr.set(this.coverRef, { visible: false });
+                if (nat) { this._fadeIn(this.coverRef, this.fadeLead || 0); if (this.frameRef) this._fadeIn(this.frameRef, this.fadeLead || 0); }
+                else { this.cr.set(this.coverRef, { visible: false }); if (this.frameRef) this.cr.set(this.frameRef, { visible: false }); }
             }
             if (this.coverShown || !this.coverRef) this.fadeLead = 0;
         } catch (e) { this.note('slot: ' + e.message); }
@@ -872,9 +897,8 @@ class Slot {
 
     /** A layer in with the backdrop's own steps (the cover with its backdrop). */
     _fadeIn(ref, lead) {
-        const steps = [0.2, 0.45, 0.7, 0.9, 1];
         this.cr.set(ref, { opacity: 0, visible: true });
-        steps.forEach((o, i) => setTimeout(() => { try { this.cr.set(ref, { opacity: o }); } catch (e) { /* gone */ } }, (lead || 0) + 80 * (i + 1)));
+        FADE_STEPS.forEach((o, i) => setTimeout(() => { try { this.cr.set(ref, { opacity: o }); } catch (e) { /* gone */ } }, (lead || 0) + FADE_STEP_MS * (i + 1)));
     }
 
     /** The backdrop fades in (on) or out (off) over ~0.4 s in opacity steps (an image layer's opacity is set, not animated). */
@@ -882,10 +906,9 @@ class Slot {
         (this.bgTimers || []).forEach(clearTimeout);
         this.bgTimers = [];
         const at = (ms, fn) => this.bgTimers.push(setTimeout(() => { try { fn(); } catch (e) { /* next */ } }, ms));
-        const steps = [0.2, 0.45, 0.7, 0.9, 1];
         if (on) {
             this._bgSet({ opacity: 0, visible: true });
-            steps.forEach((o, i) => at((lead || 0) + 80 * (i + 1), () => this._bgSet({ opacity: o })));
+            FADE_STEPS.forEach((o, i) => at((lead || 0) + FADE_STEP_MS * (i + 1), () => this._bgSet({ opacity: o })));
         } else {
             [0.75, 0.5, 0.28, 0.1].forEach((o, i) => at(80 * i, () => this._bgSet({ opacity: o })));
             at(320, () => this._bgSet({ visible: false, opacity: 0 }));
@@ -899,6 +922,7 @@ class Slot {
         if (this.bar) { try { const k = this.barRect(); this.cr.set(this.bar, { x: k.x, y: k.y, w: k.w, h: k.h }); } catch (e) { /* next */ } }
         this._bgPlace();
         if (this.coverRef) { try { const c = this.coverRect(this.coverN); this.cr.set(this.coverRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
+        if (this.frameRef) { try { const c = this.frameRect(this.coverN); this.cr.set(this.frameRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
     }
 }
 
