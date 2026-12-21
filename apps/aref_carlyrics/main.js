@@ -80,6 +80,7 @@ const NOLYR_WAIT_MS = 4000;       // lyrics still not here this long into a song
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
 const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
+const STEADY_MS = 1000 / 30;     // Settings > Lyrics frame rate: Steady (Dec 21): every frame but a cover flip's at most this often, evenly
 const WORD_MS = 1000 / 40;        // a word lighting (and nothing faster moving): 40 frames a second
 const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
 const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment); its words don't:
@@ -1383,7 +1384,12 @@ mgu.run({
                 // the pace: 60 frames a second while something moves fast (a line gliding, a fade), else 30
                 const t = Date.now(), fadingIn = ctx.display && ctx.display.fadeLevel && ctx.display.fadeLevel() < 1;
                 const quick = t < busyUntil || fadingIn || (toast && t < toast.until + 50 && (t - toast.at < 300 || toast.until - t < 350));
-                const pace = quick ? 0 : t < wordUntil ? WORD_MS : SLOW_MS;
+                let pace = quick ? 0 : t < wordUntil ? WORD_MS : SLOW_MS;
+                // (Dec 21, Aref: the text still stutters. The car's log: our frames take 5-6 ms, but the head unit is busy (load
+                // 8-12, memory in swap): timers 48 ms late on average, the renderer drawing 24-53 frames a second. Asking for
+                // 40-60 there gives uneven frames, which look worse than even ones. Settings > Lyrics frame rate: Steady (default) draws
+                // everything but a flipping cover at an even 30, every other screen refresh, and leaves the car more room)
+                if (settings.get('motion_pace') !== 'fast' && !flipNow(t)) pace = Math.max(pace, STEADY_MS);
                 if (pace && t - lastDrawAt < pace - 4) return;
                 // smoothness while something moves (the word light, a glide): gaps between drawn frames, once a minute
                 // (Dec 6: the light "sometimes skips"; the kit's 10 s averages hide single late frames)
@@ -1445,7 +1451,7 @@ mgu.run({
                     }
                     // (the same song's name filled in later, an album that came after the title: straight away, no fade)
                     if (swap.rev && songShown && !songPrev && swap.key === cur.key && (songShown.title !== cur.title || songShown.artist !== cur.artist || songShown.album !== cur.album)) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
-                    if (!swap.rev) {
+                    if (!swap.rev && !holdAck && swap.key !== null) {
                         const t = now - swap.at, artReady = !!a || artState === 'error' || artState === 'missing', lyrReady = lyr.state !== 'loading';
                         if ((t >= REVEAL_MIN_MS && artReady && lyrReady) || t >= REVEAL_MAX_MS) {
                             swap.rev = now; busy(now + ART_FADE_MS);
