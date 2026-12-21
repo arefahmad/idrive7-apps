@@ -214,6 +214,7 @@ mgu.run({
             let lastCover = null;
             let slotSoon = null;
             const skip = { at: 0, title: null, covered: false };
+            const nativeTryAt = new Map();      // title -> when the shared copy was last tried natively (Dec 21)
             const coverFor = (t) => {
                 if (!artwork || !t || !t.title) return null;
                 const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover });   // cover: the car's own file
@@ -265,6 +266,19 @@ mgu.run({
                         } });
                 }
                 const t = kind === 'music' && np ? np.track() : null;
+                // (Dec 21, Aref: going back to a song, the widget had no cover) the cluster drew that song's cover from the car's
+                // file before, and only a 1/8-size copy was kept here for the HUD card, which the widget never draws big; going
+                // back, no new car file came to draw it natively again: blank. Now the shared copy of the car's picture
+                // (/tmp/aref_covers) goes to the cluster, and the small copy is let go so a full one loads
+                if (t && t.title && artwork && strip.slot && strip.slot.nativeFor !== t.title) {
+                    const kk = ART.Artwork.key({ title: t.title, artist: t.artist, album: t.album }), ee = artwork.cache.get(kk);
+                    if (ee && ee.lowRes) artwork.cache.delete(kk);
+                    if (Date.now() - (nativeTryAt.get(t.title) || 0) > 1500) {
+                        nativeTryAt.set(t.title, Date.now()); if (nativeTryAt.size > 20) nativeTryAt.delete(nativeTryAt.keys().next().value);
+                        const sf = artwork._sharedCar && artwork._sharedCar(t);
+                        if (sf && strip.slot.showCarCover(t.title, sf)) log.info('slot: cover from the shared copy of the car\'s picture ("' + t.title + '")');
+                    }
+                }
                 const cov = coverFor(t), c = SLOT.content(kind, car.data(), Date.now(), t, cov);
                 // the HUD card's song (hudcard.js)
                 strip.hudMusic = t && t.title ? { title: t.title, artist: t.artist || '', cover: cov ? { px: cov.px, n: cov.n } : null, ver: cov ? cov.n + ':' + (t.title) : '' } : null;
