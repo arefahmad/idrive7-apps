@@ -1070,6 +1070,44 @@ mgu.run({
              * word) drawn one by one in the order they're read, right to left (Dec 6, Aref: Arabic only lit when done).
              */
             const letterPos = new Map();
+            /**
+             * Where the light is in line `line` at song time p (letters): a monotone cubic (Fritsch-Carlson) through
+             * knots (each word's start, its first letter), plus (a word's end, its last letter) before a real pause
+             * (over FLOW_GAP_MS) and at the line's end; zero speed at the line's start and end and around each pause.
+             * Never backwards, never past a knot; cached on the line.
+             */
+            function phraseAt(line, flat, next, p) {
+                const wt = line.w, we = line.we;
+                let P = line._phr;
+                if (!P || P.wt !== wt || P.we !== we || P.next !== next || P.n !== flat.length) {
+                    const K = [];
+                    for (let k = 0; k < wt.length; k++) {
+                        K.push([wt[k], flat[k].c0]);
+                        const last = k + 1 >= wt.length, he = we && we[k];
+                        let end = last ? holdEnd(wt[k], flat[k].w.length, next) : wt[k + 1];
+                        if (typeof he === 'number' && he > wt[k] + 60) end = last ? Math.max(end, Math.min(he, next - 100)) : Math.min(he, wt[k + 1]);
+                        if (last || wt[k + 1] - end > FLOW_GAP_MS) K.push([end, flat[k].c1]);
+                    }
+                    // times strictly rising (a word time equal to the one before: 1 ms on)
+                    for (let k = 1; k < K.length; k++) if (K[k][0] <= K[k - 1][0]) K[k][0] = K[k - 1][0] + 1;
+                    const n = K.length, d = new Array(n).fill(0);
+                    const h = (i) => K[i + 1][0] - K[i][0], dl = (i) => (K[i + 1][1] - K[i][1]) / h(i);
+                    for (let i = 1; i < n - 1; i++) {
+                        const a = dl(i - 1), b = dl(i);
+                        if (a <= 0 || b <= 0) { d[i] = 0; continue; }
+                        const w1 = 2 * h(i) + h(i - 1), w2 = h(i) + 2 * h(i - 1);
+                        d[i] = (w1 + w2) / (w1 / a + w2 / b);
+                    }
+                    P = line._phr = { wt: wt, we: we, next: next, n: flat.length, K: K, d: d };
+                }
+                const K = P.K, d = P.d;
+                if (!K.length || p <= K[0][0]) return 0;
+                if (p >= K[K.length - 1][0]) return K[K.length - 1][1];
+                let i = 0;
+                while (i + 1 < K.length && K[i + 1][0] <= p) i++;
+                const hh = K[i + 1][0] - K[i][0], s = (p - K[i][0]) / hh, s2 = s * s, s3 = s2 * s;
+                return (2 * s3 - 3 * s2 + 1) * K[i][1] + (s3 - 2 * s2 + s) * hh * d[i] + (-2 * s3 + 3 * s2) * K[i + 1][1] + (s3 - s2) * hh * d[i + 1];
+            }
             function letters(cv, str, x, by, size, o, f, base, lit, lift) {
                 const key = size + '|' + str;
                 let L = letterPos.get(key);
@@ -1161,7 +1199,12 @@ mgu.run({
                 if (wt) {
                     // real word times (forced alignment): the word being sung lights across its own length
                     const flat = [].concat.apply([], wordLay.rows);
-                    if (flat.length === wt.length) {
+                    // (Dec 21, Aref: in a line sung in one breath, Drake's "that's just something they know", the light went
+                    // word by word: each word its own straight run at its own speed, so the speed jumped at every word.
+                    // Now one smooth curve through the whole line's word times: the light speeds up and slows down
+                    // gradually, as the voice does, and rests only at a real pause, easing into and out of it)
+                    if (flat.length === wt.length && settings.get('phrase_flow') !== false) done = phraseAt(lines[i], flat, next, p);
+                    else if (flat.length === wt.length) {
                         let k = -1;
                         while (k + 1 < wt.length && wt[k + 1] <= p) k++;
                         if (k < 0) done = 0;

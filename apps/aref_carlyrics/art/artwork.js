@@ -50,7 +50,9 @@ const SAME_ARTIST_MS = 12000;     // the car's picture taken this recently by th
 // artist; the other takes it from there at once. At most SHARED_MAX files each.
 const SHARED_MAX = 40;
 const STALE_SAME_MS = 6000;     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)
-const CAR_FIRST_TRIES = 12;     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's
+const CAR_POLL_MS = 50;         // (Dec 21: 100) how often the car's folder is looked at for this song's picture while it writes it
+const CAR_TRIES = 48;           // ... this many times (~2.4 s, as before)
+const CAR_FIRST_TRIES = 24;     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's
 const SLICE_MS = 6;            // opts.sliced: the decode's pieces, ms of the app's thread each (the frames go between)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
@@ -550,7 +552,7 @@ class Artwork {
 
     /** The car's own cover file for track (track.cover), or null: tried for up to ~2.4 s while the car writes it. */
     async _fromCar(track, f, tries) {
-        const lastTry = (tries || 24) - 1;
+        const lastTry = (tries || CAR_TRIES) - 1;
         const fs = require('fs'), t0 = Date.now();
         // the car names its file in the song's metadata only some of the time (Dec 6: 2 songs of ~10): without a name,
         // the newest picture its media service wrote in its folder since this song started (below), so covers come
@@ -566,7 +568,7 @@ class Artwork {
         // counted as old for the rest of the song: a question mark where Car Lyrics showed the cover)
         const kNow = Artwork.key(track), last = this.lastCar && this.lastCar.k !== kNow ? this.lastCar : null;
         const fresh = (t) => t >= since || (last !== null && t > last.mtime);
-        // checked every 100 ms (was 300: the cover showed up to 0.3 s after the car wrote it), still ~2.4 s in all
+        // checked every CAR_POLL_MS, 50 ms (was 300, then 100 till Dec 21: the cover showed up to that long after the car wrote it), still ~2.4 s in all
         for (let i = 0; i <= lastTry; i++) {
             try {
                 let file = track.cover, st = null;
@@ -664,7 +666,7 @@ class Artwork {
                     return v;
                 }
             } catch (e) { if (i === lastTry && e.code !== 'STALE') this.log.info('artwork: the car\'s file ' + (e.code || e.message)); }
-            await new Promise((ok) => setTimeout(ok, 100));
+            await new Promise((ok) => setTimeout(ok, CAR_POLL_MS));
         }
         return null;
     }
