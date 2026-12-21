@@ -503,6 +503,17 @@ class Lights extends EventEmitter {
         return items;
     }
 
+    /**
+     * Every light written again, as if it hadn't been (Dec 21, Aref: the upper lights went purple with the car's own
+     * turn-signal light on, then mixed to peach): something else (the car's own turn effect) painted them, and a still
+     * colour is only renewed every RENEW_MS, so ours came back up to 40 s later. Colour unchanged, as a renewal.
+     */
+    refresh() {
+        this._last.forEach((had, l) => this._last.set(l, Object.assign({}, had, { at: -Infinity })));
+        this._frame = null;
+        this._kick();
+    }
+
     /** A still colour's writes once more (a light that missed one takes it now), or the give-back once more. */
     _again() {
         if (this._checkOff) { this._gave.forEach((bus) => this._release.push({ bus, again: true })); this._gave = []; }
