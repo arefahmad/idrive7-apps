@@ -375,6 +375,38 @@ test('artwork: the last song\'s picture (the same bytes, a fresh file time) is n
 });
 const Artwork_key = (t) => ART.Artwork.key(t);
 
+test('artwork: iTunes never gives another song\'s cover (an artist match alone isn\'t enough)', async () => {
+    const r = (trackName, artistName, collectionName) => ({ trackName, artistName, collectionName, artworkUrl100: 'https://x/100x100bb.jpg' });
+    const t = { title: 'Thoughts', artist: '808Tie', album: 'Thoughts - Single' };
+    assert.strictEqual(ART.pick([r('Faces', '808Tie', 'Punk')], t), null, 'the same artist, another song: no');
+    assert.strictEqual(ART.pick([r('Thoughts', 'Someone Else', 'Other')], t), null, 'the same title, another artist: no');
+    assert.ok(ART.pick([r('Faces', '808Tie', 'Punk'), r('Thoughts', '808Tie', 'Thoughts - Single')], t).trackName === 'Thoughts', 'this song: yes');
+    assert.ok(ART.pick([r('Thoughts (Remix)', '808Tie', 'X')], t), 'a version of this title by this artist: yes');
+});
+
+test('artwork: a kept cover not known to be this album\'s waits for the car\'s own; it changes once, to the car\'s', async () => {
+    // Dec 21: the pack's showed first, then the car's replaced it ("changes before/after it flips"), or it stayed on
+    // another album's picture
+    const jpgA = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const jpgB = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const keep = fs.mkdtempSync(path.join(require('os').tmpdir(), 'covers-'));
+    const t = { title: 'Unsteady', artist: 'X Ambassadors', album: 'VHS' };
+    const online = (m, host) => Promise.resolve(host === 'itunes.apple.com'
+        ? { status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Unsteady', artistName: 'X Ambassadors', collectionName: 'Unsteady (Remixes)', artworkUrl100: 'https://x/100x100bb.jpg' }] })) }
+        : { status: 200, body: jpgA });
+    const seed = new ART.Artwork(online, { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    seed.get(t); await new Promise((r) => setTimeout(r, 800));
+    assert.strictEqual(seed.get(t).src, 'itunes');            // kept on disk: another album's picture, not marked
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_6.jpg';
+    fs.writeFileSync(file, jpgB);
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    const srcs = [];
+    const T = Object.assign({ cover: file }, t);
+    for (let k = 0; k < 30; k++) { const e = a.get(T); if (e.state === 'ready' && srcs[srcs.length - 1] !== e.src) srcs.push(e.src); await new Promise((r) => setTimeout(r, 50)); }
+    assert.deepStrictEqual(srcs, ['car'], 'the car\'s picture only, never the kept one first: ' + srcs.join(' > '));
+});
+
 test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
     // Dec 10, Aref: after a couple of skips ETA Bar's music widget showed no covers until the app restarted
     const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
