@@ -49,7 +49,8 @@ const SAME_ARTIST_MS = 12000;
 // other). Whoever gets this song's picture first (the car's file, or iTunes) puts a copy there under its title and
 // artist; the other takes it from there at once. At most SHARED_MAX files each.
 const SHARED_MAX = 40;
-const STALE_SAME_MS = 6000;     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
+const STALE_SAME_MS = 6000;
+const CAR_FIRST_TRIES = 12;     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -75,8 +76,17 @@ function pick(results, track) {
         if (/various artists/i.test(r.collectionArtistName || '')) s -= 2;          // compilations last
         return s;
     };
-    const best = list.map((r) => [score(r), r]).sort((x, y) => y[0] - x[0])[0];
-    return best[0] >= 3 ? best[1] : null;
+    // (Dec 21, Aref: "sometimes the album cover is for a different song": an artist match alone, 3, was enough, so another
+    // song by the same artist could win. Now the title, or the exact album, has to match as well as the artist)
+    const ok = (r) => {
+        const rt = norm(LyricsLib.baseTitle(r.trackName)), ra = norm(r.artistName);
+        const title = rt === t || (rt && t && (rt.indexOf(t) >= 0 || t.indexOf(rt) >= 0));
+        const artist = !a || ra.indexOf(a) >= 0 || a.indexOf(ra) >= 0;
+        const album = !!track.album && norm(r.collectionName) === norm(track.album);
+        return artist && (title || album);
+    };
+    const best = list.filter(ok).map((r) => [score(r), r]).sort((x, y) => y[0] - x[0])[0];
+    return best && best[0] >= 3 ? best[1] : null;
 }
 
 /** The artwork link at size px (iTunes serves any size: .../100x100bb.jpg -> .../600x600bb.jpg). */
@@ -439,7 +449,18 @@ class Artwork {
         // older iTunes pick (Dec 2, Aref: ETA's music widget showed other covers than Car Lyrics)
         for (const g of [fAlt, f]) {
             const v = g && await this._rawAsync(g);
-            if (v) { v.src = 'disk'; v.fromCar = g === f && fs.existsSync(f + '.car'); v.albumMatch = g === f && fs.existsSync(f + '.album'); this.log.info('artwork: decoded cover' + (g === f ? '' : ' from the pack') + (v.fromCar ? ' (the car\'s own)' : '') + ' in ' + (Date.now() - t0) + ' ms'); return v; }
+            if (v) {
+                v.src = 'disk'; v.fromCar = g === f && fs.existsSync(f + '.car'); v.albumMatch = g === f && fs.existsSync(f + '.album');
+                // not known to be this album's picture (Dec 21: the pack's showed, then the car's replaced it, or it stayed
+                // on another album's): the car gets CAR_FIRST_TRIES first, so the cover changes once, to the right one
+                if (!v.fromCar && !v.albumMatch && !ahead && (track.cover || fs.existsSync(CAR_DIR))) {
+                    const car = await this._fromCar(track, f, CAR_FIRST_TRIES);
+                    if (car && car.skipped) return null;
+                    if (car) { this.log.info('artwork: the car\'s picture first (the pack\'s isn\'t known to be this album\'s)'); return car; }
+                }
+                this.log.info('artwork: decoded cover' + (g === f ? '' : ' from the pack') + (v.fromCar ? ' (the car\'s own)' : '') + ' in ' + (Date.now() - t0) + ' ms');
+                return v;
+            }
         }
         // the car's own copy of the phone's artwork (offline; the file can come a moment after the metadata)
         // (ahead: the next song, Dec 18: never the car's folder, which only ever holds the song playing now; a prefetch
@@ -513,7 +534,8 @@ class Artwork {
     }
 
     /** The car's own cover file for track (track.cover), or null: tried for up to ~2.4 s while the car writes it. */
-    async _fromCar(track, f) {
+    async _fromCar(track, f, tries) {
+        const lastTry = (tries || 24) - 1;
         const fs = require('fs'), t0 = Date.now();
         // the car names its file in the song's metadata only some of the time (Dec 6: 2 songs of ~10): without a name,
         // the newest picture its media service wrote in its folder since this song started (below), so covers come
@@ -530,7 +552,7 @@ class Artwork {
         const kNow = Artwork.key(track), last = this.lastCar && this.lastCar.k !== kNow ? this.lastCar : null;
         const fresh = (t) => t >= since || (last !== null && t > last.mtime);
         // checked every 100 ms (was 300: the cover showed up to 0.3 s after the car wrote it), still ~2.4 s in all
-        for (let i = 0; i < 24; i++) {
+        for (let i = 0; i <= lastTry; i++) {
             try {
                 let file = track.cover, st = null;
                 // the other app already has this song's picture from the car (the shared folder): that, no waiting
@@ -555,16 +577,16 @@ class Artwork {
                     } catch (e) { /* unreadable */ }
                     // the same album as the last song the car's picture showed: the car keeps the file (Dec 6: these
                     // waited 2.4 s, then went to iTunes, and offline never got a cover)
-                    const same = this.lastCar && this.lastCar.file === file && this.lastCar.mtime === st.mtime.getTime() && this._sameSource(track, i === 23);
+                    const same = this.lastCar && this.lastCar.file === file && this.lastCar.mtime === st.mtime.getTime() && this._sameSource(track, i === lastTry);
                     if (newer) { file = newer.f; st = fs.statSync(file); }
-                    else if (!same) { if (i === 23) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
+                    else if (!same) { if (i === lastTry) this.log.info('artwork: the car\'s file is still the last song\'s'); throw Object.assign(new Error('stale'), { code: 'STALE' }); }
                     else if (i === 0) this.log.info('artwork: the same album as the last song: its picture');
                 }
                 // the picture another song already took (the same file, not rewritten since) isn't this one's, unless
                 // it's the same album (the car keeps one file for an album)
                 const k0 = Artwork.key(track), mt = st.mtime.getTime();
-                if (!viaShared && this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt && !this._sameSource(track, i === 23)) {
-                    if (i === 23) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
+                if (!viaShared && this.lastCar && this.lastCar.k !== k0 && this.lastCar.file === file && this.lastCar.mtime === mt && !this._sameSource(track, i === lastTry)) {
+                    if (i === lastTry) this.log.info('artwork: only the last song\'s picture in the car\'s folder');
                     throw Object.assign(new Error('stale'), { code: 'STALE' });
                 }
                 // the picture itself, checked against the last song's (Dec 21, Aref: going to a song without lyrics the cover
@@ -580,7 +602,7 @@ class Artwork {
                     const since0 = this.want && this.want.k === k0 ? this.want.since : t0;
                     // (another artist: never; a song with no picture of its own keeps the tile, not the last song's)
                     if (Date.now() - since0 < STALE_SAME_MS || artistNow !== this._carHash.artist) {
-                        if (i === 23) this.log.info('artwork: the car\'s file holds the last song\'s picture (the same bytes): waiting for this song\'s');
+                        if (i === lastTry) this.log.info('artwork: the car\'s file holds the last song\'s picture (the same bytes): waiting for this song\'s');
                         throw Object.assign(new Error('stale'), { code: 'STALE' });
                     }
                     provisional = true;
@@ -626,7 +648,7 @@ class Artwork {
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
                 }
-            } catch (e) { if (i === 23 && e.code !== 'STALE') this.log.info('artwork: the car\'s file ' + (e.code || e.message)); }
+            } catch (e) { if (i === lastTry && e.code !== 'STALE') this.log.info('artwork: the car\'s file ' + (e.code || e.message)); }
             await new Promise((ok) => setTimeout(ok, 100));
         }
         return null;
