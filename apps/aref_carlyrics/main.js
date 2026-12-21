@@ -1099,8 +1099,8 @@ mgu.run({
             }
             const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
             let wordLay = { key: null, rows: null };
-            let edgeSm = { line: null, v: 0, t: 0 };
-            const EDGE_TAU = 70;   // (Dec 20: 45 still moved the light in small jerks)
+            let edgeSm = { line: null, v: 0, vel: 0, t: 0 };
+            const EDGE_W = 28, EDGE_STEP_MS = 8, EDGE_RESET_MS = 1500;   // the light's spring: 28 rad/s (lag 2/28 s ~ 71 ms, as EDGE_TAU 70 was), 8 ms steps; a gap over 1.5 s starts it afresh
             /** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (held) */
             function lineSpan(chars, gap) { const c = chars * CHAR_MS; return Math.max(Math.min(c, gap - 250), Math.min(gap * 0.75, gap - 250, c * 2.5)); }
             function holdEnd(start, letters, next) {
@@ -1167,16 +1167,34 @@ mgu.run({
                             // through the word till the next one starts, instead of parking at its end; a real pause still parks)
                             if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? (wt[k + 1] - he <= FLOW_GAP_MS ? wt[k + 1] : Math.min(he, wt[k + 1])) : Math.max(end, Math.min(he, next - 100));
                             const f = Math.max(0, Math.min(1, (p - wt[k]) / Math.max(60, end - wt[k])));
-                            done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
+                            // (Dec 21) flowing on into the next word: through the space too, so it arrives at that word as it starts
+                            // (it hopped the space when the next word began: a small jerk at every word)
+                            const toC = k + 1 < wt.length && end >= wt[k + 1] ? flat[k + 1].c0 : flat[k].c1;
+                            done = flat[k].c0 + f * (toC - flat[k].c0);
                         }
                     }
                 }
-                // the light follows that point smoothly (time constant EDGE_TAU): word times a few tens of ms apart in fast
-                // rap moved it in jerks; a new line, or the singing going back, jumps
+                // the light follows that point on a critically damped spring (Dec 21, Aref: still choppy; the car's log: ~50
+                // frames a minute over 50 ms late, some up to 1 s). The old follower (EDGE_TAU) closed most of the gap at once
+                // after a late frame: a jump. A spring has momentum: after a late frame it carries on at its speed and catches
+                // up over the next frames, and every start and stop is eased. Its lag on a steady sweep, 2/EDGE_W, is ~70 ms
+                // as before (sync unchanged). Never backwards, never past the singing; a new line, or the singing going back,
+                // starts it where it is
                 {
-                    const tn = Date.now();
-                    if (edgeSm.line !== lines[i] || done < edgeSm.v - 0.5 || tn - edgeSm.t > 250) edgeSm = { line: lines[i], v: done, t: tn };
-                    else { edgeSm.v += (done - edgeSm.v) * (1 - Math.exp(-(tn - edgeSm.t) / EDGE_TAU)); edgeSm.t = tn; done = edgeSm.v; }
+                    const tn = Date.now(), S = edgeSm;
+                    if (S.line !== lines[i] || done < S.v - 1.5 || tn - S.t > EDGE_RESET_MS) edgeSm = { line: lines[i], v: done, vel: 0, t: tn };
+                    else {
+                        let dt = tn - S.t;
+                        while (dt > 0) {
+                            const h = Math.min(dt, EDGE_STEP_MS) / 1000;
+                            S.vel += (EDGE_W * EDGE_W * (done - S.v) - 2 * EDGE_W * S.vel) * h;
+                            if (S.vel < 0) S.vel = 0;
+                            S.v += S.vel * h;
+                            dt -= EDGE_STEP_MS;
+                        }
+                        if (S.v > done + 0.25) { S.v = done + 0.25; S.vel = Math.min(S.vel, 0); }
+                        S.t = tn; done = S.v;
+                    }
                 }
                 // the word being sung and how far through it (the pronunciation line follows the same word)
                 const flatW = [].concat.apply([], wordLay.rows);
