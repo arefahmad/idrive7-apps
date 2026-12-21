@@ -50,7 +50,8 @@ const SAME_ARTIST_MS = 12000;
 // artist; the other takes it from there at once. At most SHARED_MAX files each.
 const SHARED_MAX = 40;
 const STALE_SAME_MS = 6000;
-const CAR_FIRST_TRIES = 12;     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
+const CAR_FIRST_TRIES = 12;
+const SLICE_MS = 6;            // opts.sliced: the decode's pieces, ms of the app's thread each (the frames go between)     // ~1.2 s: how long the car's own picture is waited for before a pack cover not known to be this album's     // the last song's picture byte for byte: waited on this long for the car's new one (_fromCar)      // the car's picture taken this recently by the same artist's song: this one's too (_sameSource)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
 /** Lower-case words only, for comparing names ("Lil' Uzi Vert" ~ "lil uzi vert"). */
@@ -867,6 +868,9 @@ class Artwork {
             } catch (err) { this.log.warn('artwork: ' + err.message + ': decoding here'); }
         }
         if (o.dcOnly) return this.quickFromJpeg(buf);
+        // (Dec 21) opts.sliced: the full decode in slices, so the app's frames keep coming (46 % of Car Lyrics' freezes on
+        // the Dec 20 drive came right after a cover decode: 0.3-0.9 s in one go on the car)
+        if (this.opts.sliced && this.decode.sliced && !this._quickOnly()) return this.fromJpegSliced(buf, o.f, reuse);
         return this.fromJpeg(buf, o.f, reuse);
     }
     /** Kept decoded pixels (.rgba.z) for f, in the decoder process when there is one; null when none are kept. */
@@ -896,6 +900,26 @@ class Artwork {
         if (dc) e.lowRes = true;
         this._timing(dc ? 'block averages only' : reuse && reuse.blur ? 'sharp (page kept)' : 'full', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
         return e;
+    }
+
+    /**
+     * fromJpeg with the decode spread over turns of the event loop (jpeg_decoder decode.sliced: the Huffman scan in one
+     * go, then the inverse DCT and the colours in ~SLICE_MS pieces). One at a time (they'd only compete).
+     */
+    fromJpegSliced(buf, f, reuse) {
+        const run = () => {
+            const t0 = Date.now(), pause = () => new Promise((ok) => setImmediate(ok));
+            return this.decode.sliced(buf, { maxResolutionInMP: 4, maxMemoryUsageInMB: 48 }, pause, SLICE_MS).then((im) => {
+                const t1 = Date.now(), n = this.opts.px, sq = squareResample(im.data, im.width, im.height, n, Math.round(n * ART_R));
+                if (f && this.opts.keepRaw !== false) this._saveRaw(f, sq.px);
+                const t2 = Date.now(), e = this.fromPixels(sq.px, sq.avg, reuse);
+                this._timing((reuse && reuse.blur ? 'sharp (page kept)' : 'full') + ', sliced', buf.length, im, t1 - t0, t2 - t1, Date.now() - t2);
+                return e;
+            });
+        };
+        const p = (this._sliceQ || Promise.resolve()).then(run, run);
+        this._sliceQ = p.catch(() => {});
+        return p;
     }
 
     /** The decoded pixels kept beside the song's .jpg (compressed in the background), within the own-files budget. */
