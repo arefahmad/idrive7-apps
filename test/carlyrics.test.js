@@ -300,11 +300,14 @@ test('artwork: offline, a title that flips between two names for one song still 
     const B = { title: '@ my worst', artist: 'Joel Adams', album: 'misery lake - EP', cover: file };   // (the file not rewritten)
     a.get(B); await wait(200);
     assert.notStrictEqual((a.get(B) || {}).src, 'car', 'not taken at once: the car may still write a new picture');
-    await wait(3000);
-    assert.strictEqual(a.get(B).src, 'car', 'the same artist moments later: the car\'s picture, once nothing newer came');
+    // (Dec 21: the same bytes on another album wait STALE_SAME_MS, 6 s, for a new picture; then taken, not kept)
+    for (let k = 0; k < 90 && (a.get(B) || {}).src !== 'car'; k++) await wait(100);
+    assert.strictEqual(a.get(B).src, 'car', 'the same artist, nothing newer came: the car\'s picture after the wait');
     const C = { title: 'Other Song', artist: 'Someone Else', album: 'Elsewhere', cover: file };
     a.get(C); await wait(3200);
     assert.notStrictEqual((a.get(C) || {}).src, 'car', 'another artist never takes the last song\'s picture');
+    for (let k = 0; k < 50; k++) await wait(100);
+    assert.notStrictEqual((a.get(C) || {}).src, 'car', '... not even after the wait');
 });
 
 test('artwork: the two apps share covers: whoever gets the picture first, the other takes it at once', async () => {
@@ -346,6 +349,32 @@ test('artwork: the two apps share covers: whoever gets the picture first, the ot
     assert.ok(names.every((n) => /^[0-9a-f]{16}(\.car)?\.jpg$/.test(n)), 'only finished copies in the shared folder: ' + names.join(' '));
 });
 
+test('artwork: the last song\'s picture (the same bytes, a fresh file time) is never taken, nor kept, for a new album', async () => {
+    // Dec 21, Aref: going to a song without lyrics the cover sometimes stayed the last song's (and stayed on later plays)
+    const jpgA = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const jpgB = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const keep = fs.mkdtempSync(path.join(require('os').tmpdir(), 'covers-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_5.jpg';
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    fs.writeFileSync(file, jpgA);
+    const A = { title: 'Faces', artist: 'Young Thug', album: 'Punk', cover: file };
+    a.get(A); await wait(500);
+    assert.strictEqual(a.get(A).src, 'car');
+    await wait(300);
+    const B = { title: 'Thoughts', artist: '808Tie', album: 'Thoughts - Single', cover: file };
+    fs.writeFileSync(file, jpgA);                       // the car touched its file again, the same picture
+    a.get(B); await wait(2900);
+    const b1 = a.get(B) || {};
+    assert.notStrictEqual(b1.src, 'car', 'the last song\'s picture is not this song\'s');
+    assert.ok(!fs.readdirSync(keep).some((n) => n.endsWith('.car') && fs.readFileSync(path.join(keep, n.slice(0, -4))).equals(jpgA) && n !== a._file(Artwork_key(A)).split('/').pop() + '.car'), 'and not kept as this song\'s');
+    fs.writeFileSync(file, jpgB);                       // now the car writes this song's
+    for (let k = 0; k < 40 && (a.get(B) || {}).src !== 'car'; k++) await wait(100);
+    assert.strictEqual((a.get(B) || {}).src, 'car', 'the car\'s new picture is taken');
+});
+const Artwork_key = (t) => ART.Artwork.key(t);
+
 test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
     // Dec 10, Aref: after a couple of skips ETA Bar's music widget showed no covers until the app restarted
     const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
@@ -356,8 +385,11 @@ test('artwork: covers keep coming after songs skipped past while shown natively 
         { px: 300, blur: false, onCarFile: (t) => { shown.push(t.title); return true; } });
     const song = (title) => ({ title: title, artist: 'Sample Artist', album: title + ' (single)', cover: file });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    for (const title of ['First', 'Second']) { fs.writeFileSync(file, jpg); a.get(song(title)); await wait(150); }
-    fs.writeFileSync(file, jpg);
+    // (each song its own picture, as on the car: bytes after the JPEG's end make them differ; Dec 21 the same bytes on
+    // another album count as the last song's)
+    const own = (t) => Buffer.concat([jpg, Buffer.from(t)]);
+    for (const title of ['First', 'Second']) { fs.writeFileSync(file, own(title)); a.get(song(title)); await wait(150); }
+    fs.writeFileSync(file, own('Third'));
     const stays = song('Third');
     a.get(stays);
     let e = null;
