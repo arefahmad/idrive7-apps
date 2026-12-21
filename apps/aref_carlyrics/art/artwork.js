@@ -231,6 +231,16 @@ function backdrops(px, n, w, h) {
 const BLOB_PX = 128, BLOB_N = 4;
 let blobFade = null;
 function blobs(px, n) {
+    const g = blobSteps(px, n);
+    let r = g.next();
+    while (!r.done) r = g.next();
+    return r.value;
+}
+/**
+ * The blobs as steps (Dec 21): a generator that pauses (yields) after each stage of each blob (its samples, each of the
+ * three blur passes, its colours), ~20-30 ms each on the car instead of 0.1-0.5 s in one go; blobs() runs it straight.
+ */
+function* blobSteps(px, n) {
     const side = Math.round(n / 2), spots = [];
     for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) {
         const x0 = Math.round((n - side) * gx / 2), y0 = Math.round((n - side) * gy / 2);
@@ -250,14 +260,16 @@ function blobs(px, n) {
     // (Dec 18) the round fade is the same for every blob: worked out once; the lift inline, not a closure a pixel
     if (!blobFade) { blobFade = new Uint8Array(B * B); for (let y = 0; y < B; y++) for (let x = 0; x < B; x++) { const d = Math.min(1, Math.hypot(x - hb, y - hb) / hb), f = 1 - d * d * (3 - 2 * d); blobFade[y * B + x] = Math.round(255 * Math.pow(f, 1.4)); } }
     const SA = SATURATE * 1.15, DI = DIM * 1.25;
-    return picked.map((sp) => {
+    const all = [];
+    for (const sp of picked) {
         const c = new Float32Array(B * B * 3);
         for (let y = 0; y < B; y++) for (let x = 0; x < B; x++) {
             const sx = Math.min(n - 1, Math.round(sp.x0 + (x + 0.5) * k)), sy = Math.min(n - 1, Math.round(sp.y0 + (y + 0.5) * k));
             const s = (sy * n + sx) * 4, o = (y * B + x) * 3;
             c[o] = px[s]; c[o + 1] = px[s + 1]; c[o + 2] = px[s + 2];
         }
-        for (let i = 0; i < 3; i++) boxPass(c, B, B, 9);
+        yield;
+        for (let i = 0; i < 3; i++) { boxPass(c, B, B, 9); yield; }
         const out = new Uint8Array(B * B * 4);
         for (let i = 0, o = 0, q = 0; i < B * B; i++, o += 3, q += 4) {
             const r0 = c[o], g0 = c[o + 1], b0 = c[o + 2], l = 0.3 * r0 + 0.59 * g0 + 0.11 * b0;
@@ -265,8 +277,10 @@ function blobs(px, n) {
             out[q] = r < 0 ? 0 : r > 255 ? 255 : r; out[q + 1] = g < 0 ? 0 : g > 255 ? 255 : g; out[q + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
             out[q + 3] = blobFade[i];   // no visible rim: fades from the middle out
         }
-        return out;
-    });
+        all.push(out);
+        yield;
+    }
+    return all;
 }
 
 class Artwork {
@@ -945,6 +959,20 @@ class Artwork {
         });
     }
 
+    /**
+     * e.blobs from the cover's pixels: in steps with the app's frames between them when opts.sliced says so now (Dec 21:
+     * 0.1-0.5 s in one go on the car, after the song change, while the lyrics move), else in one go. e.blobsAt: when they
+     * came (Car Lyrics fades them in).
+     */
+    _blobs(e, px, n) {
+        const t = Date.now();
+        const done = (b) => { e.blobs = b; e.blobsAt = Date.now(); this.log.info('artwork timing: colour blobs ' + (Date.now() - t) + ' ms'); };
+        if (!this._slicedOk()) return done(blobs(px, n));
+        const g = blobSteps(px, n);
+        const next = () => { const r = g.next(); if (r.done) done(r.value); else setImmediate(next); };
+        next();
+    }
+
     /** The entry made from the cover's pixels (opts.px square, RGBA). */
     /** reuse: the same song's soft entry: its backdrops and blobs kept (the page stays, only the cover sharpens, and
      *  the two backdrops and the blobs aren't made again on the app's one thread, Dec 15). */
@@ -955,13 +983,13 @@ class Artwork {
         const e = { state: 'ready', at: Date.now(), cover: sq.px, n: n, tint: sq.avg };
         if (this.opts.blur && reuse && reuse.blur) {
             e.blur = reuse.blur; e.blur2 = reuse.blur2; e.blobs = reuse.blobs;
-            if (!e.blobs) setTimeout(() => { e.blobs = reuse.blobs || blobs(sq.px, n); }, this._wait(0));
+            if (!e.blobs) setTimeout(() => { if (reuse.blobs) { e.blobs = reuse.blobs; e.blobsAt = reuse.blobsAt || Date.now(); } else this._blobs(e, sq.px, n); }, this._wait(0));
         } else if (this.opts.blur) {
             const bd = backdrops(sq.px, n, BG_W, BG_H); e.blur = bd[0]; e.blur2 = bd[1];
             // the colour blobs (Flow) a moment later: the cover and its background show first (Dec 7: they cost about as
             // much as the two backdrops together, before anything showed)
             e.blobs = null;
-            setTimeout(() => { const t = Date.now(); e.blobs = blobs(sq.px, n); this.log.info('artwork timing: colour blobs ' + (Date.now() - t) + ' ms'); }, this._wait(0));   // (Car Lyrics: after a running flip)
+            setTimeout(() => this._blobs(e, sq.px, n), this._wait(0));   // (Car Lyrics: after a running flip; Dec 21: after the change, see opts.waitUntil)
         }
         return e;
     }

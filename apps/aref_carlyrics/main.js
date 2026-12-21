@@ -67,11 +67,13 @@ const LYR_IN_MS = ART_FADE_MS;    // (with ART_FADE_MS: a skip's new lyrics and 
 // lyrics fade out over SWAP_OUT_MS; then, once the cover and lyrics are both ready (at least REVEAL_MIN_MS in, as the
 // turning cover shows its new face; at most REVEAL_MAX_MS), the background and lyrics fade in together over ART_FADE_MS
 const SWAP_OUT_MS = 260, REVEAL_MIN_MS = 260, REVEAL_MAX_MS = 1500;
+const HOLD_DIM = 0.45;            // the one frame drawn at a skip, before the hold: the last song's lyrics at this (Dec 21: the skip shows at once)
+const BLOB_IN_MS = 800;           // Flow's colour blobs fade in over this once they're made (after the change, in steps)
 // a skip: the last song stays on screen as it was until the new cover is ready, up to this long, then the title, lyrics,
 // cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
 // cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
-const SWAP_HOLD_MS = 900;        // (1000 till Dec 15; 400 till Dec 21) a new song: the screen holds still this long at most while
-                                  // its cover (sharp) and colour blobs are made, then the flip and the change run with nothing
+const SWAP_HOLD_MS = 600;        // (1000 till Dec 15; 400 till Dec 21; 900 for a day: Aref, 'not so harsh' a cut) a new song: the screen holds still this long at most while
+                                  // its sharp cover is made (the colour blobs come after, in steps), then the flip and the change run with nothing
                                   // heavy under them (Dec 21, Aref: "do the work when nothing is moving", as a game loads
                                   // behind a fade: the cover decode right after the flip, as the lyrics began, was the stutter)
 const NOLYR_WAIT_MS = 4000;       // lyrics still not here this long into a song (a slow or dead hotspot: each try waits up to 10 s): the cover goes to the middle
@@ -174,7 +176,7 @@ mgu.run({
             const lyrics = new LyricsLib.Lyrics(request, log, 'CarLyrics/' + VERSION + ' (iDrive 7 head-unit app; ' + HOMEPAGE + ')', path.join(ctx.dataDir, 'lyrics'));   // kept on disk: offline next time
             // covers kept on disk (replays show at once); the sharp decode and the colour blobs after the cover's slide (Dec 14)
             let holdNow = () => false;          // (set by the frame loop below: holding the screen still for a new song)
-            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers', sliced: () => !holdNow(), quick: () => !holdNow(), waitUntil: () => flipEnd, trustReady: true });   // (offload: true, the decoder process, was 2-9 s a cover on the car, Dec 15: off)
+            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers', sliced: () => !holdNow(), quick: () => !holdNow(), waitUntil: () => Math.max(flipEnd + 500, holdNow() ? Date.now() + 1600 : 0), trustReady: true });   // (Dec 21: slow work, the blobs, after the flip and the reveal, and never during a hold)   // (offload: true, the decoder process, was 2-9 s a cover on the car, Dec 15: off)
             // songs not in English: the homelab translates them live, lines arriving as they're written (stage/translate.js)
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
@@ -659,11 +661,13 @@ mgu.run({
                 };
                 base(ids(a).bg, 1.35, 0);
                 cv.alpha(0.45); base(ids(a).bg2, 1.5, 2); cv.alpha(1);
+                const bin = a.blobs ? Math.min(1, (Date.now() - (a.blobsAt || 0)) / BLOB_IN_MS) : 0;
+                if (bin > 0 && bin < 1) busy(Date.now() + 40);
                 BLOBS.forEach((b, i) => {
-                    if (i >= a.blobs.length) return;
+                    if (!a.blobs || i >= a.blobs.length || bin <= 0) return;
                     const size = fullH * b.s * (1 + 0.14 * Math.sin(t * 0.21 + b.px * 1.7));
                     const cx = W / 2 + Math.sin(t * b.wx + b.px) * b.ax * W, cy = fullH / 2 + Math.sin(t * b.wy + b.py) * b.ay * fullH;
-                    cv.alpha(b.alpha); cv.image(ids(a).blob + i, cx - size / 2, cy - size / 2, size, size);
+                    cv.alpha(b.alpha * easeInOut(bin)); cv.image(ids(a).blob + i, cx - size / 2, cy - size / 2, size, size);
                 });
                 cv.alpha(1);
             }
@@ -673,7 +677,8 @@ mgu.run({
                     // two blurred layers of the cover drifting past each other, slowly, as Apple Music's background flows
                     // Settings > Background motion: still (default), a gentle drift, or Flow (the cover's colours swirling, below)
                     const motion = settings.get('bg_motion') || 'still', d = motion === 'drift' ? flowClock(now) : 0;
-                    if (motion === 'flow' && a.blobs && cv.pictures !== 'opaque') { flow(cv, a, flowClock(now), fullH); return dimming(cv, fullH, x0); }
+                    // (Dec 21) Flow's moving base from the start; the blobs, made after the change in steps, fade in (BLOB_IN_MS)
+                    if (motion === 'flow' && cv.pictures !== 'opaque') { flow(cv, a, flowClock(now), fullH); return dimming(cv, fullH, x0); }
                     // drift: each layer wanders ~14 % of the screen and breathes (zooms 6 % in and out) over 30-50 s, the
                     // two at different speeds, so the colours visibly flow (Nov 21: 7 % over ~1 min read as still)
                     const layer = (id, sc, fx, fy, ph) => {
@@ -1302,24 +1307,30 @@ mgu.run({
             }
 
             const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
-            let holdKey = null, holdFrom = 0, holdDone = false;
+            let holdKey = null, holdFrom = 0, holdDone = false, holdAck = false, ackKey = null;
             /** Holding the screen still for a new song (its cover still being made): the decode then runs in one go. */
             holdNow = () => !!(cur && holdKey === cur.key && !holdDone && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now()));
             ctx.loop('MAIN', 2, guard('main', async () => { const frameT0 = process.hrtime(); try {
                 if (probe) { await drawProbe(); return; }
                 // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
                 // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
+                holdAck = false;
                 if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); holdDone = false; busy(holdFrom + SWAP_HOLD_MS + 50); }
                 // (not while a cover is flipping: a skip mid-flip must not freeze it; its back face is the tile till then)
                 // (Dec 21) waited for: the sharp cover, not the quick soft one (no quick one is made while holding), and with
                 // Flow on its colour blobs; none of it is then made while things move
                 if (cur && lastDrawAt && !holdDone && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
                     const a = artFor(), failed = artState === 'error' || artState === 'missing';
-                    const artWait = !failed && (!a || a.soft || (settings.get('bg_motion') === 'flow' && a.blur && !a.blobs));
+                    const artWait = !failed && (!a || a.soft);
                     const lyrWait = lyricsNow().state === 'loading';
-                    if (artWait || lyrWait) { busy(Date.now() + 60); return; }
+                    if (artWait || lyrWait) {
+                        busy(Date.now() + 60);
+                        // (Dec 21) the skip shows at once: one frame, the last song's page with its lyrics dimmed, then still
+                        if (ackKey === cur.key) return;
+                        ackKey = cur.key; holdAck = true;
+                    }
                 }
-                if (cur && holdKey === cur.key && !holdDone) {
+                if (cur && holdKey === cur.key && !holdDone && !holdAck) {
                     holdDone = true;
                     const held = Date.now() - holdFrom;
                     if (held > 120) log.info('song change held ' + held + ' ms (the cover made while the screen was still)' + (held >= SWAP_HOLD_MS ? ': not all ready, the rest in slices' : ''));
@@ -1381,12 +1392,12 @@ mgu.run({
                     // (0.16.x let go after 4 s and showed the song's own colours: with slow covers that was the "green screen")
                     // (back on screen after a while: no turn for songs that changed off screen)
                     // (Settings > Skip animation: Fade, Dec 20: no turn; the cover crossfades as before the flip)
-                    if (cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000 && flipOn()) startFlip(now); flipSeen = cur.flipId; }
+                    if (!holdAck && cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000 && flipOn()) startFlip(now); flipSeen = cur.flipId; }
                     const lyr = lyricsNow();
                     // the song change revealed at one moment (SWAP_OUT_MS / REVEAL_*): till then the last song's background stays
-                    if (swap.key !== cur.key) {
+                    if (!holdAck && swap.key !== cur.key) {
                         const first = swap.key === null;
-                        swap = { key: cur.key, at: now, rev: first ? now : 0, old: !first && lastSynced && lastSynced.key !== cur.key ? lastSynced : null };
+                        swap = { key: cur.key, at: now, rev: first ? now : 0, old: !first && lastSynced && lastSynced.key !== cur.key ? lastSynced : null, dim: ackKey === cur.key ? HOLD_DIM : 1 };
                         if (first) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
                     }
                     // (the same song's name filled in later, an album that came after the title: straight away, no fade)
@@ -1400,10 +1411,10 @@ mgu.run({
                             if (t > REVEAL_MIN_MS + 100) log.info('song change shown ' + Math.round(t) + ' ms in (' + (artReady ? '' : 'cover not ready, ') + (lyrReady ? '' : 'lyrics not ready, ') + 'waited for both)');
                         } else busy(now + 40);
                     }
-                    const revealed = !!swap.rev, aV = revealed ? a : back.a, PV = revealed ? P : (back.P || P);
+                    const revealed = !!swap.rev && !holdAck, aV = revealed ? a : back.a, PV = revealed ? P : (back.P || P);
                     // (Settings > Skip animation: Fade, no turn: the cover crossfades with the background; the turn shows the new
                     // face itself, mid-turn, with the tile till the cover is ready)
-                    const aC = flipOn() ? a : aV;
+                    const aC = holdAck ? cov.a : flipOn() ? a : aV;
                     if (revealed && (a || !back.a || artState !== 'loading')) setBack(a, P, now);
                     backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(aV, PV); hmiBg(aV, PV);
                     // no lyrics to show (can't reach them, none, instrumental, letters it can't draw): the cover alone in the
@@ -1415,7 +1426,7 @@ mgu.run({
                     const waited = lyr.state === 'loading' && (since > NOLYR_WAIT_MS || (since > LOADING_QUIET_MS && !net.online()));
                     const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable'
                         || (lyr.state === 'synced' && !(lyr.lines && lyr.lines.length)) || waited;
-                    if (revealed && (noLyr ? 1 : 0) !== centerTo) {
+                    if (revealed && !holdAck && (noLyr ? 1 : 0) !== centerTo) {
                         centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now;
                         log.info(noLyr ? 'no lyrics (' + lyr.state + (waited ? ', ' + Math.round(since / 100) / 10 + ' s' : '') + '): cover to the middle' : 'lyrics (' + lyr.state + '): cover back beside them');
                     }
@@ -1449,11 +1460,16 @@ mgu.run({
                     // "Finding the lyrics" that flashes for half a second on every skip (Dec 6)
                     const quiet = lyr.state === 'loading' && now - (cur.since || 0) < LOADING_QUIET_MS;
                     const lk = quiet ? lyrShown : lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
-                    if (lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
+                    if (!holdAck && lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
                     const lb = cv.fade();
+                    // the skip's one frame: the last song's lyrics where they were, dimmed, nothing else of the new song yet
+                    if (holdAck) {
+                        if (lastSynced && lastSynced.key !== cur.key && cm < 1) { cv.fade(lb * HOLD_DIM * (1 - cm)); drawSynced(cv, Q, lastSynced.lines, now, lastSynced.p); }
+                        cv.fade(lb);
+                    } else {
                     // the last song's lyrics, where they were, fading out
                     if (swap.old && now - swap.at < SWAP_OUT_MS && cm < 1) {
-                        cv.fade(lb * (1 - easeInOut((now - swap.at) / SWAP_OUT_MS)) * (1 - cm)); busy(swap.at + SWAP_OUT_MS);
+                        cv.fade(lb * (swap.dim || 1) * (1 - easeInOut((now - swap.at) / SWAP_OUT_MS)) * (1 - cm)); busy(swap.at + SWAP_OUT_MS);
                         drawSynced(cv, Q, swap.old.lines, now, swap.old.p);
                     }
                     // the new ones in with the background: from the reveal or from when they came, whichever is later
@@ -1466,6 +1482,7 @@ mgu.run({
                     }
                     else if (cm < 1 && revealed && lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
                     cv.fade(lb);
+                    }
                 }
                 if (toast && Date.now() < toast.until) {
                     // fades in, and out at the end
