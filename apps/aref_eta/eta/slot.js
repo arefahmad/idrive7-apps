@@ -24,6 +24,7 @@ const DEF = { x: 1465, y: 340, scale: 1 };           // (Nov 16: moved toward th
 const SLOTS = ['off', 'engine', 'temps', 'g', 'clock', 'music'];
 const MIN_MS = 150;
 const NATIVE_LEAD_MS = 120;        // a native backdrop's fade starts after the tool decoded and wrote it
+const NATIVE_BG_WAIT_MS = 600;     // (Dec 21) a native backdrop: waited for the cluster's write count, at most this long (the cover with it)
 const BG_WAIT_MS = 3000;           // a new backdrop shown after this long even if no write count came              // (500 held the cover's redraw back up to half a second after the title's)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
@@ -700,7 +701,13 @@ class Slot {
             this.nativeBgFor = title; this.nativeBgFile = file; this.bgCover = this._nbKey(file); this.bgTitle = title;
             this.bgWait = null;
             // (the fade starts once the tool has had time to decode and write it: ~40 ms decode, ~70 ms upload)
-            if (!same) { this.bgShown = false; this.bgPending = true; this.fadeLead = NATIVE_LEAD_MS; }
+            // (Dec 21, Aref: the cover and the background didn't show together: the cluster's write budget holds the 690 KB
+            // backdrop back while the 115 KB cover goes at once, and the fade went on a fixed 120 ms. Now both wait for the
+            // cluster's count of the backdrop's write, at most NATIVE_BG_WAIT_MS: the count came for 6 of 35 in the log)
+            if (!same) {
+                this.bgShown = false; this.bgPending = true; this.fadeLead = 0;
+                this.bgWait = { from: this.writesNow && this.writesNow['21'] !== undefined ? this.writesNow['21'] : null, at: Date.now(), max: NATIVE_BG_WAIT_MS };
+            }
             return true;
         } catch (e) { this.note('slot: native backdrop: ' + e.message); return false; }
     }
@@ -809,8 +816,9 @@ class Slot {
             }
             if (this.bgWait) {
                 const w = this.writesNow && this.writesNow['21'];
-                if ((this.bgWait.from !== null && w !== undefined && w > this.bgWait.from) || Date.now() - this.bgWait.at > BG_WAIT_MS) {
-                    this.note('slot: backdrop on the cluster ' + (Date.now() - this.bgWait.at) + ' ms after it was sent' + (Date.now() - this.bgWait.at > BG_WAIT_MS ? ' (no write count seen)' : ''));
+                const maxW = this.bgWait.max || BG_WAIT_MS;
+                if ((this.bgWait.from !== null && w !== undefined && w > this.bgWait.from) || Date.now() - this.bgWait.at > maxW) {
+                    this.note('slot: backdrop on the cluster ' + (Date.now() - this.bgWait.at) + ' ms after it was sent' + (Date.now() - this.bgWait.at > maxW ? ' (no write count seen)' : ''));
                     this.bgWait = null; this.bgShown = false;     // (so the fade in below runs)
                 }
             }
