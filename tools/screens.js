@@ -9,6 +9,7 @@
  * network. The pictures are the app's own drawing, at the size it draws (1600 x 520); the values are
  * invented. Nothing here is installed on the car.
  */
+const hrms = () => { const d = process.hrtime(); return d[0] * 1e3 + d[1] / 1e6; };       // the car's Node 8 has no hrtime.bigint
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -88,9 +89,9 @@ async function bench(h, screen, name, variants) {
         const ms = [];
         for (let k = 0; k < N; k++) {
             later += 16;
-            const t = process.hrtime.bigint();
+            const t = hrms();
             await h.loops[screen]();
-            ms.push(Number(process.hrtime.bigint() - t) / 1e6);
+            ms.push(hrms() - t);
         }
         ms.sort((a, b) => a - b);
         const avg = ms.reduce((a, b) => a + b, 0) / N;
@@ -325,7 +326,7 @@ async function carLyrics() {
         const N = Number(process.env.SCREENS_WORDBENCH), ms = [], words = [];
         if (global.gc) global.gc();
         const h0 = process.memoryUsage();
-        for (let k = 0; k < N; k++) { later += 25; const t = process.hrtime.bigint(); await h.loops.MAIN(); ms.push(Number(process.hrtime.bigint() - t) / 1e6); const r = h.ctx.lastRec || null; words.push(r ? r.n : 0); }
+        for (let k = 0; k < N; k++) { later += 25; const t = hrms(); await h.loops.MAIN(); ms.push(hrms() - t); const r = h.ctx.lastRec || null; words.push(r ? r.n : 0); }
         const h1 = process.memoryUsage();
         ms.sort((a, b) => a - b);
         const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
@@ -372,10 +373,6 @@ async function carLyrics() {
     await h.shot('MAIN', 'lyrics-flip-glass.png');
     for (let k = 0; k < 80; k++) { later += 16; await h.loops.MAIN(); }
     later = 0;
-    h.ctx.settings.set('probe_tab', true);
-    h.ctx.tab(1);
-    await h.shot('MAIN', 'probe.png');
-    h.ctx.tab(0);
     await h.widget('widget.png');
     delete stubs['./http'];
 }
