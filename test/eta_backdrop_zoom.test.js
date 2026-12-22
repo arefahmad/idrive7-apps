@@ -6,7 +6,7 @@
  */
 const path = require('path'), Module = require('module'), R = path.join(__dirname, '..');
 const orig = Module._resolveFilename;
-Module._resolveFilename = function (req, parent, ...a) { if (req === './kit/canvas') return orig.call(this, path.join(R, 'kit/runtime/canvas.js'), parent, ...a); return orig.call(this, req, parent, ...a); };
+Module._resolveFilename = function (req, parent, ...a) { if (req === './px') req = path.join(R, 'apps/aref_carlyrics/art/px.js'); if (req === './kit/canvas') return orig.call(this, path.join(R, 'kit/runtime/canvas.js'), parent, ...a); return orig.call(this, req, parent, ...a); };
 const S = require(path.join(R, 'apps/aref_eta/eta/slot.js'));
 let failed = 0;
 const ok = (c, name, more) => { console.log((c ? 'ok   ' : 'FAIL ') + name + (more ? '  (' + more + ')' : '')); if (!c) failed++; };
@@ -44,24 +44,98 @@ modes.forEach(([zoom, amt]) => {
     const over = (l, t, r, b) => { let z = 0; for (let X = l; X <= r; X += 2) for (let Y = t; Y <= b; Y += 2) { const u = (X - 1268.5) / 525, v = (Y - 94) / 520; z = Math.max(z, sample(sharp, g, S.BW, S.BH, u, v), g.fill ? sample(fill, S.FULL_GEO, S.FW, S.FH, u, v) : 0); } return z; };
     ok(over(1741, 324, 1777, 364) === 0 && over(1687, 524, 1719, 549) === 0, zoom + (amt ? ' ' + amt : '') + ': nothing over the 0 or the battery');
 });
-// fast skips: five songs 40 ms apart; both layers written with the newest file, faded as one
-{
-    const calls = []; let nextRef = 1;
-    const cr = { jpegBackdrops: true, image: (o) => ({ id: nextRef++, z: o.z }), asset: () => ({ id: nextRef++ }), pixels: () => true,
-        set: (ref, o) => calls.push(['set', ref.z, JSON.stringify(o)]), jpeg: (ref, file) => { calls.push(['jpeg', ref.z, file]); return true; } };
-    const sl = new S.Slot(cr, {}, () => {}); sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, { zoom: 'blur', zoomAmt: '1.3' })); sl.create();
-    sl.bgShown = true;
-    for (let i = 1; i <= 5; i++) sl._nativeBg('Song ' + i, '/tmp/cover_' + i + '.jpg');
-    const last = (z) => calls.filter((c) => c[0] === 'jpeg' && c[1] === z).pop();
-    ok(last(20) && last(21) && last(20)[2] === '/tmp/cover_5.jpg' && last(21)[2] === '/tmp/cover_5.jpg', 'fast skips: the fill and the sharp cover both end on the newest song', 'fill ' + (last(20) || [])[2] + ', sharp ' + (last(21) || [])[2]);
-    // every fill write comes right before its sharp write (the soft one under, never a song's sharp over another's fill)
-    const seq = calls.filter((c) => c[0] === 'jpeg').map((c) => c[1] + ':' + c[2].slice(-5, -4));
-    ok(seq.join(' ') === [1, 2, 3, 4, 5].map((i) => '20:' + i + ' 21:' + i).join(' '), 'fast skips: each song\'s fill, then its sharp cover, in order', seq.join(' '));
-    calls.length = 0; sl._bgSet({ opacity: 0.45 });
-    const ops = calls.filter((c) => c[0] === 'set' && (c[1] === 20 || c[1] === 21));
-    ok(ops.length === 2 && ops[0][2] === ops[1][2], 'the fill fades with the sharp cover (same steps)');
-    sl.setLook(Object.assign({}, EDGE, { zoom: 'full' })); calls.length = 0; sl._bgSet({ opacity: 1, visible: true });
-    ok(calls.some((c) => c[1] === 20 && /"visible":false/.test(c[2])), 'the fill stays hidden in the other modes');
+// the widget's pictures: a stand-in cluster that writes a layer only while it's up (as compositor.cpp does), a while after
+// it was sent, and counts it. A picture shown is what was written last
+const wait = (ms) => new Promise((ok2) => setTimeout(ok2, ms));
+function cluster(o) {
+    const L = {}; let n = 1, sl = null;
+    const cr = { renderState: !!o.fx, fx: [], effect: (q) => { const id = n++; L[id] = { f: { a: 0, vis: !!q.visible } }; cr.fx.push(L[id].f); return id; }, bind() {}, uniform: (id, k, v) => { if (k === 'u_a') L[id].f.a = v[0]; }, jpegs: true, jpegBackdrops: true, L: L, sets: [], artWrites: 0, native: 0, own: 0, status() { if (o.counts !== false && sl) { const w = {}; Object.keys(L).forEach((id) => { if (L[id].z && (L[id].z !== 20)) w[L[id].z] = L[id].writes; }); if (o.fx) w.art = cr.artWrites; sl.writes(w); } },
+        image: (q) => { const id = n++; L[id] = { z: q.z, writes: 0, op: 1, vis: !!q.visible, now: null }; return id; }, asset: (q) => { const id = n++; L[id] = { writes: 0, art: q.format === 'rgba8' }; return id; }, drop: (id) => delete L[id],
+        put(id, what) { const l = L[id]; const go = () => { if (l.q !== what) return; if (!l.vis) { setTimeout(go, 10); return; } l.now = what; l.writes++; }; l.q = what; setTimeout(go, o.ms || 60); return true; },
+        pixels: (id, rects, px) => (L[id] && L[id].art ? (setTimeout(() => cr.artWrites++, 80), true) : L[id] && L[id].z === 25 ? (cr.own++, cr.put(id, 'px' + px[0])) : L[id] && L[id].z === 21 ? cr.put(id, 'px' + Math.round(px[(200 * S.BW + 200) * 4] / 0.6)) : true),
+        jpeg: (id, file) => { cr.native++; return cr.put(id, file); },
+        set: (id, q) => { const l = L[id]; if (!l) return; if (l.f) { if (q.visible !== undefined) l.f.vis = q.visible; return; } if (q.opacity !== undefined) l.op = q.opacity; if (q.visible !== undefined) l.vis = q.visible; if (l.z) cr.sets.push([l.z, q.opacity, q.visible]); } };
+    sl = new S.Slot(cr, {}, o.note || (() => {}));
+    sl.fonts = { bold: 'bold', med: 'medium' };
+    sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, { zoom: 'blur', zoomAmt: '1.15' })); sl.setMusic({ size: 170 }); sl.create();
+    return { cr, sl, at: (z) => { const k = Object.keys(L).map((i) => L[i]).filter((l) => l.z === z); return k[k.length - 1] || {}; } };
 }
-console.log(failed ? failed + ' failed' : 'all passed');
-process.exit(failed ? 1 : 0);
+const art = (v) => { const px = Buffer.alloc(300 * 300 * 4, 255); for (let i = 0; i < px.length; i += 4) px[i] = v; return { px: px, n: 300 }; };
+const song = (t, bg) => ({ music: { title: t, artist: 'A', cover: null, pos: null, dur: null, bg: bg || null } });
+const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
+(async () => {
+    // the shape's mask in WebAssembly is the JavaScript one
+    const PX = require(path.join(R, 'apps/aref_carlyrics/art/px.js')); await PX.load();
+    ['bmw', 'heart', 'diamond', 'square'].forEach((sh) => {
+        const look = Object.assign({}, EDGE, { opacity: 0.9, zoom: 'blur', zoomAmt: '1.15' }), g = S.geoFor(sh, look), t0 = process.hrtime(), A = S.backdropMask(sh, look, g, S.BW, S.BH), d = process.hrtime(t0);
+        for (let i = 0; i < 7; i++) S.backdropMask('square', look, g, 20 + i, 20);           // (out of the few kept)
+        const B = Buffer.from(A), J = S.maskJs(sh, look, g, S.BW, S.BH); let m = 0; for (let i = 0; i < J.length; i++) m = Math.max(m, Math.abs(J[i] - B[i]));
+        ok(m <= 2, 'shape ' + sh + ': WebAssembly and JavaScript agree', 'largest gap ' + m + ' of 255, ' + (d[0] * 1e3 + d[1] / 1e6).toFixed(0) + ' ms');
+    });
+    const COV = '/tmp/mediaramdisk_hu/covers/';
+    {   // our own decode: up within a moment of being written, cover and backdrop as one
+        const { sl, at } = cluster({}); const a = art(40);
+        sl.update(true, song('One', null)); ok(!seen(at(25)), 'no cover yet: nothing over the tile');
+        const t0 = Date.now(); sl.update(true, song('One', a));
+        while (!seen(at(25)) && Date.now() - t0 < 3000) await wait(5);
+        const ms = Date.now() - t0;
+        ok(ms < 400, 'our own cover is up soon after it is sent (3 s till Dec 22)', ms + ' ms, the cluster writing after 60');
+        ok(at(21).op === at(25).op && at(24).op === at(25).op && at(20).op === undefined || at(21).op === at(25).op, 'cover, frame and backdrop at the same opacity', [at(25).op, at(24).op, at(21).op].join(' '));
+        await wait(300); ok(at(25).op === 1 && at(21).op === 1, 'then full');
+    }
+    {   // the car's file, then ours of the same song: no second change; a file outside the car's folder never goes to the cluster
+        const { cr, sl, at } = cluster({}); sl.update(true, song('One'));
+        ok(sl.showCarCover('One', '/tmp/aref_covers/x.car.jpg') === false && cr.native === 0, 'a shared copy is not handed to the cluster (it refuses those)');
+        ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'the car\'s own file is');
+        sl.update(true, song('One', art(9))); await wait(500); sl.update(true, song('One', art(9)));
+        ok(seen(at(25)) === COV + 'a.jpg' && cr.own === 0, 'ours of the same song changes nothing');
+        // refused after all: ours takes over, never tried again for this song
+        sl.refused(false); ok(!seen(at(25)), 'a refused file: nothing shown (not the last cover)');
+        ok(sl.showCarCover('One', COV + 'a.jpg') === false, '... not tried again for this song');
+        sl.update(true, song('One', art(9))); await wait(500);
+        ok(seen(at(25)) === 'px9' && /^px[89]$/.test(seen(at(21))), '... ours instead', seen(at(25)) + ' ' + seen(at(21)));
+        ok(sl.showCarCover('Two', COV + 'b.jpg') === true, '... the next song natively again');
+    }
+    {   // fast skips and slow writes: whatever is visible always belongs to the song named, and cover and backdrop match
+        const { sl, at } = cluster({ ms: 150 }); let wrong = 0, split = 0, shown = 0, name = null, step = 0;
+        const watch = setInterval(() => { const c = seen(at(25)), b = seen(at(21)); if (c || b) shown++; if (c && b && Math.abs(c.slice(2) - b.slice(2)) > 1) split++; if (c && c !== 'px' + (name * 10) && at(25).op > 0.71) wrong++; }, 4);
+        for (const [t, ms] of [[1, 700], [2, 120], [3, 60], [4, 200], [5, 90], [6, 900], [5, 700]]) { name = t; sl.update(true, song('S' + t)); await wait(30); const a = art(t * 10); sl.update(true, song('S' + t, a)); await wait(ms); step++; }
+        clearInterval(watch);
+        ok(wrong === 0 && split === 0 && shown > 20, 'fast skips: never another song\'s cover, never two pictures at once', 'wrong ' + wrong + ', apart ' + split + ', looks ' + shown);
+        ok(seen(at(25)) === 'px50', 'going back to a song shows its cover', seen(at(25)));
+    }
+    {   // off the cluster: no layer left up (it would hold the panel); back: the cover again, without sending it twice
+        const { cr, sl, at } = cluster({}); const a = art(70); sl.update(true, song('One', a)); await wait(500);
+        const own = cr.own; sl.update(false, song('One', a)); ok(!at(25).vis && !at(24).vis && !at(21).vis, 'off the cluster: every layer hidden');
+        ok(sl.showCarCover('Two', COV + 'c.jpg') === false && !at(25).vis, '... and a new cover does not bring one up');
+        sl.update(true, song('One', a)); await wait(350); ok(seen(at(25)) === 'px70' && cr.own === own, 'back: the same picture, not sent again');
+        sl.update(false, song('Two', null)); sl.update(true, song('Two', art(80))); sl.update(false, song('Two', null)); await wait(50);
+        ok(!at(25).vis, 'hidden mid-send: stays hidden');
+    }
+    {   // a cluster that never reports a count
+        const { sl, at } = cluster({ counts: false }); const t0 = Date.now(); sl.update(true, song('One', art(30)));
+        while (!seen(at(25)) && Date.now() - t0 < 4000) await wait(5);
+        ok(Date.now() - t0 < 800, 'no write counts at all: shown after a short wait', (Date.now() - t0) + ' ms');
+    }
+    {   // Like BMW's edges: the numbers are never covered, the art reaches the ring, and it's still one fade
+        const box = { x: 1268, y: 94, w: 525, h: 520 }, M = S.bmwMasks(box), at = (A, X, Y) => A[Math.floor((Y - box.y) / box.h * 416) * 416 + Math.floor((X - box.x) / box.w * 416)] || 0;
+        let worst = 0; S.NUMBERS.forEach((n) => { for (let X = Math.max(n[0], box.x); X < Math.min(n[2], box.x + box.w); X += 2) for (let Y = Math.max(n[1], box.y); Y < Math.min(n[3], box.y + box.h); Y += 2) worst = Math.max(worst, at(M.over, X, Y)); });
+        ok(worst === 0, 'BMW edges: nothing laid over a number', 'most ' + worst);
+        ok(at(M.over, 1600, 330) > 230 && at(M.light, 1700, 330) > 200 && at(M.light, 1450, 560) > 150, 'BMW edges: the art is full inside, near the ring and in the bottom left corner', [at(M.over, 1600, 330), at(M.light, 1700, 330), at(M.light, 1450, 560)].join(' '));
+        ok(at(M.light, 1290, 300) === 0 && at(M.light, 1780, 340) === 0, 'BMW edges: nothing over the map or past the ring');
+        const { cr, sl, at: layer } = cluster({ fx: true }); sl.setLook({ edges: 'bmw', zoom: 'blur', zoomAmt: '1.15', wax: 1 }); sl.update(true, song('One'));
+        ok(sl.showCarCover('One', COV + 'a.jpg') === false, 'BMW edges: our own decode (a file cannot go into a shader picture)');
+        const t0 = Date.now(); sl.update(true, song('One', art(50))); while (!seen(layer(25)) && Date.now() - t0 < 3000) await wait(5);
+        ok(Date.now() - t0 < 900, 'BMW edges: shown once the art is written', (Date.now() - t0) + ' ms'); await wait(400);
+        ok(cr.fx.every((f) => f.a === 1 && f.vis) && layer(25).op === 1 && !layer(21).vis, 'BMW edges: art and cover full together, the old layers off');
+        sl.update(false, song('One')); ok(cr.fx.every((f) => !f.vis), 'BMW edges: off the cluster, hidden');
+    }
+    {   // the fill stays hidden in the other modes, fades with the sharp one in this
+        const { cr, sl } = cluster({}); sl.update(true, song('One', art(30))); cr.sets.length = 0; sl._bgSet({ opacity: 0.45 });
+        const f = cr.sets.filter((c) => c[0] === 20)[0], b = cr.sets.filter((c) => c[0] === 21)[0]; ok(f && b && f[1] === b[1], 'the fill fades with the sharp cover');
+        sl.setLook(Object.assign({}, EDGE, { zoom: 'full' })); cr.sets.length = 0; sl._bgSet({ opacity: 1, visible: true });
+        ok(cr.sets.some((c) => c[0] === 20 && c[2] === false), 'the fill stays hidden in the other modes');
+    }
+    console.log(failed ? failed + ' failed' : 'all passed');
+    process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e.stack); process.exit(1); });
