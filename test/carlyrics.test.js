@@ -232,7 +232,8 @@ test('artwork lookup goes through iTunes and caches the result', async () => {
     assert.strictEqual(e.state, 'ready');
     assert.ok(e.ver >= 1);
     assert.ok(calls.indexOf('itunes.apple.com/search?term=Night%20Drive%20Sample%20Artist&media=music&entity=song&limit=10') >= 0);
-    assert.ok(calls.indexOf('is1-ssl.mzstatic.com/image/x/600x600bb.jpg') >= 0);
+    // (the picture is asked for at the app's own cover size, ART_PX, not Apple's 600: Nov 27)
+    assert.ok(calls.indexOf('is1-ssl.mzstatic.com/image/x/' + ART.ART_PX + 'x' + ART.ART_PX + 'bb.jpg') >= 0, calls.join(' '));
 });
 
 test('artwork disk cache: a song played again shows offline', async () => {
@@ -246,7 +247,8 @@ test('artwork disk cache: a song played again shows offline', async () => {
     a.get(t); await new Promise((r) => setTimeout(r, 750)); a.get(t); await new Promise((r) => setTimeout(r, 200));
     const e = a.get(t);
     assert.strictEqual(e.state, 'ready'); assert.strictEqual(e.n, 300); assert.ok(!e.blur);
-    assert.strictEqual(fs.readdirSync(dir).length, 1);
+    // the JPEG, and its decoded pixels beside it (.rgba.z, kept since Nov 28)
+    assert.strictEqual(fs.readdirSync(dir).filter((f) => /\.jpg$/.test(f)).length, 1, fs.readdirSync(dir).join(' '));
     const b = new ART.Artwork(() => Promise.reject(new Error('offline')), log, undefined, { px: 300, blur: false, dir: dir });
     b.get(t); await new Promise((r) => setTimeout(r, 200));
     assert.strictEqual(b.get(t).state, 'ready');          // no wait and no network: from disk
@@ -265,7 +267,26 @@ test('artwork from the car itself: its own cover file, no internet', async () =>
     assert.strictEqual(e.state, 'ready'); assert.strictEqual(e.n, 300); assert.strictEqual(net, 0);
 });
 
-test('artwork: the car\'s own cover replaces an iTunes one when it shows up later', async () => {
+test('artwork: the car\'s own cover replaces an iTunes one that is another picture', async () => {
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg')), other = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_3.jpg';
+    const online = (m, host) => Promise.resolve(host === 'itunes.apple.com'
+        ? { status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Do Re Mi', artistName: 'blackbear', collectionName: 'Other', artworkUrl100: 'https://x/100x100bb.jpg' }] })) }
+        : { status: 200, body: jpg });
+    const a = new ART.Artwork(online, { info() {}, warn() {} }, undefined, { px: 300, blur: false });
+    const t = { title: 'Do Re Mi', artist: 'blackbear', album: 'digital druglord' };
+    a.get(t); await new Promise((r) => setTimeout(r, 300));
+    const e1 = a.get(t);
+    assert.strictEqual(e1.state, 'ready'); assert.strictEqual(e1.src, 'itunes');
+    fs.writeFileSync(file, other);
+    // (as the app: asked for every frame)
+    for (let k = 0; k < 60; k++) { a.get(Object.assign({ cover: file }, t)); await new Promise((r) => setTimeout(r, 16)); }
+    const e2 = a.get(Object.assign({ cover: file }, t));
+    assert.strictEqual(e2.src, 'car'); assert.ok(e2.ver > e1.ver);
+});
+
+test('artwork: the car\'s own cover being the picture already shown changes nothing on screen', async () => {
     const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
     const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_3.jpg';
@@ -278,9 +299,174 @@ test('artwork: the car\'s own cover replaces an iTunes one when it shows up late
     const e1 = a.get(t);
     assert.strictEqual(e1.state, 'ready'); assert.strictEqual(e1.src, 'itunes');
     fs.writeFileSync(file, jpg);
-    a.get(Object.assign({ cover: file }, t)); await new Promise((r) => setTimeout(r, 300));
+    // (as the app: asked for every frame)
+    for (let k = 0; k < 60; k++) { a.get(Object.assign({ cover: file }, t)); await new Promise((r) => setTimeout(r, 16)); }
     const e2 = a.get(Object.assign({ cover: file }, t));
-    assert.strictEqual(e2.src, 'car'); assert.ok(e2.ver > e1.ver);
+    assert.strictEqual(e2.src, 'itunes'); assert.strictEqual(e2.ver, e1.ver); assert.strictEqual(e2.fromCar, true);
+});
+
+test('artwork: the car rewrites its file after the other app shared it: the new picture, once', async () => {
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg')), other = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-')), shared = fs.mkdtempSync(path.join(require('os').tmpdir(), 'shared-')), file = dir + '/cover_MGU_MediaEngineWifi_5.jpg';
+    let decodes = 0; const log = { info(m) { if (/^artwork timing/.test(m)) decodes++; }, warn() {} };
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), log, undefined, { px: 300, blur: false, shared: shared });
+    const t = { title: 'Gilded Lily', artist: 'Cults', album: 'Offering', cover: file };
+    fs.writeFileSync(a._sharedFile(t, true), other); await new Promise((r) => setTimeout(r, 300));
+    fs.writeFileSync(file, jpg);
+    for (let k = 0; k < 150; k++) { a.get(t); await new Promise((r) => setTimeout(r, 16)); }
+    assert.ok(ART.sameLook(a.get(t).look, a.fromJpeg(jpg).look), 'the car\'s own picture'); assert.ok(decodes <= 4, decodes + ' decodes');
+});
+
+test('artwork: a song after one whose cover was on the disk never takes that song\'s car file', async () => {
+    const A = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg')), B = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg')), os = require('os');
+    for (const named of [true, false]) for (const gap of [2500, 500]) {                  // the car names its files, or not; a normal skip and a fast one
+        const ram = fs.mkdtempSync(path.join(os.tmpdir(), 'mediaramdisk-')), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'covers-'));
+        const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: dir, trustReady: true });
+        const one = { title: 'Carry Your Throne', artist: 'Jon Bellion', album: 'The Definition' }, two = { title: 'Oceans', artist: 'Seafret', album: 'Tell Me' };
+        const f = a._file(ART.Artwork.key(one)); fs.writeFileSync(f, A); fs.writeFileSync(f + '.album', '');       // the first song's cover is kept
+        const f1 = ram + '/cover_MGU_MediaEngineWifi_44.jpg', f2 = ram + '/cover_MGU_MediaEngineWifi_45.jpg', say1 = named ? { cover: f1 } : {}, say2 = { cover: f2 };
+        const ask = async (t, ms) => { const end = Date.now() + ms; let e; do { e = a.get(t); await new Promise((r) => setTimeout(r, 16)); } while (Date.now() < end); return e; };
+        await ask(Object.assign({}, one, say1), 100); fs.writeFileSync(f1, A); await ask(Object.assign({}, one, say1), gap);
+        const early = await ask(Object.assign({}, two, say2), 1500);
+        assert.ok(early.state !== 'ready', 'nothing taken while the car has not written it (named ' + named + ', ' + gap + ' ms)');
+        fs.writeFileSync(f2, B); const e = await ask(Object.assign({}, two, say2), 900);
+        assert.ok(e.state === 'ready' && ART.sameLook(e.look, a.fromJpeg(B).look), 'then its own');
+        assert.ok(fs.readFileSync(a._file(ART.Artwork.key(two))).equals(B), '... and that one kept');
+    }
+});
+
+test('artwork: WebAssembly and the plain JS make the same cover', async () => {
+    const PX = require('../apps/aref_carlyrics/art/px.js'), J = require('../apps/aref_carlyrics/vendor/jpeg_decoder.js');
+    await PX.load(); assert.ok(PX.ready());
+    ['cover.jpg', 'cover_demo.jpg'].forEach((f) => {
+        const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', f)), w = PX.cover(jpg, 300, 0), d = J(jpg, { useTArray: true });
+        const j = ART.squareResample(d.data, d.width, d.height, 300, 0).px;
+        const a = ART.lookOf(w.px, 300), b = ART.lookOf(j, 300);
+        let m = 0; for (let i = 0; i < 192; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+        assert.ok(m < 6, f + ': largest gap ' + m.toFixed(1));
+    });
+});
+
+test('artwork: offline, a title that flips between two names for one song still gets the car\'s picture', async () => {
+    // Dec 20, ETA Bar offline: "@ my worst" (HMI) / "Please Don't Go" (CarPlay), both Joel Adams, each flip a new song;
+    // the file the other name took was refused for minutes: no cover. Another artist's song still never takes it.
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_9.jpg';
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    fs.writeFileSync(file, jpg);
+    const A = { title: 'Please Don\'t Go', artist: 'Joel Adams', album: 'Please Don\'t Go - Single', cover: file };
+    a.get(A); await wait(400);
+    assert.strictEqual(a.get(A).src, 'car', 'the first name gets the car\'s picture');
+    const B = { title: '@ my worst', artist: 'Joel Adams', album: 'misery lake - EP', cover: file };   // (the file not rewritten)
+    a.get(B); await wait(200);
+    assert.notStrictEqual((a.get(B) || {}).src, 'car', 'not taken at once: the car may still write a new picture');
+    // (Dec 21: the same bytes on another album wait STALE_SAME_MS, 6 s, for a new picture; then taken, not kept)
+    for (let k = 0; k < 90 && (a.get(B) || {}).src !== 'car'; k++) await wait(100);
+    assert.strictEqual(a.get(B).src, 'car', 'the same artist, nothing newer came: the car\'s picture after the wait');
+    const C = { title: 'Other Song', artist: 'Someone Else', album: 'Elsewhere', cover: file };
+    a.get(C); await wait(3200);
+    assert.notStrictEqual((a.get(C) || {}).src, 'car', 'another artist never takes the last song\'s picture');
+    for (let k = 0; k < 50; k++) await wait(100);
+    assert.notStrictEqual((a.get(C) || {}).src, 'car', '... not even after the wait');
+});
+
+test('artwork: the two apps share covers: whoever gets the picture first, the other takes it at once', async () => {
+    // Dec 20, Aref: Car Lyrics and ETA Bar's widget showed a song's cover at different times, either one first
+    const jpg = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const shared = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aref_covers-'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_4.jpg';
+    const offline = () => Promise.reject(new Error('offline'));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const quiet = { info() {}, warn() {} };
+    const lyr = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const eta = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    // Car Lyrics reads the car's file for the song; ETA Bar's view of the car's folder has nothing for it (its file
+    // already taken, a name that doesn't exist yet: the cases where it waited or gave up)
+    fs.writeFileSync(file, jpg);
+    const S = { title: 'Night Drive', artist: 'Sample Artist', album: 'Demo Tapes', cover: file };
+    lyr.get(S); await wait(400);
+    assert.strictEqual(lyr.get(S).src, 'car', 'the first app has the car\'s picture');
+    const old = (Date.now() - 60000) / 1000; fs.utimesSync(file, old, old);      // (to the other app: an old file, the last song's)
+    const S2 = Object.assign({}, S, { album: 'Demo Tapes (Deluxe)', cover: '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_99.jpg' });
+    const t0 = Date.now();
+    eta.get(S2); let e;
+    for (let k = 0; k < 30 && !(e && e.state === 'ready'); k++) { await wait(50); e = eta.get(S2); }
+    assert.strictEqual(e && e.src, 'car', 'the other app takes it from the shared folder');
+    assert.ok(Date.now() - t0 < 1000, 'at once, not after the ~2.4 s wait (' + (Date.now() - t0) + ' ms)');
+    // iTunes: one app online finds it, the other (offline) takes that picture
+    const online = (m, host) => Promise.resolve(host === 'itunes.apple.com'
+        ? { status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Morning Light', artistName: 'Sample Artist', collectionName: 'Demo', artworkUrl100: 'https://x/100x100bb.jpg' }] })) }
+        : { status: 200, body: jpg });
+    const on = new ART.Artwork(online, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const off = new ART.Artwork(offline, quiet, undefined, { px: 300, blur: false, shared: shared });
+    const M = { title: 'Morning Light', artist: 'Sample Artist', album: 'Demo' };
+    on.get(M); await wait(400);
+    assert.strictEqual(on.get(M).src, 'itunes');
+    off.get(M); await wait(400);
+    assert.strictEqual((off.get(M) || {}).state, 'ready', 'offline, the other app\'s iTunes picture');
+    const names = fs.readdirSync(shared);
+    assert.ok(names.every((n) => /^[0-9a-f]{16}(\.car)?\.jpg$/.test(n)), 'only finished copies in the shared folder: ' + names.join(' '));
+});
+
+test('artwork: the last song\'s picture (the same bytes, a fresh file time) is never taken, nor kept, for a new album', async () => {
+    // Dec 21, Aref: going to a song without lyrics the cover sometimes stayed the last song's (and stayed on later plays)
+    const jpgA = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const jpgB = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const keep = fs.mkdtempSync(path.join(require('os').tmpdir(), 'covers-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_5.jpg';
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    fs.writeFileSync(file, jpgA);
+    const A = { title: 'Faces', artist: 'Young Thug', album: 'Punk', cover: file };
+    a.get(A); await wait(500);
+    assert.strictEqual(a.get(A).src, 'car');
+    await wait(300);
+    const B = { title: 'Thoughts', artist: '808Tie', album: 'Thoughts - Single', cover: file };
+    fs.writeFileSync(file, jpgA);                       // the car touched its file again, the same picture
+    a.get(B); await wait(2900);
+    const b1 = a.get(B) || {};
+    assert.notStrictEqual(b1.src, 'car', 'the last song\'s picture is not this song\'s');
+    assert.ok(!fs.readdirSync(keep).some((n) => n.endsWith('.car') && fs.readFileSync(path.join(keep, n.slice(0, -4))).equals(jpgA) && n !== a._file(Artwork_key(A)).split('/').pop() + '.car'), 'and not kept as this song\'s');
+    fs.writeFileSync(file, jpgB);                       // now the car writes this song's
+    for (let k = 0; k < 40 && (a.get(B) || {}).src !== 'car'; k++) await wait(100);
+    assert.strictEqual((a.get(B) || {}).src, 'car', 'the car\'s new picture is taken');
+});
+const Artwork_key = (t) => ART.Artwork.key(t);
+
+test('artwork: iTunes never gives another song\'s cover (an artist match alone isn\'t enough)', async () => {
+    const r = (trackName, artistName, collectionName) => ({ trackName, artistName, collectionName, artworkUrl100: 'https://x/100x100bb.jpg' });
+    const t = { title: 'Thoughts', artist: '808Tie', album: 'Thoughts - Single' };
+    assert.strictEqual(ART.pick([r('Faces', '808Tie', 'Punk')], t), null, 'the same artist, another song: no');
+    assert.strictEqual(ART.pick([r('Thoughts', 'Someone Else', 'Other')], t), null, 'the same title, another artist: no');
+    assert.ok(ART.pick([r('Faces', '808Tie', 'Punk'), r('Thoughts', '808Tie', 'Thoughts - Single')], t).trackName === 'Thoughts', 'this song: yes');
+    assert.ok(ART.pick([r('Thoughts (Remix)', '808Tie', 'X')], t), 'a version of this title by this artist: yes');
+});
+
+test('artwork: a kept cover not known to be this album\'s waits for the car\'s own; it changes once, to the car\'s', async () => {
+    // Dec 21: the pack's showed first, then the car's replaced it ("changes before/after it flips"), or it stayed on
+    // another album's picture
+    const jpgA = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover.jpg'));
+    const jpgB = fs.readFileSync(path.join(__dirname, 'fixtures', 'cover_demo.jpg'));
+    const keep = fs.mkdtempSync(path.join(require('os').tmpdir(), 'covers-'));
+    const t = { title: 'Unsteady', artist: 'X Ambassadors', album: 'VHS' };
+    const online = (m, host) => Promise.resolve(host === 'itunes.apple.com'
+        ? { status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Unsteady', artistName: 'X Ambassadors', collectionName: 'Unsteady (Remixes)', artworkUrl100: 'https://x/100x100bb.jpg' }] })) }
+        : { status: 200, body: jpgA });
+    const seed = new ART.Artwork(online, { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    seed.get(t); await new Promise((r) => setTimeout(r, 800));
+    assert.strictEqual(seed.get(t).src, 'itunes');            // kept on disk: another album's picture, not marked
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mediaramdisk-'));
+    const file = '/tmp/' + path.basename(dir) + '/cover_MGU_MediaEngineWifi_6.jpg';
+    fs.writeFileSync(file, jpgB);
+    const a = new ART.Artwork(() => Promise.reject(new Error('offline')), { info() {}, warn() {} }, undefined, { px: 300, blur: false, dir: keep });
+    const srcs = [];
+    const T = Object.assign({ cover: file }, t);
+    for (let k = 0; k < 30; k++) { const e = a.get(T); if (e.state === 'ready' && srcs[srcs.length - 1] !== e.src) srcs.push(e.src); await new Promise((r) => setTimeout(r, 50)); }
+    assert.deepStrictEqual(srcs, ['car'], 'the car\'s picture only, never the kept one first: ' + srcs.join(' > '));
 });
 
 test('artwork: covers keep coming after songs skipped past while shown natively (ETA Bar)', async () => {
@@ -293,8 +479,11 @@ test('artwork: covers keep coming after songs skipped past while shown natively 
         { px: 300, blur: false, onCarFile: (t) => { shown.push(t.title); return true; } });
     const song = (title) => ({ title: title, artist: 'Sample Artist', album: title + ' (single)', cover: file });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    for (const title of ['First', 'Second']) { fs.writeFileSync(file, jpg); a.get(song(title)); await wait(150); }
-    fs.writeFileSync(file, jpg);
+    // (each song its own picture, as on the car: bytes after the JPEG's end make them differ; Dec 21 the same bytes on
+    // another album count as the last song's)
+    const own = (t) => Buffer.concat([jpg, Buffer.from(t)]);
+    for (const title of ['First', 'Second']) { fs.writeFileSync(file, own(title)); a.get(song(title)); await wait(150); }
+    fs.writeFileSync(file, own('Third'));
     const stays = song('Third');
     a.get(stays);
     let e = null;

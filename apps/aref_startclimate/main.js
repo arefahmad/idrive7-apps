@@ -260,6 +260,9 @@ mgu.run({
                 if (!(cm || sw)) note('heat: climate not connected');
                 else if (coldEnough(remoteInside)) heatNow('in the car after a remote start').catch(() => {});
                 else note('heat: not cold enough (inside ' + remoteInside + ' at the remote start, setting ' + (settings.get('heat_when') || 'cold') + ' below ' + (Number(settings.get('heat_below')) || 60) + ')');
+            } else if (k.kind === 'restart') {
+                // the app restarted mid-drive, or auto start-stop at a light: the same drive, so nothing changes (as 0.6.4)
+                droveOff = true;
             } else if (k.kind === 'manual') {
                 // a start he made himself with no remote start before it: no heat, and the driving temperature now, not
                 // the warm-up one the car kept from when it went off

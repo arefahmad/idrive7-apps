@@ -2,7 +2,7 @@
   "id": "aref_eta",
   "title": "ETA Bar",
   "description": "Apple Maps' arrival time, time left and distance on the instrument cluster while Apple Maps guides on CarPlay. Two presets: the bottom strip's blank space (black, smoked, outline or plain), or an island at the top that pops out of the driver attention camera like iPhone's Dynamic Island, once or every 10 s to 5 min. Updates with every route change. Starts with the car. Needs the Cluster renderer tool from the Store.",
-  "version": "1.39.10",
+  "version": "1.40.0",
   "vendor": "aref",
   "loggingId": "OAR7",
   "mguAppStartType": "autostart",
@@ -478,6 +478,22 @@
       ]
     },
     {
+      "key": "music_edges",
+      "label": "Music backdrop edges",
+      "type": "choice",
+      "default": "bmw",
+      "options": [
+        [
+          "bmw",
+          "Like BMW's (up to the ring, numbers show through)"
+        ],
+        [
+          "custom",
+          "My own (the four edges below)"
+        ]
+      ]
+    },
+    {
       "key": "music_edge_top",
       "label": "Music backdrop: top edge",
       "type": "choice",
@@ -638,6 +654,74 @@
       ]
     },
     {
+      "key": "music_zoom",
+      "label": "Music backdrop zoom",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "As it was (fills the shape)"
+        ],
+        [
+          "fit",
+          "3% zoomed out (no gaps)"
+        ],
+        [
+          "blur",
+          "Blurred fill (zoom out more: amount below)"
+        ]
+      ]
+    },
+    {
+      "key": "music_zoom_blur",
+      "label": "Blurred fill: how far out",
+      "type": "choice",
+      "default": "1.3",
+      "options": [
+        [
+          "1.15",
+          "A little (1.15x)"
+        ],
+        [
+          "1.3",
+          "More (1.3x)"
+        ],
+        [
+          "1.5",
+          "Lots (1.5x)"
+        ],
+        [
+          "whole",
+          "The whole cover inside the face"
+        ]
+      ]
+    },
+    {
+      "key": "music_wax",
+      "label": "Music backdrop finish",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "None (as it is)"
+        ],
+        [
+          "light",
+          "Light wax"
+        ],
+        [
+          "bmw",
+          "Wax, like BMW's"
+        ],
+        [
+          "strong",
+          "Heavy wax"
+        ]
+      ]
+    },
+    {
       "key": "music_crop",
       "label": "Music: crop the explicit badge corner (cover and backdrop)",
       "type": "choice",
@@ -768,6 +852,12 @@
       "label": "HUD test grid for 30 s (take a photo of the windscreen)",
       "type": "bool",
       "default": false
+    },
+    {
+      "key": "cluster_grid",
+      "label": "Cluster test grid for 60 s, over the right gauge (take a straight-on photo)",
+      "type": "bool",
+      "default": false
     }
   ],
   "repoCredit": false,
@@ -777,6 +867,8 @@
   "share": [
     "aref_carlyrics/car/nowplaying.js",
     "aref_carlyrics/art/artwork.js",
+    "aref_carlyrics/art/px.js",
+    "aref_carlyrics/art/px_wasm.js",
     "aref_carlyrics/stage/lyrics.js",
     "aref_carlyrics/vendor/jpeg_decoder.js",
     "aref_carlyrics/net/http.js"
