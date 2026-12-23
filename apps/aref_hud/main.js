@@ -44,16 +44,29 @@ mgu.run({
         // the HUD layer
         let cr = null, ref = null, shownKey = null, visible = false, lastDraw = 0, lastPic = null, lastView = null;
         let sideRef = null, sideKey = null, sideVisible = false, others = '';
+        let barRef = null, barShown = false, barRectKey = '', barCol = '', barFill = -1, barLim = -1;
+        // a rounded bar from 0 to u_fill of its width, in u_col (u_px: its size in pixels, for the round ends)
+        // the layer is the bar with u_pad px above and below for the limit's tick (white, 4 px, over the fill, at u_lim)
+        const BAR_FS = 'precision mediump float;uniform float u_fill;uniform float u_lim;uniform float u_pad;uniform vec3 u_col;uniform vec2 u_px;varying vec2 v_uv;' +
+            'void main(){vec2 p=v_uv*u_px;float h=u_px.y-2.0*u_pad;float r=h*0.5;float w=max(h,u_fill*u_px.x);float cx=clamp(p.x,r,w-r);' +
+            'float d=length(vec2(p.x-cx,p.y-u_pad-r))-r;float a=clamp(0.5-d,0.0,1.0)*step(0.001,u_fill);' +
+            'float lx=u_lim*u_px.x;float t=clamp(2.5-abs(p.x-lx),0.0,1.0);' +
+            'vec3 c=mix(u_col,vec3(1.0),t);gl_FragColor=vec4(c,max(a,t));}';
         const c = CR.loadClient();
         if (c.error) log.warn('hud: ' + c.text);
         else {
             cr = new c.ClusterRender('aref_hud', c.sock);
             cr.on('ready', () => { log.info('hud: connected'); shownKey = null; });
-            cr.on('refused', (op, r, why) => log.warn('hud: refused ' + op + ': ' + why));
+            cr.on('refused', (op, r, why) => { log.warn('hud: refused ' + op + ': ' + why); if (barRef && r === barRef) { barRef = null; log.warn('hud: no shader rev bar: the picture draws it'); } });
             ref = cr.image({ target: 'hud', klass: 'overlay', z: 3, x: SLOT.x, y: SLOT.y, w: D.W, h: D.H, iw: D.W, ih: D.H, sampling: 'bilinear', fps: 15, visible: false });
             // the small column beside the map (Maps on cluster on the HUD in Sport): the right edge, clear of a map
             // up to 78 % of the HUD's width (it ends at x ~712)
             sideRef = cr.image({ target: 'hud', klass: 'overlay', z: 3, x: 800 - D.SW - 4, y: 90, w: D.SW, h: D.SH, iw: D.SW, ih: D.SH, sampling: 'bilinear', fps: 4, visible: false });
+            // the rev bar's fill: a shader the HUD draws itself from one number (Dec 20, Aref: the rpm lagged a lot on a
+            // pull; the whole picture went at most 4 times a second, the rpm in 250 steps). Moved 25 times a second, the
+            // picture under it only redrawn when its words change. No shader layer (an older Cluster Render): as before
+            try { barRef = cr.effect && cr.effect({ target: 'hud', klass: 'overlay', z: 4, x: SLOT.x + 20, y: SLOT.y + 78, w: D.W - 40, h: 16, fs: BAR_FS, visible: false }); } catch (e) { barRef = null; }
+            if (barRef) { cr.uniform(barRef, 'u_fill', [0]); cr.uniform(barRef, 'u_lim', [0.6]); cr.uniform(barRef, 'u_pad', [8]); cr.uniform(barRef, 'u_col', [0.13, 0.77, 0.37]); cr.uniform(barRef, 'u_px', [D.W - 40, 32]); }
             cr.on('status', (text) => {
                 const apps = {};
                 String(text || '').split('\n').forEach((line) => {
@@ -97,7 +110,8 @@ mgu.run({
                     const perMin = (oil - oilHist[0][1]) / ((now - oilHist[0][0]) / 60000);
                     if (perMin > 0.2) { const m = Math.ceil((warmAt - oil) / perMin); eta = m <= 1 ? 'under 1 min' : 'about ' + m + ' min'; }
                 }
-                top = { kind: 'warm', rpm: r, limit: limit, redline: red, oilText: 'Oil ' + temp(oil), pct: pct, eta: eta, key: 'w' + r + '|' + limit + '|' + Math.round(oil) + '|' + pct + '|' + eta };
+                top = { kind: 'warm', rpm: barRef ? rpm : r, limit: limit, redline: red, oilText: 'Oil ' + temp(oil), pct: pct, eta: eta, noFill: !!barRef,
+                    key: 'w' + (barRef ? '' : r) + '|' + limit + '|' + Math.round(oil) + '|' + pct + '|' + eta };
             } else if (phase === 'ready') top = { kind: 'ready', key: 'ready' };
             // Settings > Show the Store, network and battery: when stopped (speed ~0 for STOP_MS: red lights too), only
             // in Park, always, or never. It shows together with the warm-up: the two make room for each other.
@@ -161,6 +175,27 @@ mgu.run({
             // shown only with a picture of what it should show sent: never an empty or stale layer
             if (!visible && shownKey === v.key) { visible = true; cr.set(ref, { visible: true }); }
         }), FRAME_MS);
+
+        // the shader rev bar: where the picture's bar is (it moves while the two parts make room), its length and colour
+        setInterval(guard('rev bar', () => {
+            if (!cr || !barRef) return;
+            const v = lastView, top = v && v.top;
+            const on = !!(visible && !others && top && top.kind === 'warm' && top.noFill);
+            if (!on) { if (barShown) { barShown = false; cr.set(barRef, { visible: false }); } return; }
+            const b = D.barRect(v.mix || 0), pad = Math.round(b.tk), rk = [b.x, b.y, b.w, b.h, pad].map(Math.round).join(',');
+            if (rk !== barRectKey) {
+                barRectKey = rk;
+                cr.set(barRef, { x: SLOT.x + Math.round(b.x), y: SLOT.y + Math.round(b.y) - pad, w: Math.round(b.w), h: Math.round(b.h) + 2 * pad });
+                cr.uniform(barRef, 'u_px', [Math.round(b.w), Math.round(b.h) + 2 * pad]); cr.uniform(barRef, 'u_pad', [pad]);
+            }
+            const lim = Math.max(0, Math.min(1, top.limit / Math.max(top.redline, 1000)));
+            if (lim !== barLim) { barLim = lim; cr.uniform(barRef, 'u_lim', [lim]); }
+            const rpm = car.data().rpm || 0, max = Math.max(top.redline, 1000), f = Math.max(0, Math.min(1, rpm / max));
+            if (Math.abs(f - barFill) > 0.0005) { barFill = f; cr.uniform(barRef, 'u_fill', [f]); }
+            const col = D.barColour(rpm, top.limit);
+            if (col !== barCol) { barCol = col; const n = (i) => parseInt(col.slice(1 + i * 2, 3 + i * 2), 16) / 255; cr.uniform(barRef, 'u_col', [n(0), n(1), n(2)]); }
+            if (!barShown) { barShown = true; cr.set(barRef, { visible: true }); }
+        }), 40);
 
         ui.onClick('BTN_PREVIEW', guard('preview', () => { previewUntil = Date.now() + 10000; }));
 

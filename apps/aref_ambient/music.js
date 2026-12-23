@@ -75,6 +75,7 @@ class Music {
     static colourHue(pos, period) { const h = 20 * Math.sin(2 * Math.PI * pos / (period * 64)); return (h + 360) % 360; }
 
     _follow() {
+        if (!this.on()) { if (this.cur) { this.cur = null; this.map = null; this.clk = null; } return; }   // (Music off: nothing to follow, Dec 15)
         const t = this.np.track();
         if (!t) return;
         const key = t.title + '|' + t.artist;

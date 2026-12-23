@@ -43,7 +43,7 @@ const shot = async (name) => {
 };
 (async () => {
   require(path.join(JS, 'app.js'));
-  const api = await hubStart;
+  await hubStart; const api = await ctx.hubStarted;
   await new Promise((r) => setTimeout(r, 500));
   await shot('00-tiles');
   for (const m of api.mods) {

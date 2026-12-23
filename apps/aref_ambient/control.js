@@ -29,6 +29,7 @@ const NIGHT = 0.5;
 // the turn glow: indicator amber (it was green, Dec 9), steady on that side while the signal is on
 const GLOW = [255, 110, 0], RED = [255, 0, 0];
 const TURN_HOLD_MS = 1300;      // the signal off this long before the glow goes (it may report each blink)
+const TURN_REPAINT_AGAIN_MS = 1500;   // after the signal: our colour written over everything again, then once more this much later
 const steady = (rgb) => () => ({ rgb, bright: 100 });
 /* On one frame, dark the next (the light on at no brightness: black, not the car's own colour). */
 const blink = (rgb) => (t, on) => (on ? { rgb, bright: 100 } : { rgb: [0, 0, 0], bright: 0 });
@@ -123,8 +124,23 @@ class Control {
     turn(side) {
         side = side || null;
         clearTimeout(this._turnOff);
-        if (!side && this._turn) { this._turnOff = setTimeout(() => { this._turn = null; this.signals(); }, TURN_HOLD_MS); return; }
+        if (!side && this._turn) {
+            this._turnOff = setTimeout(() => {
+                this._turn = null; this.signals();
+                // the car's own turn-signal light (iDrive: ambient light with the indicators) paints the same LEDs and leaves
+                // them in its own colour (Dec 21: purple, then a peach mix, while ours was orange): every light ours again
+                // now that it's over, and once more a moment later in case the car's effect ran on
+                this._repaintAfterTurn();
+            }, TURN_HOLD_MS);
+            return;
+        }
         this._turn = side; this.signals();
+    }
+    _repaintAfterTurn() {
+        clearTimeout(this._turnRepaint);
+        if (this._away || !this.lights.refresh) return;
+        this.lights.refresh();
+        this._turnRepaint = setTimeout(() => { if (!this._turn && !this._away) this.lights.refresh(); }, TURN_REPAINT_AGAIN_MS);
     }
 
     /**

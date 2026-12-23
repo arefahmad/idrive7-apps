@@ -9,6 +9,7 @@
  * network. The pictures are the app's own drawing, at the size it draws (1600 x 520); the values are
  * invented. Nothing here is installed on the car.
  */
+const hrms = () => { const d = process.hrtime(); return d[0] * 1e3 + d[1] / 1e6; };       // the car's Node 8 has no hrtime.bigint
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -88,9 +89,9 @@ async function bench(h, screen, name, variants) {
         const ms = [];
         for (let k = 0; k < N; k++) {
             later += 16;
-            const t = process.hrtime.bigint();
+            const t = hrms();
             await h.loops[screen]();
-            ms.push(Number(process.hrtime.bigint() - t) / 1e6);
+            ms.push(hrms() - t);
         }
         ms.sort((a, b) => a - b);
         const avg = ms.reduce((a, b) => a + b, 0) / N;
@@ -111,11 +112,11 @@ function harness(id, opts) {
     let widgetFn = null;
     const ctx = {
         spec, dataDir, display: null,
-        log: { info() {}, warn() {}, error(m) { console.error(id + ': ' + m); }, debug() {} },
+        log: opts.log || { info() {}, warn() {}, error(m) { console.error(id + ': ' + m); }, debug() {} },
         settings: { get: (k) => values[k], set: (k, v) => { values[k] = v; }, onChange() {} },
         theme: () => themes.theme(values.theme),
         canvas: (w, h) => {                     // what the car gives an app to draw on: a recording
-            const r = new Recorder(w, h);
+            const r = new Recorder(w, h); ctx.lastRec = r;
             if (opts.own) { r.own = true; r.place = { scale: opts.own.scale, ox: opts.own.ox, oy: opts.own.oy, full: true }; r.extra = opts.own.extra; r.chrome = { tabs: null }; }
             return r;
         },
@@ -126,8 +127,8 @@ function harness(id, opts) {
         widget: { loop: (fps, fn) => { widgetFn = fn; }, set() {}, onChange() {}, active: () => true },
         ui: {
             onClick: (b, fn) => { clicks[b] = fn; }, text() { return Promise.resolve(); }, visible() { return Promise.resolve(); },
-            open() { return Promise.resolve(); }, isVisible: () => true,
-            image: (name, cv) => { images[name] = cv; return Promise.resolve(); },
+            open() { return Promise.resolve(); }, isVisible: () => visible, onVisible: (fn) => { visibleFns.push(fn); },
+            image: (name, cv) => { images[name] = cv; return opts.onImage ? opts.onImage(name, cv) : Promise.resolve(); },
         },
     };
     stubs['./kit/mgu'] = { run: (app) => { ctx.started = app.start(ctx); } };
@@ -172,8 +173,9 @@ function carStub(d) {
 
 const DAY = 86400000, NOW = Date.UTC(2026, 10, 6, 23, 30);
 const realNow = Date.now;
-let later = 0;                 // ms the clock has moved on (animations)
-Date.now = () => NOW + later;
+let later = 0;
+let visible = true; const visibleFns = [];   // the page on screen or not (Car Lyrics' idle and wake)                 // ms the clock has moved on (animations)
+if (!process.env.SCREENS_REALTIME) Date.now = () => NOW + later;   // (the replay rig runs on real time)
 const tick = (s) => NOW - s * 1000;
 
 async function carCare() {
@@ -287,10 +289,11 @@ async function carLyrics() {
         '[00:23.50]Leaving all the lights of town', '[00:28.00]', '[00:31.00]And the night keeps rolling on', '[00:35.50]Like the last line of a song',
         '[00:40.00]Hold on, hold on', '[00:44.00]We were never meant to stay'].join('\n');
     const meta = [{ key: 'TITLE', value: { stringValue: 'Night Drive' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }, { key: 'ALBUM', value: { stringValue: 'Demo Tapes' } }];
+    let mp = null;           // the media player's handlers (a skip, below)
     const signals = {
         loadConfig: (iface) => (/MediaPlayer$/.test(iface) ? { instances: ['CarPlayMedia'], fields: { currentItemMetadata: {}, currentItemTime: {}, playerState: {}, playbackSpeed: {} } } : { instances: [], fields: {} }),
         watch: (iface, inst, h) => {
-            if (inst === 'CarPlayMedia' && h.currentItemMetadata) { h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
+            if (inst === 'CarPlayMedia' && h.currentItemMetadata) { mp = h; h.currentItemMetadata(meta); h.currentItemTime({ elapsed: 24900, total: 212000 }); h.playerState('PLAYER_STATE_PLAY'); h.playbackSpeed(1000); }
             if (inst === 'CarPlayMedia' && h.nextItemMetadata) h.nextItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
             return Promise.resolve({ available: true, error: null });
         },
@@ -298,6 +301,7 @@ async function carLyrics() {
     const cover = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'cover_demo.jpg'));
     stubs['./http'] = { client: () => ({ online: () => true, request: (m, host) => {
         if (host === 'itunes.apple.com') return Promise.resolve({ status: 200, body: Buffer.from(JSON.stringify({ results: [{ trackName: 'Night Drive', artistName: 'Sample Artist', artworkUrl100: 'https://is1-ssl.mzstatic.com/x/100x100bb.jpg' }] })) });
+        if (host === 'lrclib.net' && process.env.SCREENS_LRC_HANG) return new Promise(() => {});   // a dead hotspot: no answer, ever
         if (host === 'lrclib.net') return Promise.resolve({ status: 200, body: Buffer.from(JSON.stringify({ syncedLyrics: lrc })) });
         return Promise.resolve({ status: 200, body: cover });
     } }) };
@@ -305,11 +309,32 @@ async function carLyrics() {
     const h = harness('aref_carlyrics', { signals, own: { scale: 1.165, ox: 70, oy: 36, extra: 53 } });
     await h.ready();
     await h.shot('MAIN', 'lyrics.png');           // the first frame starts the lookups
+    if (process.env.SCREENS_LRC_HANG) {
+        for (let ms = 3900; ms <= 5000; ms += 100) { later = ms; await h.shot('MAIN', 'nolyr-' + ms + '.png'); }
+        later = 6000; await h.shot('MAIN', 'nolyr-glass.png');
+        h.ctx.settings.set('arrangement', 'side'); later = 6100; await h.shot('MAIN', 'nolyr-side-a.png'); later = 7500; await h.shot('MAIN', 'nolyr-side.png');
+        h.ctx.settings.set('arrangement', 'full'); return;
+    }
     await new Promise((r) => setTimeout(r, 400));
     await h.shot('MAIN', 'lyrics.png');           // the line lights up: a moment later
     later = 1000;
     await h.shot('MAIN', 'lyrics.png');
     if (process.env.BENCH) await bench(h, 'MAIN', 'carlyrics');
+    // the word light frame by frame at the car's pace (SCREENS_WORDBENCH=n frames, 25 ms apart): JS time, the recording's
+    // size (what goes to the renderer each frame) and the heap growth (garbage to collect)
+    if (process.env.SCREENS_WORDBENCH) {
+        const N = Number(process.env.SCREENS_WORDBENCH), ms = [], words = [];
+        if (global.gc) global.gc();
+        const h0 = process.memoryUsage();
+        for (let k = 0; k < N; k++) { later += 25; const t = hrms(); await h.loops.MAIN(); ms.push(hrms() - t); const r = h.ctx.lastRec || null; words.push(r ? r.n : 0); }
+        const h1 = process.memoryUsage();
+        ms.sort((a, b) => a - b);
+        const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+        console.log('WORDBENCH ' + JSON.stringify({ frames: N, jsMsAvg: +avg(ms).toFixed(2), jsMsP95: +ms[Math.floor(N * 0.95)].toFixed(2), wordsAvg: Math.round(avg(words)), kbPerFrame: +(avg(words) * 4 / 1024).toFixed(1), heapGrowMB: +((h1.heapUsed - h0.heapUsed) / 1048576).toFixed(1), externalGrowMB: +((h1.external - h0.external) / 1048576).toFixed(1) }));
+        return;
+    }
+    // the word light and lift through a line, frame by frame (SCREENS_WORDSEQ=n frames, 80 ms apart)
+    for (let k = 0; k < Number(process.env.SCREENS_WORDSEQ || 0); k++) { later += 80; await h.shot('MAIN', 'lyrics-word-' + String(k).padStart(2, '0') + '.png'); }
     if (process.env.HEAPSNAP) { if (global.gc) global.gc(); require('v8').writeHeapSnapshot(process.env.HEAPSNAP); console.log('heap snapshot ' + process.env.HEAPSNAP); }
     // the other layouts and looks (Settings): big cover beside the lyrics, glass and classic; bigger lyrics
     later = 1000;
@@ -324,11 +349,30 @@ async function carLyrics() {
     h.ctx.settings.set('bg_motion', 'flow');
     for (let k = 0; k < 40; k++) { later += 100; await h.shot('MAIN', 'lyrics-flow.png'); }
     h.ctx.settings.set('bg_motion', 'still');
+    // off screen past the idle wait, then back (Dec 16: it came back through the empty page's green, then reloaded):
+    // the page must come back as it was, at once
+    if (process.env.CARLYRICS_IDLE_MS) {
+        later += 500; await h.shot('MAIN', 'wake-before.png');
+        visible = false; visibleFns.forEach((fn) => fn('MAIN', false));
+        await new Promise((r) => setTimeout(r, Number(process.env.CARLYRICS_IDLE_MS) + 200));
+        visible = true; visibleFns.forEach((fn) => fn('MAIN', true));
+        later += 30; await h.shot('MAIN', 'wake-after.png');
+    }
+    // a skip: the cover turns (Dec 15: every time, even with no cover for the new song yet; Previous the other way)
+    h.ctx.settings.set('arrangement', 'side');
+    later += 1000; await h.shot('MAIN', 'lyrics-flip.png');
+    mp.currentItemMetadata([{ key: 'TITLE', value: { stringValue: 'Morning Light' } }, { key: 'ARTIST', value: { stringValue: 'Sample Artist' } }]);
+    // the whole change frame by frame (SCREENS_SKIPSEQ=1: 100 ms apart, 1.4 s): cover, background and lyrics together
+    if (process.env.SCREENS_SKIPSEQ) { mp.currentItemTime({ elapsed: 0, total: 190000 }); for (let k = 0; k < 16; k++) { await h.shot('MAIN', 'skip-' + String(k).padStart(2, '0') + '.png'); for (let q = 0; q < 6; q++) { later += 16.7; await h.loops.MAIN(); } } return; }
+    for (let k = 0; k < 40; k++) { later += 16; await h.loops.MAIN(); }      // (the 400 ms hold for the cover, then into the turn)
+    await h.shot('MAIN', 'lyrics-flip.png');      // a quarter of the way: the last cover turning away
+    for (let k = 0; k < 60; k++) { later += 16; await h.loops.MAIN(); }
+    h.ctx.settings.set('arrangement', 'full');
+    mp.currentItemMetadata(meta);                 // Previous: back to Night Drive, the other way, in the glass capsule
+    for (let k = 0; k < 14; k++) { later += 16; await h.loops.MAIN(); }      // (its cover is kept: no hold, it turns at once)
+    await h.shot('MAIN', 'lyrics-flip-glass.png');
+    for (let k = 0; k < 80; k++) { later += 16; await h.loops.MAIN(); }
     later = 0;
-    h.ctx.settings.set('probe_tab', true);
-    h.ctx.tab(1);
-    await h.shot('MAIN', 'probe.png');
-    h.ctx.tab(0);
     await h.widget('widget.png');
     delete stubs['./http'];
 }
@@ -535,7 +579,8 @@ async function appManager() {
     await h.shot('MAIN', 'main.png');
 }
 
-(async () => {
+if (require.main !== module) module.exports = { harness: harness, stubs: stubs };
+else (async () => {
     const only = process.argv[2];
     const all = { carcare: carCare, drivelog: driveLog, faultwatch: faultWatch, carlyrics: carLyrics, explorer, misfire, carwatch: carWatch, eta, tires, startclimate: startClimate, hud: hudApp, ambient: cabinLight, apps: appManager };
     for (const k of Object.keys(all)) if (!only || only === k) await all[k]();
