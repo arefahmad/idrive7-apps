@@ -916,6 +916,30 @@ mgu.run({
                 });
             }
             let glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 };    // the scroll to line i
+            // a tap on a line: the song goes there (Settings > Tap a line to jump there). BMW's MediaPlayer.setTime, which moves a
+            // song over Bluetooth in a G23 (Afterglow, T3RRORTOAST); whether CarPlay takes it is not known yet, so what came of
+            // it is checked and logged, and a source that doesn't move is told once and left alone
+            let lineHits = null;
+            const mpProxies = {}, noSeek = {};
+            async function seekTo(t) {
+                const m = /MediaPlayer\/(\w+)/.exec((cur && cur.from) || ''), inst = m ? m[1] : 'CarPlayMedia', key = cur.key, to = Math.max(1000, Math.round(t - offset()));
+                if (noSeek[inst]) return;
+                try {
+                    if (!mpProxies[inst]) mpProxies[inst] = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst);
+                    const r = await ctx.signals.call(mpProxies[inst], 'setTime', { newTimeElapsed: to }, 3000);
+                    setTimeout(guard('seek check', () => {
+                        if (!cur || cur.key !== key) return;
+                        const off = Math.round(position(Date.now()) - offset() - to), took = off > -1500 && off < 4500;
+                        log.info('seek on ' + inst + ' to ' + to + ' ms -> ' + JSON.stringify(r) + ', ' + (took ? 'took effect' : 'not taken (' + off + ' ms off)'));
+                        if (!took) { noSeek[inst] = true; say('Your phone didn\'t take the jump'); }
+                    }), 2500);
+                } catch (e) { log.warn('seek on ' + inst + ': ' + (e && e.message || e)); delete mpProxies[inst]; }
+            }
+            if (ctx.onTap) ctx.onTap(guard('tap', (x, y) => {
+                if (settings.get('tap_seek') === false || !lineHits || !cur || lineHits.key !== cur.key || Date.now() - lineHits.at > 2000 || x < lineHits.x) return;
+                const h = lineHits.L.find((q) => y >= q[0] && y < q[1]);
+                if (h) seekTo(h[2]);
+            }));
             function drawSynced(cv, Q, lines, now, pFix) {
                 const L = layout(cv, lines, Q.LW), B = L.blocks, p = pFix !== undefined ? pFix : position(now) + LEAD_MS, i = LyricsLib.lineAt(lines, p);
                 const target = B[Math.max(0, i)].top;
@@ -932,6 +956,7 @@ mgu.run({
                 const fadeIn = easeSine((now - (glide.fat || glide.at)) / FADE_MS);
                 cv.clip(Q.LX - 20, top, W - (Q.LX - 20), bottom - top);
                 const first = Math.max(0, i - 3);
+                if (pFix === undefined) lineHits = { x: Q.LX - 20, at: now, key: cur.key, L: [] };
                 for (let j = first; j < B.length; j++) {
                     const b = B[j], y = anchor + b.top - scrollOf(glide, Math.max(0, j - i), now);
                     if (y > bottom + 20) break;
@@ -944,6 +969,7 @@ mgu.run({
                     const edge = Math.min(1, (y + b.h - top) / 90, (bottom - y) / 140);
                     a *= Math.max(0, edge);
                     if (a <= 0.01) continue;
+                    if (pFix === undefined && b.rows.length && a > 0.1) lineHits.L.push([Math.max(top, y - LYR.gap / 2), Math.min(bottom, y + b.h + LYR.gap / 2), lines[j].t]);
                     if (!b.rows.length) { dots(cv, Q.LX, y, j === i ? 1 : a, lines, j, p); continue; }
                     drawSubs(cv, b, Q.LX, y, a, blur);
                     if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p - LEAD_MS, Q.LX, y, a); continue; }
