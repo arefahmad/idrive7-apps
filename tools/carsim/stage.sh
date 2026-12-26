@@ -22,7 +22,7 @@ c = json.load(open('/opt/src/ref/car-catalog.json'))
 for a in ('aref_carlyrics', 'aref_hub'):
     d = os.path.join(sys.argv[1], a, 'someipInterfaces')
     for n in c['interfaces']:
-        if not any(k in n for k in ('mediaplayer', 'hmimediastate', 'carplay', 'commandinterface', 'vehicle', 'navigation', 'kombi', 'Kombi', 'FES', 'CDS', 'light', 'Light')): continue
+        if not any(k in n for k in ('mediaplayer', 'hmimediastate', 'carplay', 'commandinterface', 'vehicle', 'navigation', 'kombi', 'Kombi', 'FES', 'CDS', 'light', 'Light', 'doors', 'Doors')): continue
         json.dump(dict(c['interfaces'][n], name=n, instances=c['instanceIDs'].get(n, {})), open(os.path.join(d, n.replace('.', '_') + '.json'), 'w'))
 PY
 echo "staged $OUT: $(ls "$OUT")"
