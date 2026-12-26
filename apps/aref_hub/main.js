@@ -14,9 +14,11 @@ const W = 1600, H = 520;
 const APPS = [
     { id: 'aref_eta', title: 'ETA Bar', note: 'Arrival time and music on the cluster', hue: [255, 106, 0] },
     { id: 'aref_hud', title: 'HUD', note: 'Warm-up rev limit, Store and network', hue: [48, 209, 88] },
-    { id: 'aref_startclimate', title: 'Start Climate', note: 'Temperature, seats and wheel at a remote start', hue: [10, 132, 255] },
+    { id: 'aref_startclimate', title: 'Start Climate', note: 'Warm cabin and seats at a remote start', hue: [10, 132, 255] },
     { id: 'aref_carwatch', title: 'Car Watch', note: 'Misfires, faults and drives', hue: [255, 214, 10] },
     { id: 'aref_ambient', title: 'Cabin Light', note: 'Ambient light colours and music', hue: [191, 90, 242] },
+    { id: 'aref_leaving', title: 'Leaving Check', note: 'What you left open, on your phone', hue: [255, 69, 58] },
+    { id: 'aref_replay', title: 'Drive Replay', note: 'Your drives as a map at home', hue: [100, 210, 255] },
 ];
 const WHITE = '#ffffff', DIM = '#ffffff99';
 const B = { font: 'bold' }, M = { font: 'label' };
@@ -35,7 +37,7 @@ mgu.run({
         const present = APPS.filter((a) => { try { require('fs').accessSync(require('path').join(__dirname, a.id, 'main.js')); return true; } catch (e) { return false; } });
         let api = null;
         const tiles = (A) => {
-            const n = present.length, cols = n <= 3 ? n : 3, rows = Math.ceil(n / cols), gap = 22;
+            const n = present.length, cols = n <= 3 ? n : n <= 6 ? 3 : 4, rows = Math.ceil(n / cols), gap = 22;
             const tw = (A.w - gap * (cols - 1)) / cols, th = Math.min(170, (A.h - 70 - gap * (rows - 1)) / rows);
             return present.map((a, i) => ({ a: a, x: A.x + (i % cols) * (tw + gap), y: A.y + 70 + Math.floor(i / cols) * (th + gap), w: tw, h: th }));
         };
@@ -47,8 +49,8 @@ mgu.run({
                 const m = mods.find((x) => x.id === t.a.id), c = t.a.hue;
                 cv.roundRect(t.x, t.y, t.w, t.h, 22, '#1c1c1e');
                 cv.roundRect(t.x + 22, t.y + 24, 52, 52, 14, G.withAlpha('#' + c.map((v) => ('0' + v.toString(16)).slice(-2)).join(''), 0.9));
-                cv.text(t.a.title, t.x + 92, t.y + 60, 30, WHITE, B);
-                cv.text(t.a.note, t.x + 22, t.y + 112, 20, DIM, M);
+                cv.text(t.a.title, t.x + 92, t.y + 60, t.w < 420 ? 28 : 30, WHITE, B);
+                cv.text(t.a.note, t.x + 22, t.y + 112, t.w < 420 ? 18 : 20, DIM, M);
                 const st = !m ? 'not installed' : m.error ? 'stopped: ' + String(m.error).slice(0, 48) : m.started ? 'running' : 'starting';
                 cv.circle(t.x + 30, t.y + t.h - 28, 6, m && m.started && !m.error ? '#30d158' : m && m.error ? '#ff453a' : '#ff9f0a');
                 cv.text(st, t.x + 44, t.y + t.h - 21, 18, DIM, M);

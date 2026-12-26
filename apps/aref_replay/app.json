@@ -1,0 +1,72 @@
+{
+  "id": "aref_replay",
+  "title": "Drive Replay",
+  "version": "0.1.0",
+  "vendor": "aref",
+  "loggingId": "OARR",
+  "description": "Records a drive (position, speed, g) and sends it to your homelab after you park. Drives it could not send are kept and sent later. Runs inside Car Hub.",
+  "mguAppStartType": "autostart",
+  "internet": true,
+  "share": [
+    "aref_carlyrics/net/http.js"
+  ],
+  "signals": {
+    "de.bmw.infotainment.navigation.positioning.Positioning": {
+      "_instances": "Main_Instance",
+      "_optional": "the car's position",
+      "currentLocation": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "the engine's speed: the engine is off",
+      "statusEngineSpeed2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "_optional": "g forces",
+      "statusLongitudinalAccelerationMassCenter": "rs",
+      "statusLateralAccelerationMassCenter": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Drive Replay",
+      "fullscreen": true,
+      "settingsTab": false,
+      "buttons": [
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "record",
+      "label": "Record drives",
+      "type": "bool",
+      "default": true,
+      "short": "Record"
+    },
+    {
+      "key": "units",
+      "label": "Units",
+      "type": "choice",
+      "default": "mi",
+      "options": [
+        [
+          "mi",
+          "Miles"
+        ],
+        [
+          "km",
+          "Kilometres"
+        ]
+      ]
+    }
+  ]
+}
