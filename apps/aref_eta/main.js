@@ -176,15 +176,28 @@ mgu.run({
             font();
             ctx.settings.onChange(guard('font', font));
             // a BMW Check Control message: the ETA steps aside for 8 s (the second slot stays)
-            let ccSeen = false;
+            let ccSeen = false, ccUntil = 0;      // ccUntil: how long these messages hide it (a pop-up's own hold is left alone)
             ctx.signals.watch('de.bmw.infotainment.KombiInterface_2', '1', {
                 newCCMessage: guard('cc', (v) => {
                     if (!ccSeen) { ccSeen = true; return; }          // the value held at start is no new message
-                    strip.hideFor(8000);
+                    ccUntil = Date.now() + 8000; strip.hideFor(8000);
                     note2('BMW message: ETA hidden 8 s ' + json(v).slice(0, 300));   // always logged (eta-tests.log)
                 }),
             }, log).then((sub) => write('subscribed cc: ' + (sub.available ? 'available' : 'not available') + (sub.error ? ' (' + sub.error + ')' : '')),
                 (e) => write('subscribe cc failed: ' + e.message));
+            // the cluster's own list of the messages it shows: the ETA is back the moment the list is empty, not after a fixed
+            // 8 s (Dec 26). A message can stay listed long after its pop-up went, so it hides the ETA CC_MAX_MS at most
+            const CC_MAX_MS = 12000;
+            let ccList = null;
+            ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
+                statusMenuCCMessage: guard('cc list', (v) => {
+                    const ids = [1, 2, 3].map((k) => v && v['numberCheckControlMessage' + k]).filter((n) => typeof n === 'number' && n > 0 && n < 65534);
+                    const was = ccList; ccList = ids;
+                    if (!was) return;                                // what was listed at start is no new message
+                    if (ids.some((n) => was.indexOf(n) < 0)) { ccUntil = Date.now() + CC_MAX_MS; strip.hideFor(CC_MAX_MS); strip._changed(); note2('BMW message ' + ids.join(', ') + ': ETA steps aside'); }
+                    else if (was.length && !ids.length) { if ((strip.hideUntil || 0) <= ccUntil) strip.hideUntil = 0; strip._changed(); note2('BMW message gone: ETA back'); }
+                }),
+            }, log).catch(() => {});
             ctx.settings.onChange(guard('style', () => strip.setStyle(style())));
             // the street you're on, for the island preset's bottom strip: BMW's own map-matched street
             // (NavigationStatus.currentLocation, which keeps it during a CarPlay route; only the street is kept here,
