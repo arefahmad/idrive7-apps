@@ -282,7 +282,10 @@ mgu.run({
                     back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back'),
                     ends: ctx.settings.get('music_bar_ends') || 'round' });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
-                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);
+                // the full map up: it fades out first, then rests
+                const full = !!(strip.fullMap && strip.fullMap.open());
+                strip.slot.fade(full);
+                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign() && !(full && Date.now() - strip.fullMap.at > 300), c);
                 // how long a skip takes to show (measured from the car's first change event): the title, then the cover
                 if (skip.at && c && c.music) {
                     if (c.music.title !== skip.title) { skip.title = c.music.title; skip.covered = false; log.info('skip: title on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); }
@@ -356,6 +359,28 @@ mgu.run({
             mapHud.onSent = (toHud) => { strip.fastUntil = Date.now() + 4000; if (!toHud) { strip.mapOnHud = false; if (hudCard) hudCard.hide(); } };
             // the drive mode: the first hint that a cluster theme is about to come or go (strip.modeChanged)
             setInterval(guard('mode', () => { const m = car.data().driveMode; if (m !== strip.mode) { strip.modeChanged(m); mapTick(); } }), 200);
+            // the full map: BC twice (fullmap.js), and a dark cross-fade when another app's cluster comes or goes (Sport)
+            const FM = require('./fullmap');
+            const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
+                save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
+            const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });
+            strip.onThemeSwitch = (coming) => { if (ctx.settings.get('mode_fade') === false) return; curtain.coming = coming; curtain.there = false;
+                // coming: until the theme's layers show; leaving: until the map is back, a short while when none is
+                curtain.draw(coming ? () => curtain.there : () => strip.mapReal === 'shown', coming ? 0 : 450); strip.fastUntil = Date.now() + 4000; };
+            strip.onForeignShown = () => { curtain.there = true; };
+            setInterval(guard('full map', () => { full.tick();
+                // the map gone while it was on the panel: the ETA learns it now, not while the slot was only lent
+                if (!full.near() && strip.mapReal && strip.mapReal !== strip.map.state) strip.map = { state: strip.mapReal, at: Date.now() };
+            }), 500);
+            const buttons = new FM.Buttons({ note: note2, bcSeen: () => !!strip.cfg.bcSeen, sawBc: () => { strip.cfg.bcSeen = true; strip.save(); },
+                flip: guard('flip', (how) => { note2('pressed twice: ' + how); if (ctx.settings.get('full_map') !== false || full.want) full.toggle(); }) });
+            full.want = ctx.settings.get('full_map_on') === true;       // as it was left
+            const watchButton = (iface, field, fn) => ctx.signals.watch(iface, '1', { [field]: guard(field, fn) }, log).then(
+                (sub) => note2('subscribed ' + field + ': ' + (sub.available ? 'available' : 'not available') + (sub.error ? ' (' + sub.error + ')' : '')), (e) => note2('subscribe ' + field + ' failed: ' + e.message));
+            watchButton('de.bmw.body.Light', 'IndicatorSteeringColumn', (v) => buttons.onStalk(v));
+            watchButton('de.bmw.infotainment.KombiIF', 'statusKombiSelection', (v) => buttons.onPage(v));
+            watchButton('de.bmw.infotainment.controlelements.SteeringWheelPushButton', 'statusRotaryPress', (v) => buttons.onWheel(v));
+            ctx.settings.onChange(guard('full map switch', () => { const on = ctx.settings.get('full_map_on') === true; if (on !== full.want && !full.set(on) && on) ctx.settings.set('full_map_on', false); }));
             const placed = () => say('Moved. Showing a preview on the cluster for 30 seconds.');
             // the button says what it will do, so an accidental press is easy to see and undo
             const toggleLabel = () => { try { ui.text('BTN_TOGGLE', strip.cfg.on ? 'Turn ETA off' : 'Turn ETA on'); } catch (e) { /* */ } };
