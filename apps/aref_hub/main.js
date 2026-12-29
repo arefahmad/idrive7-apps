@@ -19,6 +19,7 @@ const APPS = [
     { id: 'aref_ambient', title: 'Cabin Light', note: 'Ambient light colours and music', hue: [191, 90, 242] },
     { id: 'aref_leaving', title: 'Leaving Check', note: 'What you left open, on your phone', hue: [255, 69, 58] },
     { id: 'aref_replay', title: 'Drive Replay', note: 'Your drives as a map at home', hue: [100, 210, 255] },
+    { id: 'aref_touchpad', title: 'Touchpad', note: 'Test: swipe on the knob in CarPlay', hue: [94, 92, 230] },
 ];
 const WHITE = '#ffffff', DIM = '#ffffff99';
 const B = { font: 'bold' }, M = { font: 'label' };
