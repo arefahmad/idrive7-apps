@@ -1,0 +1,40 @@
+{
+  "id": "aref_touchpad",
+  "title": "Touchpad",
+  "version": "0.1.0",
+  "vendor": "aref",
+  "loggingId": "OART",
+  "description": "A test, only in P: whether swipes on top of the iDrive knob can scroll CarPlay. Runs inside Car Hub.",
+  "mguAppStartType": "autostart",
+  "signals": {
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": "*",
+    "de.bmw.infotainment.ControllerElements": {
+      "_optional": "the touchpad on the iDrive knob",
+      "ZBETouchFrontSide": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "parked or not",
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Touchpad",
+      "fullscreen": true,
+      "settingsTab": false,
+      "buttons": [
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": []
+}
