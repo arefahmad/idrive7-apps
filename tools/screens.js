@@ -548,9 +548,13 @@ async function hudApp() {
         },
         loadConfig: () => { throw new Error('PC'); },
     };
+    // a cluster renderer that takes everything and shows nothing
+    const none = new Proxy(function () {}, { get: (t, k) => (k === 'ready' ? true : k === 'then' ? undefined : () => 1) });
+    stubs['./kit/cluster_render'] = { loadClient: () => ({ ClusterRender: function () { return none; }, sock: '' }) };
     const h = harness('aref_hud', { signals, own: { scale: 1.165, ox: 70, oy: 36, extra: 53 }, settings: {} });
     await h.ready();
     await h.shot('MAIN', 'main.png');
+    delete stubs['./kit/cluster_render'];
 }
 
 async function cabinLight() {

@@ -3,10 +3,10 @@
 A record of every drive, kept by the head unit itself: distance, time moving, top speed, 0-60 mph, peak
 rpm, peak g-forces and temperatures. With a Dragy, it learns its own error and shows a Dragy-adjusted 0-60.
 
-Version 0.3.1 · iDrive 7 · package `aref_drivelog` · [all apps and how to install](../../README.md)
+iDrive 7 · package `aref_drivelog` · [all apps and how to install](../../README.md)
 
 > [!NOTE]
-> Not tested on a car yet. It uses the same driving signals as G's Dash and M Vitals (speed, rpm,
+> It uses the same driving signals as G's Dash and M Vitals (speed, rpm,
 > g-forces, temperatures, gear).
 
 ## Who it's for

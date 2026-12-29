@@ -3,10 +3,10 @@
 Logs every misfire the engine counts, per cylinder, across every drive, with what the car was doing at
 that moment.
 
-Version 0.1.0 · iDrive 7 · package `aref_misfire` · [all apps and how to install](../../README.md)
+iDrive 7 · package `aref_misfire` · [all apps and how to install](../../README.md)
 
 > [!NOTE]
-> Not tested on a car yet. It reads the same misfire counters as cauliflowermossgrape's M Vitals (OBD
+> It reads the same misfire counters as cauliflowermossgrape's M Vitals (OBD
 > service 06 over the head unit's own diagnostic link).
 
 ## Who it's for

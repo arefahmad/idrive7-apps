@@ -1,5 +1,7 @@
 # Drive Replay
 
+iDrive 7 · inside [Car Hub](../../README.md#car-hub) only · [all apps and how to install](../../README.md)
+
 Runs inside Car Hub. Records a drive (position, speed, g: one sample a second while moving, one every 5 s when stopped) and posts it to your homelab after you park.
 
 A drive starts above 5 km/h and ends after 3 minutes standing with the engine off, or when the car shuts down. Four hours at most. A safety copy is written once a minute. Drives that could not be sent are kept (the 20 newest) and sent later.

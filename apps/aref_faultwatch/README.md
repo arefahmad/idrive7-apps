@@ -3,10 +3,10 @@
 Reads every control unit's fault memory in the background while the car is on, and keeps a timeline of
 what changed and what the car was doing at the time.
 
-Version 0.2.1 · iDrive 7 · package `aref_faultwatch` · [all apps and how to install](../../README.md)
+iDrive 7 · package `aref_faultwatch` · [all apps and how to install](../../README.md)
 
 > [!NOTE]
-> Not tested on a car yet. It reads fault memories the same way cauliflowermossgrape's Fault Scanner does
+> It reads fault memories the same way cauliflowermossgrape's Fault Scanner does
 > (UDS `19 02` over the head unit's own diagnostic link).
 
 ## Who it's for
