@@ -168,6 +168,19 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         sl.update(true, song('One', art(60))); await wait(500); ok(seen(layer(25)) === 'px60' && layer(22).vis, 'a new look: then the cover, with its numbers');
         const eng = look0({ nums: 'off', wax: 0.61 }); sl.wantLook(eng); sl.wantLook(two); await wait(400); ok(sl.look.nums === true && done === 1, 'changed back meanwhile: nothing happens');
     }
+    {   // the full map opening and closing (the scroll wheel twice): the whole widget fades as one, nothing stays and then snaps off
+        const { sl, at } = cluster({}); const a = art(90); sl.setLook(look0({ nums: true, wax: 1 })); sl.update(true, song('One', a)); await wait(700);
+        const ops = [], look = () => [21, 22, 25].map((z) => (at(z).vis ? at(z).op : 0)); let apart = 0, jump = 0, was = look();
+        const w = setInterval(() => { const n = look(); ops.push(n[2]); if (Math.max.apply(null, n) - Math.min.apply(null, n) > 0.02) apart++; jump = Math.max(jump, Math.abs(n[2] - was[2])); was = n; }, 4);
+        ok(was.every((v) => v === 1), 'full map: the widget is up');
+        sl.fade(true); sl.update(true, song('One', a)); await wait(290); ok(look().every((v) => v === 0), 'full map opening: cover, backdrop and numbers faded out by 0.29 s', look().join(' '));
+        sl.update(false, song('One', a)); await wait(100); sl.fade(false); sl.update(true, song('One', a)); await wait(400);
+        ok(look().every((v) => v === 1), 'full map closing: back up'); ok(apart === 0 && jump <= 0.3, 'full map: together all the way, no snap', 'largest step ' + jump.toFixed(2));
+        // opened and closed again at once, and a skip while the map is open
+        sl.fade(true); await wait(60); sl.fade(false); await wait(400); ok(look().every((v) => v === 1), 'full map: closed again at once, still whole');
+        sl.fade(true); sl.update(true, song('Two', art(120))); await wait(500); ok(look().every((v) => v === 0), 'full map open: a skip brings nothing up over it');
+        sl.fade(false); sl.update(true, song('Two', art(120))); await wait(600); ok(seen(at(25)) === 'px120', 'then closed: the new song, its own cover', String(seen(at(25)))); clearInterval(w);
+    }
     {   // the fill stays hidden in the other modes, fades with the sharp one in this
         const { cr, sl } = cluster({}); sl.update(true, song('One', art(30))); cr.sets.length = 0; sl._bgSet({ opacity: 0.45 });
         const f = cr.sets.filter((c) => c[0] === 20)[0], b = cr.sets.filter((c) => c[0] === 21)[0]; ok(f && b && f[1] === b[1], 'the fill fades with the sharp cover');

@@ -991,7 +991,7 @@ class Slot {
         if (!done && ms < (this.countsCome ? WAIT_MS : WAIT_BLIND_MS)) return;
         clearInterval(this.waitT); this.wait = null;
         this.note('slot: cover on the cluster ' + ms + ' ms after it was sent' + (done ? '' : ' (no write count seen)'));
-        if (this.shown) this._in();
+        if (this.shown && !this.faded) this._in();
     }
 
     /** Every song layer set as one: the cover, its frame and the backdrop. */
@@ -1083,7 +1083,7 @@ class Slot {
         const now = this.sent, look = this._lookKey();
         if (now && now.look !== look) this._send(now.title, now.file ? { file: now.file } : { px: now.px, n: now.n });    // another shape or look
         else if (m.bg && !(now && (now.file || now.px === m.bg.px))) this._send(m.title, m.bg);                           // (or the car's picture replaced iTunes')
-        else if (now && !this.wait && !this.up) this._in();
+        else if (now && !this.wait && !this.up && !this.faded) this._in();
     }
 
     /** The names' picture: whole the first time, then only the rows that changed (a new song: ~150 KB instead of 700). */
@@ -1099,7 +1099,10 @@ class Slot {
     }
 
     /** want: the bottom strip is on the cluster now; c: content() or null. */
-    /** The widget's text and bar faded in steps (its cover and backdrop fade by themselves, _out / _in): for the full map. */
+    /**
+     * The whole widget faded in steps, for the full map: names and bar, and with them the cover, its backdrop and the numbers on it (till
+     * Dec 30 those stayed full over the opening map and then went at once).
+     */
     fade(out) {
         if (!!out === !!this.faded || !this.ref) return;
         this.faded = !!out;
@@ -1109,6 +1112,9 @@ class Slot {
             const k = (i + 1) / n, a = out ? 1 - k : k;
             try { [this.ref, this.bar].forEach((r) => { if (r) this.cr.set(r, { opacity: a }); }); } catch (e) { /* next */ }
         }, i * 28));
+        if (!this.sent || this.wait) return;                    // (no cover up: _check or _song shows it once not faded)
+        if (!out) this._in();
+        else if (this.up) { this.up = false; this._steps(Array.from({ length: n }, (x, i) => 1 - (i + 1) / n), 28); }
     }
 
     update(want, c) {
