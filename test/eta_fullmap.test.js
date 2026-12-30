@@ -76,11 +76,19 @@ test('buttons: he picks one by pressing it twice; from then on only that one, tw
     const at = (sig, v, ms) => { b.onAny(sig, v); t += ms; }, fav = (v) => ({ button: v }), press = (sig, v, ms) => { at(sig, fav(v), 90); at(sig, fav(0), ms || 200); };
     at('fav', fav(0), 10); at('mode', fav(0), 10); press('fav', 3); press('fav', 3); assert.strictEqual(how.length, 0, 'nothing picked: nothing happens'); t += 5000;
     b.learn(); press('mode', 1); t += 3000; press('fav', 3, 4000); press('fav', 5); press('fav', 5);
-    assert.deepStrictEqual(saved, { sig: 'fav', val: JSON.stringify(fav(5)) }, 'pressed once, or two slow ones, picks nothing'); assert.strictEqual(how.length, 1, 'and it flips at once, to show it');
+    assert.deepStrictEqual(saved, { sig: 'fav.button', val: '5' }, 'pressed once, or two slow ones, picks nothing'); assert.strictEqual(how.length, 1, 'and it flips at once, to show it');
     assert.ok(!b.learning()); t += 5000; press('fav', 3); press('fav', 3); press('mode', 1); press('mode', 1); assert.strictEqual(how.length, 1, 'other buttons are BMW\'s');
     t += 5000; press('fav', 5); assert.strictEqual(how.length, 1, 'once is BMW\'s'); t += 3000; press('fav', 5); press('fav', 5); assert.strictEqual(how.length, 2);
     t += 5000; at('fav', fav(5), 3); at('fav', fav(0), 3); at('fav', fav(5), 3); at('fav', fav(0), 3); assert.strictEqual(how.length, 3, 'bunched up on a busy moment (Dec 30): still counts');
-    b.learn(); t += F.LEARN_MS + 1; press('mode', 1); press('mode', 1); assert.strictEqual(saved.sig, 'fav', 'too late: the old one stays');
+    b.learn(); t += F.LEARN_MS + 1; press('mode', 1); press('mode', 1); assert.strictEqual(saved.sig, 'fav.button', 'too late: the old one stays');
+});
+test('his numbered buttons, as his car sends them: touched, pressed, touched, let go; a finger sliding over the others picks nothing', () => {
+    let t = 1000, saved = null; const how = [], b = new F.Buttons({ now: () => t, learned: () => saved, save: (x) => { saved = x; }, note() {}, flip: (h) => how.push(h) });
+    const S = 'statusFunctionalBookmarkButtons', st = (n, w, ms) => { const o = {}; for (let i = 1; i <= 8; i++) o['statusPushButtonFBM' + i] = i === n ? w : 'KEINE_AKTION'; b.onAny(S, o); t += ms; };
+    const press = (n) => { st(n, 'TASTER_BERUEHRT', 300); st(n, 'TASTER_GEDRUECKT', 200); st(n, 'TASTER_BERUEHRT', 400); };
+    st(0, '', 10); b.learn(); [5, 4, 3, 2].forEach((n) => st(n, 'TASTER_BERUEHRT', 600)); assert.strictEqual(saved, null);
+    press(1); press(1); assert.deepStrictEqual(saved, { sig: S + '.statusPushButtonFBM1', val: '"TASTER_GEDRUECKT"' }); assert.strictEqual(how.length, 1);
+    t += 5000; press(2); press(2); press(1); t += 3000; assert.strictEqual(how.length, 1); press(1); press(1); assert.strictEqual(how.length, 2); st(0, '', 10);
 });
 test('the closed picture lies where BMW\'s slot shows the map, and both outlines are inside the picture', () => {
     assert.strictEqual(F.FROM.x, 416 + F.SRC.x); assert.strictEqual(F.FROM.y, 120 + F.SRC.y); assert.strictEqual(F.FROM.w, F.SRC.w);

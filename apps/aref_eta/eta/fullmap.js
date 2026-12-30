@@ -122,11 +122,12 @@ const say = (v) => { try { return JSON.stringify(v); } catch (e) { return String
 /**
  * The button that flips the full map, pressed twice. BC on the stalk where the car says so (its own bit, or the cluster's BC page
  * changing twice), and any other button he picked himself: learn(), then that button twice within LEARN_MS; which one it was is
- * read off from what changed there and back, twice. (Dec 30, Aref's car: BC is not reported at all, and the scroll wheel, used for
+ * read off from which one was pressed twice. (Dec 30, Aref's car: BC is not reported at all, and the scroll wheel, used for
  * it till then, opens BMW's music list and picks the marked song)
  * o: { flip(how), learned() -> { sig, val } or null, save({ sig, val }), note(line), told(text), now() }
  */
-const LEARN_MS = 20000, LEARN_GAP_MS = 1200, PICK_MS = 900;
+const LEARN_MS = 20000, LEARN_GAP_MS = 2500, PICK_MS = 1100;
+const NOT_PRESSED = /KEINE|NICHT_GEDRUECKT|BERUEHRT|UNGUELTIG|UNBEFUELLT|RESERVIERT|UNWIRKSAM/;      // (BMW's words for: nothing, only touched, no value)
 class Buttons {
     constructor(o) {
         this.o = o; this.now = o.now || Date.now; this.flipAt = -1e9; this.page = null; this.pageAt = -1e9; this.noted = {};
@@ -150,20 +151,33 @@ class Buttons {
         if (was === null || was === p) return;
         if (t - this.pageAt <= DOUBLE_MS + 250) { this.pageAt = -1e9; this._flip('BC, by the cluster\'s page'); } else this.pageAt = t;
     }
-    /** Any other button's signal: sig its name, v what it sends. The times are when it reached us, which on a busy moment is bunched up. */
+    /**
+     * Any other button's signal: sig its name, v what it sends, often several buttons in one ({ FBM1: ..., FBM2: ... }): each on its own. The
+     * times are when it reached us, which on a busy moment is bunched up. (Dec 30, his car's numbered buttons: touched, pressed, touched, let go:
+     * only the presses count. Read as one value before, two presses never looked like two)
+     */
     onAny(sig, v) {
-        const x = say(v), was = this.last[sig], t = this.now(); this.last[sig] = x;
-        this._note(sig, x);
-        if (was === undefined || was === x) return;                       // what it was at the start is no press
+        this._note(sig, say(v));
+        const all = v && typeof v === 'object' ? v : { value: v };
+        Object.keys(all).forEach((k) => { if (typeof all[k] !== 'object') this._button(sig + '.' + k, all[k]); });
+    }
+    _button(key, x) {
+        const L = this.last[key], first = !L, down = typeof x === 'string' ? !NOT_PRESSED.test(x) : !first && x !== L.rest;
+        const b = L || (this.last[key] = { rest: x, down: down });
+        if (first) return;                                                // what it was at the start is no press
+        const was = b.down; b.down = down;
+        if (!down || was) return;
+        const t = this.now(), val = say(x);
         if (this.learning()) {
-            // rest -> pressed -> rest -> pressed -> rest: the value left twice for the same other one, and come back to
-            const L = this.seen[sig] = this.seen[sig] || { rest: was, val: null, n: 0, at: 0 };
-            if (x === L.rest) { if (L.n >= 2) this._learned(sig, L.val); return; }
-            if (x === L.val && t - L.at <= LEARN_GAP_MS) L.n++; else { L.val = x; L.n = 1; }
-            L.at = t; return;
+            this.o.note('full map button: saw ' + key + ' = ' + val);
+            const S = this.seen;
+            if (S.key === key && S.val === val && t - S.at <= LEARN_GAP_MS) { this._learned(key, val); return; }
+            this.seen = { key: key, val: val, at: t };
+            if (this.o.told) this.o.told('Got it. Once more.');
+            return;
         }
-        const b = this.o.learned();
-        if (!b || b.sig !== sig || b.val !== x) return;
+        const p = this.o.learned();
+        if (!p || p.sig !== key || p.val !== val) return;
         if (t - this.pressAt <= PICK_MS) { this.pressAt = -1e9; this._flip('the button he picked'); } else this.pressAt = t;
     }
     _learned(sig, val) {
@@ -307,6 +321,7 @@ class FullMap {
     _numbers(on, ms) {
         const cr = this.o.cr(), turn = ++this.numTurn;
         if (!this.dress || !cr) return;
+        if (on && this.o.bare && this.o.bare()) on = false;                  // (BMW shows no numbers now: _speedLoop brings ours when it does)
         if (on === !!this.shownNums && ms) return;
         this.shownNums = on;
         this.dress.forEach((L) => {
@@ -348,7 +363,7 @@ class FullMap {
     _speedLoop() {
         const turn = ++this.spTurn, run = () => {
             if (turn !== this.spTurn || this.phase !== 'open') return;
-            try { this._speed(false); this._offSync(); } catch (e) { this.o.note('full map: speed: ' + e.message); }
+            try { if (this.o.bare && this.o.bare() === !!this.shownNums) this._numbers(!this.shownNums, 200); this._speed(false); this._offSync(); } catch (e) { this.o.note('full map: speed: ' + e.message); }
             this.later(run, SPEED_MS);
         };
         this.later(run, SPEED_MS);

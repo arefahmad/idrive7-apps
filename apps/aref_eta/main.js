@@ -229,7 +229,7 @@ mgu.run({
             const skip = { at: 0, title: null, covered: false };
             const coverFor = (t) => {
                 if (!artwork || !t || !t.title) return null;
-                const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover });   // cover: the car's own file
+                const e = artwork.get({ title: t.title, artist: t.artist, album: t.album, cover: t.cover, own: t.own });   // cover: the car's own file
                 // not ready yet: no cover and no backdrop (never the last song's), so the two always match
                 // (while it loads, looked at again every 100 ms, so the cover shows the moment it's decoded)
                 if (e.state !== 'ready') { if (e.state === 'loading') { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 50); } return (lastCover = null); }
@@ -249,15 +249,23 @@ mgu.run({
              * running, Comfort), 'off' none (engine off in Park), false another gauge (a drive mode not traced). Kept as it was while
              * another app has the cluster, so nothing is made again on the way back from Sport.
              */
-            let gaugeNow = false, ran = false;
+            let gaugeNow = false, ran = false, carState = null;
+            // (Dec 30, Aref's photos: with the engine off BMW hides the numbers only while the car is in "living" (state 5 and below: 15:36). With the
+            // ignition on (7: 15:41, 23:22) all of them show, and the cover lay over them. So the car's own state decides, the engine only without it)
+            const STATES = { PARKEN_BN_NIO: 1, PARKEN_BN_IO: 2, STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG: 3, WOHNEN: 5, PRUEFEN_ANALYSE_DIAGNOSE: 7, FAHRBEREITSCHAFT_HERSTELLEN: 8, FAHREN: 10, FAHRBEREITSCHAFT_BEENDEN: 12 };
+            const onState = (v) => { const x = v && v.statusConditionVehicle, n = typeof x === 'number' ? x : STATES[x]; if (n >= 1 && n <= 12 && n !== carState) { carState = n; note2('car state ' + n); } };
+            ctx.signals.watch('de.bmw.infrastructure.VehicleCondition', '1', { VehicleCondition: guard('car state', onState), vehicleConditionNoCrc: guard('car state', onState) }, log).catch((e) => note2('car state: ' + e.message));
+            const numbersOn = () => (carState === null ? null : carState >= 7);
             const gauge = () => {
                 const d = car.data(), rpm = d.rpm;
                 if (strip.foreign()) return gaugeNow;
                 if (rpm > 300) ran = true;                                           // (0 at a light, start-stop: the numbers stay)
                 else if (typeof rpm === 'number' && rpm < 50 && (!d.stage || d.stage === 'P')) ran = false;
                 const was = gaugeNow;
-                gaugeNow = !ran && typeof rpm === 'number' ? 'off' : ran && /^COMFORT/.test(String(strip.mode || '')) ? true : false;
-                if (was !== gaugeNow) note2('music widget: gauge ' + (gaugeNow === true ? 'with its numbers' : gaugeNow === 'off' ? 'off' : 'not known') + ' (' + (strip.mode || '?') + ', ' + rpm + ' rpm, ' + (d.stage || '?') + ')');
+                const on = numbersOn();
+                if (on !== null) gaugeNow = !on ? 'off' : /^COMFORT/.test(String(strip.mode || '')) ? true : false;
+                else gaugeNow = !ran && typeof rpm === 'number' ? 'off' : ran && /^COMFORT/.test(String(strip.mode || '')) ? true : false;
+                if (was !== gaugeNow) note2('music widget: gauge ' + (gaugeNow === true ? 'with its numbers' : gaugeNow === 'off' ? 'off' : 'not known') + ' (' + (strip.mode || '?') + ', ' + rpm + ' rpm, ' + (d.stage || '?') + ', car state ' + carState + ')');
                 return gaugeNow;
             };
             const slotTick = guard('slot', () => {
@@ -276,7 +284,7 @@ mgu.run({
                     edges: ctx.settings.get('music_edges') || 'bmw', nums: gauge(),
                     zoom: ctx.settings.get('music_zoom') || 'full', zoomAmt: ctx.settings.get('music_zoom_blur') || '1.3' });   // (Dec 15: BMW's glossy coat)   // the art's top-left 90 %: the explicit badge's corner off
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
-                    np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
+                    np = new NP.NowPlaying(ctx.signals, log, NP_IFACES, { any: true });      // (Dec 30, Aref: anything playing, YouTube too, as BMW's own widget)
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));
                     // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
                     if (np.onChange) np.onChange(() => { if (fast) fast.changed(); if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
@@ -401,7 +409,8 @@ mgu.run({
             const FM = require('./fullmap');
             const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
                 speed: () => { const v = car.data().speed; return typeof v === 'number' ? v : null; },       // (Dec 30: km/h, as the car sends it)
-                gauge: () => gauge(),                                                                          // (Dec 30: engine off -> BMW's OFF, which the map covers most of)
+                gauge: () => { const g = gauge(), rpm = car.data().rpm; return g === true && !ran && typeof rpm === 'number' && rpm < 50 ? 'off' : g; },                                                                          // (Dec 30: engine off -> BMW's OFF, which the map covers most of)
+                bare: () => numbersOn() === false,                                                             // (Dec 30: BMW shows no numbers now: none of ours)
                 popup: () => Date.now() < (strip.hideUntil || 0),                                            // (a BMW pop-up or message: the strip is aside, the map too)
                 save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
             const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });
@@ -429,8 +438,8 @@ mgu.run({
                 // (Dec 30, Aref: "I can't even turn it on": it went off in the same moment, before the row could show it. On till a button is picked, or 20 s)
                 if (ctx.settings.get('full_map_learn') !== true) { if (learnOff) { clearTimeout(learnOff); learnOff = null; buttons.stopLearning(); } return; }
                 if (learnOff) return;
-                learnOff = setTimeout(guard('learn end', () => { learnOff = null; if (buttons.learning()) buttons.stopLearning(); learnDone(); }), FM.LEARN_MS);
-                buttons.learn();
+                learnOff = setTimeout(guard('learn end', () => { learnOff = null; if (buttons.seen) say('No button seen twice. Try one of the numbered buttons, 1 to 8.'); buttons.stopLearning(); learnDone(); }), FM.LEARN_MS);
+                moreButtons(); buttons.learn();
             });
             if (ctx.settings.get('full_map_learn') === true) ctx.settings.set('full_map_learn', false);      // (left on by a restart)
             ctx.settings.onChange(learnButton);
@@ -443,6 +452,12 @@ mgu.run({
             [['SteeringWheelPushButton', ['operationSteerWheelFAV', 'operationSteerWheelFC', 'statusSearchSwitch1', 'statusSpecialFunctionButton', 'statusSpecialFunctionButton2']],
                 ['CenterStack', ['statusFunctionalBookmarkButtons', 'statusPushButtonAmFmTP', 'statusPushButtonAudio', 'statusPushButtonMode']],
                 ['MyCarButton', ['operationMyCarButton', 'operationModeButtons']]].forEach((g) => g[1].forEach((f) => watchButton('de.bmw.infotainment.controlelements.' + g[0], f, (v) => buttons.onAny(f, v))));
+            // the rest of them, only while he picks one or when it is the one he picked (Dec 30: he pressed one twice, in two tries, that none of the above is)
+            const MORE = [['FrontCCU', ['statusPushButtonsState']], ['SteeringWheelPushButton', ['statusTelephoneButton', 'statusPTTButton1']], ['CenterStack', ['statusPushButtonSkip']]];
+            let moreOn = false;
+            const moreButtons = () => { if (moreOn) return; moreOn = true; MORE.forEach((g) => g[1].forEach((f) => watchButton('de.bmw.infotainment.controlelements.' + g[0], f, (v) => buttons.onAny(f, v)))); };
+            const pickedOne = strip.cfg.mapButton && String(strip.cfg.mapButton.sig || '').split('.')[0];
+            if (MORE.some((g) => g[1].indexOf(pickedOne) >= 0)) moreButtons();
             // heated steering (Dec 30): the car's own signal comes ~0.1-0.3 s before the status read sees the pop-up; the strip steps aside on it
             // (strip.earlyPopup: back by itself when no pop-up follows). Only `heating` changing counts; the first value is the state at start.
             let swHeat = null;
