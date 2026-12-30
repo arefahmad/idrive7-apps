@@ -401,14 +401,21 @@ mgu.run({
                 // the map gone while it was on the panel: the ETA learns it now, not while the slot was only lent
                 if (!full.near() && strip.mapReal && strip.mapReal !== strip.map.state) strip.map = { state: strip.mapReal, at: Date.now() };
             }), 500);
-            const buttons = new FM.Buttons({ note: note2, bcSeen: () => !!strip.cfg.bcSeen, sawBc: () => { strip.cfg.bcSeen = true; strip.save(); },
+            const buttons = new FM.Buttons({ note: note2, told: (text) => { try { say(text); } catch (e) { /* the page isn't up */ } },
+                learned: () => strip.cfg.mapButton || null, save: (b) => { strip.cfg.mapButton = b; strip.save(); },
                 flip: guard('flip', (how) => { note2('pressed twice: ' + how); if (ctx.settings.get('full_map') !== false || full.want) full.toggle(); }) });
+            // Settings > Pick the full map button: on for LEARN_MS, then off by itself
+            const learnButton = guard('learn', () => { if (ctx.settings.get('full_map_learn') !== true) return; ctx.settings.set('full_map_learn', false); buttons.learn(); });
+            ctx.settings.onChange(learnButton);
             full.want = ctx.settings.get('full_map_on') === true;       // as it was left
             const watchButton = (iface, field, fn) => ctx.signals.watch(iface, '1', { [field]: guard(field, fn) }, log).then(
                 (sub) => note2('subscribed ' + field + ': ' + (sub.available ? 'available' : 'not available') + (sub.error ? ' (' + sub.error + ')' : '')), (e) => note2('subscribe ' + field + ' failed: ' + e.message));
             watchButton('de.bmw.body.Light', 'IndicatorSteeringColumn', (v) => buttons.onStalk(v));
             watchButton('de.bmw.infotainment.KombiIF', 'statusKombiSelection', (v) => buttons.onPage(v));
-            watchButton('de.bmw.infotainment.controlelements.SteeringWheelPushButton', 'statusRotaryPress', (v) => buttons.onWheel(v));
+            // buttons he can pick: not the scroll wheel, skip, volume, voice or phone (BMW acts on those), nor the turn signal
+            [['SteeringWheelPushButton', ['operationSteerWheelFAV', 'operationSteerWheelFC', 'statusSearchSwitch1', 'statusSpecialFunctionButton', 'statusSpecialFunctionButton2']],
+                ['CenterStack', ['statusFunctionalBookmarkButtons', 'statusPushButtonAmFmTP', 'statusPushButtonAudio', 'statusPushButtonMode']],
+                ['MyCarButton', ['operationMyCarButton', 'operationModeButtons']]].forEach((g) => g[1].forEach((f) => watchButton('de.bmw.infotainment.controlelements.' + g[0], f, (v) => buttons.onAny(f, v))));
             // heated steering (Dec 30): the car's own signal comes ~0.1-0.3 s before the status read sees the pop-up; the strip steps aside on it
             // (strip.earlyPopup: back by itself when no pop-up follows). Only `heating` changing counts; the first value is the state at start.
             let swHeat = null;

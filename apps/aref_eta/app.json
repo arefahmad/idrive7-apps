@@ -2,7 +2,7 @@
   "id": "aref_eta",
   "title": "ETA Bar",
   "description": "Apple Maps' arrival time, time left and distance on the instrument cluster while Apple Maps guides on CarPlay. Two presets: the bottom strip's blank space (black, smoked, outline or plain), or an island at the top that pops out of the driver attention camera like iPhone's Dynamic Island, once or every 10 s to 5 min. Updates with every route change. Starts with the car. Needs the Cluster renderer tool from the Store.",
-  "version": "1.43.2",
+  "version": "1.43.3",
   "vendor": "aref",
   "loggingId": "OAR7",
   "mguAppStartType": "autostart",
@@ -90,8 +90,24 @@
       "heatingState": "rs"
     },
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
-      "_optional": "the scroll wheel pressed twice, where BC isn't reported: the full map",
-      "statusRotaryPress": "rs"
+      "_optional": "a wheel button picked for the full map (read only)",
+      "operationSteerWheelFAV": "rs",
+      "operationSteerWheelFC": "rs",
+      "statusSearchSwitch1": "rs",
+      "statusSpecialFunctionButton": "rs",
+      "statusSpecialFunctionButton2": "rs"
+    },
+    "de.bmw.infotainment.controlelements.CenterStack": {
+      "_optional": "a dashboard button picked for the full map (read only)",
+      "statusFunctionalBookmarkButtons": "rs",
+      "statusPushButtonAmFmTP": "rs",
+      "statusPushButtonAudio": "rs",
+      "statusPushButtonMode": "rs"
+    },
+    "de.bmw.infotainment.controlelements.MyCarButton": {
+      "_optional": "a console button picked for the full map (read only)",
+      "operationModeButtons": "s",
+      "operationMyCarButton": "s"
     },
     "de.bmw.infotainment.vehicle.CDS": {
       "_optional": "oil and coolant temperature in the second slot; engine on or off for the music widget's gauge numbers",
@@ -799,10 +815,17 @@
     },
     {
       "key": "full_map",
-      "label": "Press BC twice for the full map on the cluster (the steering wheel's scroll wheel where the car doesn't report BC)",
+      "label": "Double press a button for the full map on the cluster (pick the button below)",
       "type": "bool",
       "default": true,
-      "short": "BC twice: full map"
+      "short": "Double press: full map"
+    },
+    {
+      "key": "full_map_learn",
+      "label": "Pick the full map button: turn this on, then press the button you want twice within 20 seconds",
+      "type": "bool",
+      "default": false,
+      "short": "Pick map button"
     },
     {
       "key": "full_map_on",

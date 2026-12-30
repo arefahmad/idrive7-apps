@@ -292,11 +292,9 @@ const BG = { dx: 66, dy: 14, w: 525, h: 520 };
 // Settings > Music backdrop: shapes in the box (0..1 each way), drawn with soft edges
 // (a repeated point, the last one closing on the first most of all, is dropped: a zero-length edge made every
 // distance NaN, and NaN counted as inside, the whole box: Dec 16, the gray-face shape showed as a square)
-// BMW's own gauge face, clockwise, in cluster px at the default place (his photo of Dec 29 on the test grid of Dec 16, ~0.5 px): the ring's thin line from the top left, then its side
+// BMW's own gauge face, clockwise, in cluster px at the default place (his photos of Dec 30, measured from our own drawing in them): the ring's thin line from the top left, then its side
 // beside the map from the bottom corner up, 2 px past it so no sliver of BMW's face shows there (two straight lines, round where they meet) to the thin band under the 100
-const FACE_RING = [[1300, 93], [1332, 95.5], [1395, 104], [1425, 108], [1450, 112], [1490, 119], [1532, 129.5], [1552, 135], [1580, 147], [1605, 162], [1635, 184], [1655, 200.5],
-    [1675, 218.5], [1695, 238], [1717, 260], [1736, 281], [1750, 303], [1758, 321], [1761.5, 342], [1761, 362], [1756.5, 382], [1745, 410], [1732, 437], [1717, 466], [1691.5, 509], [1671.5, 537],
-    [1647, 565], [1629, 583.5], [1610, 594], [1580, 602.5], [1530, 605], [1424, 604]];
+const FACE_RING = [[1300, 92.7], [1332, 95.2], [1395.1, 103.6], [1425, 108], [1450, 112], [1490.2, 118], [1532.2, 128.6], [1552.4, 134], [1580.7, 145.7], [1606.1, 160.3], [1636.5, 182.1], [1656.4, 198.8], [1676.9, 216.5], [1697, 236], [1719, 258.1], [1738.4, 279.2], [1753.2, 301.3], [1761.8, 319.9], [1765.7, 341.7], [1765, 362.5], [1759.9, 383.1], [1748.1, 411.4], [1734.6, 438.3], [1718.4, 466.8], [1692.1, 509.4], [1672, 537.4], [1647.9, 565.8], [1629.2, 583.8], [1610, 594], [1579.8, 601], [1530, 603.5], [1424, 604]];
 const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1252, 110], [1242, 90], [1300, 92]], FACE_ROUND = [0, 60, 60, 26, 0, 0];
 /** A line through the points made smooth (Catmull-Rom, then evened out); its ends stay. */
 function smoothLine(P, rounds) {

@@ -54,15 +54,24 @@ test('the cross-fade drawn again half way goes on from there, and waits no longe
     r.run(520); assert.ok(c.lifted); r.run(500); assert.strictEqual(c.level(), 0); assert.strictEqual(c.up, 0);
     c.draw(() => true, 0); r.run(260); assert.ok(c.lifted, 'ready: lifted as soon as it is dark');
 });
-test('buttons: BC by the stalk or by the cluster\'s page flips once; the scroll wheel only until BC is seen', () => {
-    let t = 1000, seen = false; const how = []; const b = new F.Buttons({ now: () => t, bcSeen: () => seen, sawBc: () => { seen = true; }, note() {}, flip: (h) => how.push(h) });
-    const wheel = () => { b.onWheel({ operationPushButtonKnurlSteeringWheel: 'RAENDELRAD_GEDRUECKT' }); t += 100; b.onWheel({ operationPushButtonKnurlSteeringWheel: 'INIT__S__KEINE_BETAETIGUNG' }); t += 200; };
-    b.onWheel(3); b.onWheel(0); b.onStalk({ operationColumnStalks: 0 }); b.onPage({ statusActivationInstrumentPackBC: 5 }); b.onPage({ statusActivationInstrumentPackBC: 2147483647 });
-    wheel(); t += 2000; wheel(); assert.strictEqual(how.length, 0, 'once is BMW\'s'); t += 2000; wheel(); wheel(); assert.deepStrictEqual(how, ['the scroll wheel']); assert.ok(!seen);
-    t += 5000; const bc = (p) => { b.onStalk({ operationColumnStalks: 0x40 }); t += 60; b.onPage({ statusActivationInstrumentPackBC: p }); t += 60; b.onStalk({ operationColumnStalks: 0 }); t += 180; };
-    bc(6); bc(7); assert.strictEqual(how.length, 2, 'both ways, one flip'); assert.ok(seen); t += 5000; wheel(); wheel(); assert.strictEqual(how.length, 2, 'the wheel is BMW\'s now');
-    t += 5000; b.onPage({ statusActivationInstrumentPackBC: 8 }); t += 300; b.onPage({ statusActivationInstrumentPackBC: 9 }); assert.strictEqual(how.length, 3, 'the page alone');
-    t += 5000; b.onPage({ statusActivationInstrumentPackBC: 10 }); t += 3000; b.onPage({ statusActivationInstrumentPackBC: 11 }); assert.strictEqual(how.length, 3);
+test('buttons: BC by the stalk or by the cluster\'s page flips once', () => {
+    let t = 1000; const how = []; const b = new F.Buttons({ now: () => t, learned: () => null, save() {}, note() {}, flip: (h) => how.push(h) });
+    b.onStalk({ operationColumnStalks: 0 }); b.onPage({ statusActivationInstrumentPackBC: 5 }); b.onPage({ statusActivationInstrumentPackBC: 2147483647 });
+    const press = (n) => { b.onStalk({ operationColumnStalks: 0x40 }); t += 60; b.onPage({ statusActivationInstrumentPackBC: n }); t += 60; b.onStalk({ operationColumnStalks: 0 }); t += 150; };
+    press(6); press(7); assert.strictEqual(how.length, 1, 'both ways see it, one flip');
+    t += 3000; b.onPage({ statusActivationInstrumentPackBC: 8 }); t += 400; b.onPage({ statusActivationInstrumentPackBC: 9 }); assert.strictEqual(how.length, 2);
+    t += 3000; b.onPage({ statusActivationInstrumentPackBC: 10 }); t += 1500; b.onPage({ statusActivationInstrumentPackBC: 11 }); assert.strictEqual(how.length, 2, 'two slow ones are BMW\'s');
+});
+test('buttons: he picks one by pressing it twice; from then on only that one, twice', () => {
+    let t = 1000, saved = null; const how = [], b = new F.Buttons({ now: () => t, learned: () => saved, save: (x) => { saved = x; }, note() {}, flip: (h) => how.push(h) });
+    const at = (sig, v, ms) => { b.onAny(sig, v); t += ms; }, fav = (v) => ({ button: v }), press = (sig, v, ms) => { at(sig, fav(v), 90); at(sig, fav(0), ms || 200); };
+    at('fav', fav(0), 10); at('mode', fav(0), 10); press('fav', 3); press('fav', 3); assert.strictEqual(how.length, 0, 'nothing picked: nothing happens'); t += 5000;
+    b.learn(); press('mode', 1); t += 3000; press('fav', 3, 4000); press('fav', 5); press('fav', 5);
+    assert.deepStrictEqual(saved, { sig: 'fav', val: JSON.stringify(fav(5)) }, 'pressed once, or two slow ones, picks nothing'); assert.strictEqual(how.length, 1, 'and it flips at once, to show it');
+    assert.ok(!b.learning()); t += 5000; press('fav', 3); press('fav', 3); press('mode', 1); press('mode', 1); assert.strictEqual(how.length, 1, 'other buttons are BMW\'s');
+    t += 5000; press('fav', 5); assert.strictEqual(how.length, 1, 'once is BMW\'s'); t += 3000; press('fav', 5); press('fav', 5); assert.strictEqual(how.length, 2);
+    t += 5000; at('fav', fav(5), 3); at('fav', fav(0), 3); at('fav', fav(5), 3); at('fav', fav(0), 3); assert.strictEqual(how.length, 3, 'bunched up on a busy moment (Dec 30): still counts');
+    b.learn(); t += F.LEARN_MS + 1; press('mode', 1); press('mode', 1); assert.strictEqual(saved.sig, 'fav', 'too late: the old one stays');
 });
 test('the closed picture lies where BMW\'s slot shows the map, and both outlines are inside the picture', () => {
     assert.strictEqual(F.FROM.x, 416 + F.SRC.x); assert.strictEqual(F.FROM.y, 120 + F.SRC.y); assert.strictEqual(F.FROM.w, F.SRC.w);

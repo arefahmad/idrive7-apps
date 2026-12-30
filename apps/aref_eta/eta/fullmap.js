@@ -41,28 +41,29 @@ class DoublePress {
     }
 }
 
+/** A value a button sends, as one short text (the same press always the same). */
+const say = (v) => { try { return JSON.stringify(v); } catch (e) { return String(v); } };
 /**
- * The buttons that flip the full map, no setting to pick (Aref, Dec 28: an easy way while driving, no menus). BC twice, seen
- * two ways: the stalk's own bit, or the cluster saying its BC page changed twice. While this car has never shown a BC press
- * either way, the steering wheel's scroll wheel pressed in twice does it too; the first BC press seen ends that for good
- * (the wheel is BMW's for picking from a list).
- * o: { flip(how), bcSeen() -> bool, sawBc(), note(line), now() }
+ * The button that flips the full map, pressed twice. BC on the stalk where the car says so (its own bit, or the cluster's BC page
+ * changing twice), and any other button he picked himself: learn(), then that button twice within LEARN_MS; which one it was is
+ * read off from what changed there and back, twice. (Dec 30, Aref's car: BC is not reported at all, and the scroll wheel, used for
+ * it till then, opens BMW's music list and picks the marked song)
+ * o: { flip(how), learned() -> { sig, val } or null, save({ sig, val }), note(line), told(text), now() }
  */
+const LEARN_MS = 20000, LEARN_GAP_MS = 1200, PICK_MS = 900;
 class Buttons {
     constructor(o) {
         this.o = o; this.now = o.now || Date.now; this.flipAt = -1e9; this.page = null; this.pageAt = -1e9; this.noted = {};
-        this.stalk = new DoublePress(() => this._flip('BC on the stalk'));
-        this.wheel = new DoublePress(() => { if (!this.o.bcSeen()) this._flip('the scroll wheel'); });
+        this.stalk = new DoublePress(() => this._flip('BC on the stalk')); this.last = {}; this.pressAt = -1e9; this.seen = null; this.until = 0;
     }
     _flip(how) { const t = this.now(); if (t - this.flipAt < 900) return; this.flipAt = t; this.o.flip(how); }       // (both BC ways may see the same two presses)
     /** What the car sends, a few times each: the logs tell which buttons this car reports. */
-    _note(k, v) { const n = this.noted[k] = this.noted[k] || { last: undefined, n: 0 }; if (v === n.last || n.n >= 30) return; n.last = v; n.n++; this.o.note('button ' + k + ': ' + JSON.stringify(v)); }
-    _bc() { if (!this.o.bcSeen()) { this.o.sawBc(); this.o.note('BC is reported by this car: the scroll wheel is BMW\'s alone'); } }
+    _note(k, v) { const n = this.noted[k] = this.noted[k] || { last: undefined, n: 0 }; if (v === n.last || n.n >= 30) return; n.last = v; n.n++; this.o.note('button ' + k + ': ' + v); }
+    learning() { return this.now() < this.until; }
+    learn() { this.seen = {}; this.until = this.now() + LEARN_MS; this.o.note('full map button: waiting for a double press'); if (this.o.told) this.o.told('Press the button you want twice.'); }
     onStalk(v) {
-        const raw = v && typeof v === 'object' ? v.operationColumnStalks : v, was = this.stalk.raw;
-        this._note('stalk', raw);
-        if (typeof raw === 'number' && raw < 255 && was !== null && (raw & BC) && !(was & BC)) this._bc();
-        this.stalk.feed(raw, this.now());
+        const raw = v && typeof v === 'object' ? v.operationColumnStalks : v;
+        this._note('stalk', say(raw)); this.stalk.feed(raw, this.now());
     }
     onPage(v) {
         const p = v && v.statusActivationInstrumentPackBC;
@@ -70,14 +71,28 @@ class Buttons {
         this._note('BC page', p);
         const was = this.page, t = this.now(); this.page = p;
         if (was === null || was === p) return;
-        this._bc();
         if (t - this.pageAt <= DOUBLE_MS + 250) { this.pageAt = -1e9; this._flip('BC, by the cluster\'s page'); } else this.pageAt = t;
     }
-    onWheel(v) {
-        const x = v && typeof v === 'object' ? v.operationPushButtonKnurlSteeringWheel : v;
-        this._note('scroll wheel', x);
-        if (x === 3 || x === undefined || x === null || /UNGUELTIG/.test(String(x))) return;
-        this.wheel.feed(x === 1 || /GEDRUECKT$/.test(String(x)) ? BC : 0, this.now());
+    /** Any other button's signal: sig its name, v what it sends. The times are when it reached us, which on a busy moment is bunched up. */
+    onAny(sig, v) {
+        const x = say(v), was = this.last[sig], t = this.now(); this.last[sig] = x;
+        this._note(sig, x);
+        if (was === undefined || was === x) return;                       // what it was at the start is no press
+        if (this.learning()) {
+            // rest -> pressed -> rest -> pressed -> rest: the value left twice for the same other one, and come back to
+            const L = this.seen[sig] = this.seen[sig] || { rest: was, val: null, n: 0, at: 0 };
+            if (x === L.rest) { if (L.n >= 2) this._learned(sig, L.val); return; }
+            if (x === L.val && t - L.at <= LEARN_GAP_MS) L.n++; else { L.val = x; L.n = 1; }
+            L.at = t; return;
+        }
+        const b = this.o.learned();
+        if (!b || b.sig !== sig || b.val !== x) return;
+        if (t - this.pressAt <= PICK_MS) { this.pressAt = -1e9; this._flip('the button he picked'); } else this.pressAt = t;
+    }
+    _learned(sig, val) {
+        this.until = 0; this.seen = null; this.pressAt = -1e9;
+        this.o.save({ sig: sig, val: val }); this.o.note('full map button: ' + sig + ' = ' + val); if (this.o.told) this.o.told('Button saved. Press it twice to flip the map.');
+        this._flip('the button he picked, just learned');
     }
 }
 
@@ -201,4 +216,4 @@ class Curtain {
     }
 }
 
-module.exports = { FullMap, DoublePress, Buttons, Curtain, CLOSED, OPEN, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
+module.exports = { FullMap, DoublePress, Buttons, LEARN_MS, Curtain, CLOSED, OPEN, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
