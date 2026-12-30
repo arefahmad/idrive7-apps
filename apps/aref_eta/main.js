@@ -221,7 +221,7 @@ mgu.run({
                     fields: ['currentItemMetadata', 'currentItemTime', 'currentItemId', 'playerState', 'playbackSpeed'] },
                 { iface: 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', instances: ['HMI_CID'], only: true, fields: ['mainMenuMetadata', 'playerMetadata', 'trackProgress'] },
             ];
-            let np = null, artwork = null;
+            let np = null, artwork = null, fast = null;
             const slotKind = () => ctx.settings.get('second_slot') || 'off';
             const covers = {};          // artwork ver -> { px, n } (150 px)
             let lastCover = null;
@@ -234,9 +234,13 @@ mgu.run({
                 // (while it loads, looked at again every 100 ms, so the cover shows the moment it's decoded)
                 if (e.state !== 'ready') { if (e.state === 'loading') { clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 50); } return (lastCover = null); }
                 if (!covers[e.ver]) {
+                    // (Dec 30) the same picture as the one made for this song (the car rewrote its file, or its picture came after iTunes' one): the same
+                    // object, so the widget doesn't send the cover to the cluster again (5 sends in one drive with no song change)
+                    const was = lastCover;
+                    if (was && was.title === t.title && was.look && ART.sameLook(was.look, e.look)) { covers[e.ver] = was; return (lastCover = was); }
                     Object.keys(covers).forEach((k) => delete covers[k]);
                     // a 150 px one for the HUD card, the 400 px one for the widget's cover and backdrop (the same object while the song plays)
-                    covers[e.ver] = { px: ART.squareResample(e.cover, e.n, e.n, 150, 0).px, n: 150, ver: e.ver, big: { px: e.cover, n: e.n } };
+                    covers[e.ver] = { px: ART.squareResample(e.cover, e.n, e.n, 150, 0).px, n: 150, ver: e.ver, big: { px: e.cover, n: e.n }, title: t.title, look: e.look };
                 }
                 return (lastCover = covers[e.ver]);
             };
@@ -275,19 +279,29 @@ mgu.run({
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
                     np.start().catch((e) => log.warn('nowplaying: ' + e.message));
                     // a skip redraws at once, not at the next half-second tick (Dec 6, Aref: BMW's widget changes in ~1 s)
-                    if (np.onChange) np.onChange(() => { if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
+                    if (np.onChange) np.onChange(() => { if (fast) fast.changed(); if (!skip.at || Date.now() - skip.at > 1500) skip.at = Date.now(); clearTimeout(slotSoon); slotSoon = setTimeout(slotTick, 30); });
                     const net = http.client(ctx.dataDir);
                     artwork = new ART.Artwork((m, h, p, hd) => net.request(m, h, p, hd), log, undefined, { px: 400, blur: false, cache: 6, dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers',
+                        // (Dec 30) as Car Lyrics: a kept cover marked as the car's own (or this album's) isn't checked against the car's file again
+                        // (that second decode of the car's file was ~0.2 s of every skip to a song played before)
+                        trustReady: true,
                         // the car's cover file the moment it's this song's: the cluster tool decodes and shows it (Slot.showCarCover).
                         // Ours is decoded all the same (WebAssembly, ~20-50 ms): for the HUD card, and going back to the song
+                        // (Dec 30: not when a known cover of this song is up natively already: a second change, the same picture)
                         onCarFile: (t, file) => {
                             const cur = np && np.track();
+                            if (fast && fast.nativeUp(t.title)) return false;
                             if (strip.slot && cur && cur.title === t.title) strip.slot.showCarCover(t.title, file);
                             return false;
                         } });
+                    // (Dec 30) a known cover (shared copy, or a kept one marked right) goes to the cluster tool by name on the song change, before any decode
+                    fast = new ART.FastStart(artwork, () => strip.slot, log);
                 }
                 const t = kind === 'music' && np ? np.track() : null;
-                const cov = coverFor(t), c = SLOT.content(kind, car.data(), Date.now(), t, cov);
+                // (Dec 30) the cover of this song handed to the cluster at once: our own decode waits (the HUD card's 150 px comes ~1.5 s later, once)
+                const f = fast ? fast.tick(t) : null;
+                const cov = f && f.defer ? null : coverFor(t), c = SLOT.content(kind, car.data(), Date.now(), t, cov);
+                if (c && c.music && f) c.music.dir = f.dir;          // 1: on to the next song, -1: back (as Car Lyrics' songDir)
                 // the HUD card's song (hudcard.js)
                 strip.hudMusic = t && t.title ? { title: t.title, artist: t.artist || '', cover: cov ? { px: cov.px, n: cov.n } : null, ver: cov ? cov.ver + ':' + t.title : '' } : null;
                 if (c && c.music && cov) c.music.bg = cov.big;
@@ -302,6 +316,7 @@ mgu.run({
                 const full = !!(strip.fullMap && strip.fullMap.open());
                 strip.slot.fade(full);
                 strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign() && !(full && Date.now() - strip.fullMap.at > 300), c);
+                if (fast && t) { let ae = null; try { ae = artwork.cache.get(ART.Artwork.key(t)); } catch (e) { /* none */ } fast.after(t, ae); }
                 // how long a skip takes to show (measured from the car's first change event): the title, then the cover
                 if (skip.at && c && c.music) {
                     if (c.music.title !== skip.title) { skip.title = c.music.title; skip.covered = false; log.info('skip: title on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); }
