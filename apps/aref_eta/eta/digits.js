@@ -21,19 +21,33 @@ function numbers() {
     if (!list) list = NUMS.map((n) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { x: n[0], y: n[1], w: n[2], h: n[3], a: a }; });
     return list;
 }
-/** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): two bytes a pixel, the number and its soft dark edge. */
-function over(W, H, x0, y0, bw, bh) {
-    const num = new Float32Array(W * H), edge = new Float32Array(W * H), kx = W / bw, ky = H / bh;
-    numbers().forEach((n) => {
+/** The insides of a number's closed shapes (the hole of a 0, a 4, a 6): BMW shades them dark. n's pixels, 1 inside. */
+function insides(n) {
+    if (n.in) return n.in;
+    const out = new Uint8Array(n.w * n.h), todo = [];
+    const go = (x, y) => { if (x < 0 || y < 0 || x >= n.w || y >= n.h) return; const i = y * n.w + x; if (out[i] || n.a[i] > 7) return; out[i] = 1; todo.push(i); };
+    for (let x = 0; x < n.w; x++) { go(x, 0); go(x, n.h - 1); }
+    for (let y = 0; y < n.h; y++) { go(0, y); go(n.w - 1, y); }
+    while (todo.length) { const i = todo.pop(), x = i % n.w, y = (i - x) / n.w; go(x + 1, y); go(x - 1, y); go(x, y + 1); go(x, y - 1); }
+    n.in = new Float32Array(n.w * n.h);
+    for (let i = 0; i < out.length; i++) n.in[i] = out[i] ? 0 : 1;      // (the number itself too: no light line between them)
+    return n.in;
+}
+/** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its soft dark edge, and its insides, 0..1 a pixel. In steps (it yields every few rows). */
+function* over(W, H, x0, y0, bw, bh) {
+    const num = new Float32Array(W * H), edge = new Float32Array(W * H), dark = new Float32Array(W * H), kx = W / bw, ky = H / bh;
+    for (const n of numbers()) {
+        const I = insides(n), ins = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : I[y * n.w + x]);
         const at = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : n.a[y * n.w + x] / 15);
-        for (let y = Math.max(0, Math.floor((n.y - y0 - 5) * ky)); y < Math.min(H, (n.y + n.h - y0 + 5) * ky); y++) for (let x = Math.max(0, Math.floor((n.x - x0 - 5) * kx)); x < Math.min(W, (n.x + n.w - x0 + 5) * kx); x++) {
+        for (let y = Math.max(0, Math.floor((n.y - y0 - 5) * ky)); y < Math.min(H, (n.y + n.h - y0 + 5) * ky); y++) { if (y % 6 === 0) yield; for (let x = Math.max(0, Math.floor((n.x - x0 - 5) * kx)); x < Math.min(W, (n.x + n.w - x0 + 5) * kx); x++) {
             const fx = x0 + (x + 0.5) / kx - n.x - 0.5, fy = y0 + (y + 0.5) / ky - n.y - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), wx = fx - ix, wy = fy - iy, o = y * W + x;
             num[o] = Math.max(num[o], (at(ix, iy) * (1 - wx) + at(ix + 1, iy) * wx) * (1 - wy) + (at(ix, iy + 1) * (1 - wx) + at(ix + 1, iy + 1) * wx) * wy);
+            dark[o] = Math.max(dark[o], (ins(ix, iy) * (1 - wx) + ins(ix + 1, iy) * wx) * (1 - wy) + (ins(ix, iy + 1) * (1 - wx) + ins(ix + 1, iy + 1) * wx) * wy);
             let s = 0, k = 0;
             for (let j = -4; j <= 4; j += 2) for (let i = -4; i <= 4; i += 2) { const w = 1 / (1 + (i * i + j * j) / 8); s += w * at(ix + i, iy + j); k += w; }
             edge[o] = Math.max(edge[o], Math.min(1, 1.6 * s / k));
-        }
-    });
-    return { num: num, edge: edge };
+        } }
+    }
+    return { num: num, edge: edge, dark: dark };
 }
 module.exports = { numbers, over };

@@ -264,7 +264,7 @@ mgu.run({
                 // each side's edge: Settings > Music backdrop top / bottom / left / right edge
                 const EDGE = { sharp: 0.015, soft: 0.05, softer: 0.12, fade: 0.25, long: 0.45 };
                 const edge = (k, d) => EDGE[ctx.settings.get('music_edge_' + k)] || EDGE[d];
-                strip.slot.setLook({ top: edge('top', 'soft'), bottom: edge('bottom', 'fade'), left: edge('left', 'soft'), right: edge('right', 'soft'),
+                strip.slot.wantLook({ top: edge('top', 'soft'), bottom: edge('bottom', 'fade'), left: edge('left', 'soft'), right: edge('right', 'soft'),
                     opacity: (Number(ctx.settings.get('music_opacity')) || 100) / 100, blur: ({ none: 0, soft: 6, medium: 12, strong: 22 })[ctx.settings.get('music_blur') || 'medium'] || 0,
                     crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9,
                     wax: ({ off: 0, light: 0.6, bmw: 1, strong: 1.6 })[ctx.settings.get('music_wax') || 'off'] || 0,
@@ -372,6 +372,7 @@ mgu.run({
             setInterval(hudTick, 250);
             strip.onHudMap = () => hudTick();
             strip.onSlotStatus = () => slotTick();     // the cluster refused a cover file: ours goes to it now
+            if (strip.slot) { strip.slot.waiting = true; strip.slot.onLook = () => slotTick(); }     // (no cover before the first look is made)
             strip.onCover = (title) => {
                 if (!skip.at || skip.covered || title !== skip.title) return;
                 log.info('skip: cover fading in ' + (Date.now() - skip.at) + ' ms after the change'); skip.covered = true; skip.at = 0;
