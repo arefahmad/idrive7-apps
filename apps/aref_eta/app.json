@@ -114,6 +114,10 @@
       "statusEngineSpeed2": "rs",
       "statusEngineTemperature": "rs"
     },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "the speed on the full map",
+      "statusCarSpeed2": "rs"
+    },
     "de.bmw.infotainment.vehicle.CDS2": {
       "_optional": "g in the second slot",
       "statusLongitudinalAccelerationMassCenter": "rs",

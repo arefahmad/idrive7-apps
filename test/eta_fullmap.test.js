@@ -1,17 +1,26 @@
 'use strict';
 // ETA Bar's full map (apps/aref_eta/eta/fullmap.js): the double press, the hand-over, turning back, giving way, and the Sport cross-fade
-const assert = require('assert'), path = require('path');
-const F = require(path.join(__dirname, '..', 'apps', 'aref_eta', 'eta', 'fullmap.js'));
+const assert = require('assert'), path = require('path'), Module = require('module'), R = path.join(__dirname, '..');
+// (the app's own './kit/...' and './px' are staged next to it in the car; here they come from the kit and Car Lyrics)
+const orig = Module._resolveFilename;
+Module._resolveFilename = function (req, parent, ...a) {
+    if (req === './px') req = path.join(R, 'apps/aref_carlyrics/art/px.js');
+    else if (req.indexOf('./kit/') === 0) req = path.join(R, 'kit/runtime', req.slice(6) + '.js');
+    return orig.call(this, req, parent, ...a);
+};
+const F = require(path.join(R, 'apps', 'aref_eta', 'eta', 'fullmap.js')), SLOT = require(path.join(R, 'apps', 'aref_eta', 'eta', 'slot.js')), PICS = require(path.join(R, 'apps', 'aref_eta', 'eta', 'fullpics.js'));
 const tests = []; const test = (n, f) => tests.push([n, f]);
 /** A cluster on a fake clock: what was asked of it, and the renderer's status as the tool writes it. */
 function rig(o) {
-    const r = Object.assign({ t: 1000, log: [], calls: [], timers: [], map: true, other: false, ready: true, win: true, live: 200, saved: [] }, o);
+    const r = Object.assign({ t: 1000, log: [], calls: [], timers: [], map: true, other: false, ready: true, win: true, live: 200, saved: [], fx: {} }, o);
     r.later = (fn, ms) => { const x = { at: r.t + ms, fn: fn }; r.timers.push(x); return x; };
-    const c = (n) => function () { r.calls.push([n].concat([].slice.call(arguments))); return 7; };
-    r.cr = { ready: true, hostLayers: true, hostWindow: r.win, set: c('set'), effect: c('effect'), uniform: c('uniform'), animate: c('animate'), stop: c('stop'),
+    let ids = 7;
+    const c = (n) => function () { r.calls.push([n].concat([].slice.call(arguments))); return ids++; };
+    const c7 = (n) => function () { r.calls.push([n].concat([].slice.call(arguments))); return 7; };
+    r.cr = { ready: true, hostLayers: true, hostWindow: r.win, set: c7('set'), effect: function(o) { r.calls.push(['effect', o]); r.fx[ids] = o; return ids++; }, uniform: c7('uniform'), animate: c('animate'), stop: c7('stop'), asset: c('asset'), bind: c7('bind'), pixels: c7('pixels'),
         host: (into, m) => { r.calls.push(['host', into, m]); if (!r.hostedAt) r.hostedAt = r.t; }, unhost: () => { r.calls.push(['unhost']); r.hostedAt = 0; },
         status: () => { const up = r.hostedAt && r.t - r.hostedAt >= r.live && !r.stopped; r.f.status('target x\nlayer 5 video of waze-on-cluster on panel, content z 0: ' + (up ? 'shown' : 'waiting - target acquiring') + '\n  ' + (up ? 4 : 0) + ' sent, 0 unchanged, 1 within threshold\n'); } };
-    r.f = new F.FullMap({ cr: () => r.cr, mapShown: () => r.map, foreign: () => r.other, save: (x) => r.saved.push(x), note: (l) => r.log.push(l), later: r.later, now: () => r.t });
+    r.f = new F.FullMap({ cr: () => r.cr, mapShown: () => r.map, foreign: () => r.other, speed: () => r.kmh, popup: () => !!r.pop, save: (x) => r.saved.push(x), note: (l) => r.log.push(l), later: r.later, now: () => r.t });
     r.run = (ms) => { const end = r.t + ms; while (r.t < end) { r.t += 10; r.timers.filter((x) => x.at <= r.t).forEach((x) => { r.timers.splice(r.timers.indexOf(x), 1); x.fn(); }); if (r.t % 500 === 0) r.f.tick(); } };
     r.hosts = () => r.calls.filter((x) => x[0] === 'host').map((x) => x[2].window.opened);
     return r;
@@ -24,7 +33,7 @@ test('on: hosted closed, opened once its picture is there; off: closed first, th
     r.run(500); assert.ok(r.calls.some((x) => x[0] === 'unhost')); assert.strictEqual(r.f.phase, 'off'); assert.deepStrictEqual(r.saved, [true, false]);
 });
 test('pressed again while it closes: it opens from there, never given back', () => { const r = rig(); r.f.toggle(); r.run(600); r.f.toggle(); r.run(250); r.f.toggle(); r.run(2000); assert.deepStrictEqual(r.hosts(), [false, true, false, true]); assert.ok(!r.calls.some((x) => x[0] === 'unhost')); });
-test('no picture in 3 s: given up, tried again later, not over and over', () => { const r = rig({ live: 1e9 }); r.f.toggle(); r.run(3300); assert.strictEqual(r.f.phase, 'off'); const n = r.hosts().length; r.run(5000); assert.strictEqual(r.hosts().length, n); });
+test('no picture in 6 s: given up, tried again later, not over and over', () => { const r = rig({ live: 1e9 }); r.f.toggle(); r.run(6300); assert.strictEqual(r.f.phase, 'off'); const n = r.hosts().length; r.run(5000); assert.strictEqual(r.hosts().length, n); });
 test('Sport: put away at once, back after it', () => { const r = rig(); r.f.toggle(); r.run(800); r.other = true; r.f.tick(); assert.strictEqual(r.f.phase, 'off'); assert.ok(r.f.want); r.run(2000); assert.strictEqual(r.f.phase, 'off'); r.other = false; r.run(1200); assert.strictEqual(r.f.phase, 'open'); });
 test('the map stops (CarPlay gone): BMW\'s cluster back', () => { const r = rig(); r.f.toggle(); r.run(800); r.stopped = true; r.map = false; r.run(2200); assert.strictEqual(r.f.phase, 'off'); });
 test('an older cluster tool: nothing happens', () => { const r = rig({ win: false }); assert.strictEqual(r.f.toggle(), false); r.run(2000); assert.strictEqual(r.calls.length, 0); });
@@ -79,5 +88,101 @@ test('the closed picture lies where BMW\'s slot shows the map, and both outlines
     const inside = (P, R) => P.every((p) => p[0] >= R.x && p[0] <= R.x + R.w && p[1] >= R.y && p[1] <= R.y + R.h);
     assert.ok(inside(F.OPEN, F.RECT)); assert.ok(inside(F.CLOSED, F.FROM));
 });
+
+// ---- the full view, end to end (Dec 30) ----
+const ptSeg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
+const toRing = (p, ring) => { let m = 1e9; for (let i = 0; i < ring.length - 1; i++) m = Math.min(m, ptSeg(p, ring[i], ring[i + 1])); return m; };
+const inPoly = (p, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > p[1]) !== (P[j][1] > p[1]) && p[0] < (P[j][0] - P[i][0]) * (p[1] - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
+const RING = SLOT.FACE_RING, MIRROR = RING.map((p) => [1920 - p[0], p[1]]), N = F.OPEN.length, SIDE = (N - 3) / 2;
+test('the open outline lies on the ring everywhere (< 3 px) on both sides, flat across the top and the bottom', () => {
+    for (let side = 0; side < 2; side++) {
+        const ring = side ? MIRROR : RING, from = side ? SIDE + 3 : 0;
+        for (let i = from; i < from + SIDE - 1; i++) for (let k = 0; k <= 20; k++) {
+            const a = F.OPEN[i], b = F.OPEN[i + 1], p = [a[0] + (b[0] - a[0]) * k / 20, a[1] + (b[1] - a[1]) * k / 20];
+            assert.ok(toRing(p, ring) < 3, 'side ' + side + ' point ' + i + ' at ' + k + '/20: ' + toRing(p, ring).toFixed(2));
+        }
+    }
+    assert.ok(F.OPEN[0][1] === F.TOP && F.OPEN[N - 1][1] === F.TOP && F.TOP >= 144, 'flat across the top, below the notch (the picture shows from y 144)');
+    assert.ok(F.OPEN[SIDE - 1][1] === F.BOTTOM && F.OPEN[SIDE + 3][1] === F.BOTTOM && F.BOTTOM <= 606, 'flat across the bottom, above the status row (y > 612)');
+    assert.ok(Math.abs(F.OPEN[0][0] + F.OPEN[N - 1][0] - 1920) < 0.2, 'the left side mirrors the right');
+});
+test('the two outlines have as many points, within the renderer\'s 3 to 32', () => { assert.strictEqual(F.CLOSED.length, F.OPEN.length); assert.ok(F.OPEN.length >= 3 && F.OPEN.length <= 32, String(F.OPEN.length)); });
+test('the map goes round BMW\'s speed limit sign, and leaves the status row and the warning lights alone', () => {
+    const sign = [[520, 577], [582, 577], [520, 650], [582, 650], [551, 600]];
+    sign.forEach((p) => assert.ok(!inPoly(p, F.OPEN), 'the sign at ' + p));
+    F.OPEN.forEach((p) => assert.ok(p[1] <= F.BOTTOM, 'nothing below the row at 606'));
+    [[640, 690], [900, 690], [1400, 690], [1870, 245], [100, 500], [1800, 600]].forEach((p) => assert.ok(!inPoly(p, F.OPEN), 'BMW\'s own at ' + p));
+});
+test('the picture covers both outlines: closed where BMW\'s slot has it, open the whole outline and its edge, the arrow in the middle', () => {
+    const k = F.RECT.w / F.SRC.w;
+    assert.ok(Math.abs(k - 1.5) < 0.01 && F.RECT.w <= 1632 && Math.abs(F.RECT.h / F.SRC.h - k) < 0.01);
+    assert.ok(F.SRC.x >= 0 && F.SRC.y >= 0 && F.SRC.x + F.SRC.w <= 1088 && F.SRC.y + F.SRC.h <= 480, 'inside Maps on cluster\'s 1088 x 480');
+    assert.ok(F.RECT.x >= 0 && F.RECT.y >= 0 && F.RECT.x + F.RECT.w <= 1920 && F.RECT.y + F.RECT.h <= 720, 'inside the panel');
+    const xs = F.OPEN.map((p) => p[0]), ys = F.OPEN.map((p) => p[1]);
+    assert.ok(Math.min.apply(null, xs) - F.SOFT >= F.RECT.x && Math.max.apply(null, xs) + F.SOFT <= F.RECT.x + F.RECT.w, 'the edge too, left and right');
+    assert.ok(Math.min.apply(null, ys) - F.SOFT >= F.RECT.y && Math.max.apply(null, ys) + F.SOFT <= F.RECT.y + F.RECT.h, 'and above and below');
+    F.CLOSED.forEach((p) => assert.ok(p[0] >= F.FROM.x && p[0] <= F.FROM.x + F.FROM.w && p[1] >= F.FROM.y && p[1] <= F.FROM.y + F.FROM.h, 'closed ' + p));
+    [256, 340, 440].forEach((my) => { const y = F.RECT.y + (my - F.SRC.y) * k; assert.ok(y > F.TOP + 100 && y < F.BOTTOM - 30, 'the arrow at map y ' + my + ' lands at ' + y); });
+    assert.ok(Math.abs(F.RECT.x + 538 * k - 960) < 40, 'and near the middle across');
+    assert.ok(F.SOFT >= 6 && F.SOFT <= 9, 'a short soft edge (' + 2 * F.SOFT + ' px)');
+});
+test('the numbers: BMW\'s, on both rings, where the map covers them', () => {
+    const items = PICS.numberItems(F.TOP + 2), by = {}; items.forEach((it) => { (by[it.name] = by[it.name] || []).push(it); });
+    ['40', '20', '0'].forEach((n) => assert.strictEqual(by[n].length, 2, n + ' on both sides'));
+    ['120', '80', '60'].forEach((n) => assert.strictEqual(by[n].length, 1, n + ' on the left (the right ones lie above the flat top)'));
+    assert.ok(by.mph && by['Power %'], 'the mph beside the left 0 and Power %');
+    const left = (n) => by[n].filter((it) => it.x < 960)[0], right = (n) => by[n].filter((it) => it.x > 960)[0];
+    // places measured on his photo (cluster px, picture incl. a 7 px margin)
+    [['120', 322, 115], ['80', 217, 201], ['60', 131, 315], ['40', 177, 433], ['20', 259, 534], ['0', 371, 560]].forEach((e) => assert.ok(Math.abs(left(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(left(e[0]).y + PICS.MARGIN - e[2]) < 1, 'left ' + e[0]));
+    [['40', 1572, 142], ['20', 1664, 217], ['0', 1738, 315]].forEach((e) => assert.ok(Math.abs(right(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(right(e[0]).y + PICS.MARGIN - e[2]) < 1, 'right ' + e[0]));
+    items.forEach((it) => { assert.strictEqual(it.rgba.length, it.w * it.h * 4); assert.ok(inPoly([it.x + it.w / 2, it.y + 12], F.OPEN) || inPoly([it.x + it.w / 2, it.y + it.h - 12], F.OPEN), it.name + ' lies in the map'); let n = 0, max = 0; for (let i = 3; i < it.rgba.length; i += 4) { if (it.rgba[i]) n++; max = Math.max(max, it.rgba[i]); } assert.ok(n > 40 && max > 200, it.name + ' has ink'); });
+    assert.ok(!by['80'].some((it) => it.x > 960) && !by['60'].some((it) => it.x > 960), 'the right 100, 80, 60 and the left 200, 160 are above the flat top: BMW\'s own show');
+});
+const fade = (r) => r.calls.filter((x) => x[0] === 'animate' && x[2].name === 'u_a');
+const lastU = (r, ref) => { const u = r.calls.filter((x) => x[0] === 'uniform' && x[1] === ref && x[2] === 'u_s'); return u.length ? u[u.length - 1][3] : null; };
+test('opening: the numbers and the speed fade in over the last part, and out in the first part of closing; nothing per frame', () => {
+    const r = rig({ kmh: 0, live: 600 }); r.f.toggle(); r.run(400);
+    assert.strictEqual(fade(r).length, 0, 'nothing yet while it waits for its picture');
+    r.run(600); const a = fade(r); assert.ok(a.length >= 12, 'numbers, speed and unit: ' + a.length);
+    a.forEach((x) => { const k = x[2].keys.split(' '); assert.strictEqual(k[0], '0:0'); assert.strictEqual(k[2], F.OPEN_MS + ':1'); assert.ok(Number(k[1].split(':')[0]) >= F.OPEN_MS * 0.5, 'in the last part: ' + x[2].keys); });
+    const n = r.calls.length; r.run(800); const per = r.calls.slice(n).filter((x) => x[0] !== 'host' && x[0] !== 'uniform'); assert.ok(per.every((x) => x[0] === 'set' || x[0] === 'animate' || x[0] === 'unhost') || per.length === 0, 'only the ends of it: ' + per.map((x) => x[0]).join());
+    const before = fade(r).length; r.f.toggle(); r.run(100); const b = fade(r).slice(before); assert.ok(b.length >= 12); b.forEach((x) => assert.ok(/^0:1 \d+:0$/.test(x[2].keys) && Number(x[2].keys.split(' ')[1].split(':')[0]) <= F.CLOSE_MS * 0.5, x[2].keys));
+    r.run(1000); assert.strictEqual(r.f.phase, 'off');
+});
+test('the speed: mph from the car\'s km/h, smooth, no flicker, none when the car says nothing', () => {
+    const r = rig({ kmh: 0 }); r.f.toggle(); r.run(1200);
+    const ref = Object.keys(r.fx).filter((k) => r.fx[k].fs === PICS.SPEED_FS).map(Number)[0]; assert.ok(ref, 'the speed readout is a layer');
+    assert.deepStrictEqual(lastU(r, ref), [1, 0, 0, 0], 'standing: 0');
+    r.kmh = 80.5; r.run(1500); assert.deepStrictEqual(lastU(r, ref), [2, 5, 0, 0], '80.5 km/h is 50 mph');
+    r.kmh = 160; r.run(1500); assert.deepStrictEqual(lastU(r, ref), [2, 9, 9, 0], '160 km/h is 99 mph');
+    const n = r.calls.filter((x) => x[0] === 'uniform' && x[1] === ref && x[2] === 'u_s').length;
+    for (let i = 0; i < 40; i++) { r.kmh = i % 2 ? 80.4 : 80.9; r.run(150); }
+    const m = r.calls.filter((x) => x[0] === 'uniform' && x[1] === ref && x[2] === 'u_s').length; assert.ok(m - n <= 8, 'a speed on the edge between two numbers does not flicker: ' + (m - n));
+    r.kmh = null; r.run(400); assert.deepStrictEqual(lastU(r, ref), [0, 0, 0, 0]);
+    assert.deepStrictEqual(PICS.speedUniform(7), [1, 7, 0, 0]); assert.deepStrictEqual(PICS.speedUniform(88), [2, 8, 8, 0]); assert.deepStrictEqual(PICS.speedUniform(123), [3, 1, 2, 3]);
+});
+test('a BMW pop-up: the map steps aside (closed again), the numbers go, and it spreads again once the pop-up is gone', () => {
+    const r = rig({ kmh: 30 }); r.f.toggle(); r.run(1000); assert.deepStrictEqual(r.hosts(), [false, true]);
+    r.pop = true; r.run(700); assert.deepStrictEqual(r.hosts(), [false, true, false]); assert.strictEqual(r.f.phase, 'aside'); assert.ok(r.f.open(), 'the widget stays away meanwhile');
+    assert.strictEqual(r.calls.filter((x) => x[0] === 'host').pop()[2].window.ms, F.ASIDE_MS, 'quickly');
+    r.run(3000); assert.strictEqual(r.hosts().length, 3, 'stays closed as long as the pop-up is up'); assert.ok(!r.calls.some((x) => x[0] === 'unhost'), 'never given back for it');
+    r.pop = false; r.run(1200); assert.deepStrictEqual(r.hosts(), [false, true, false, true]); assert.strictEqual(r.f.phase, 'open');
+    r.pop = true; r.run(700); r.f.toggle(); r.run(2000); assert.strictEqual(r.f.phase, 'off', 'asked off while aside: it closes and goes');
+});
+test('Sport: the numbers and the speed go with the map at once; the readout of a map that was never up is never shown', () => {
+    const r = rig({ kmh: 30 }); r.f.toggle(); r.run(1000);
+    const vis = () => { const v = {}; r.calls.forEach((x) => { if (x[0] === 'set' && x[2] && x[2].visible !== undefined) v[x[1]] = x[2].visible; }); return v; };
+    r.other = true; r.f.tick(); assert.strictEqual(r.f.phase, 'off'); assert.ok(r.f.want, 'and back after');
+    // every layer we made is hidden (the stand-in client answers 7 to every set: all the sets are of one ref, the last one hides)
+    Object.keys(r.fx).forEach((id) => assert.strictEqual(vis()[id], false, 'layer ' + id + ' hidden'));
+    const q = rig({ kmh: 30, live: 1e9 }); q.f.toggle(); q.run(1500); assert.ok(!fade(q).length, 'no numbers while the map is not up');
+});
+test('the renderer\'s real status text: the hosted map on the panel counts, its own slot does not', () => {
+    const real = (on, st, n) => 'target panel x\nlayer 41 video of waze-on-cluster on ' + on + ', content z 0: ' + st + '\n  ' + n + ' sent, 0 unchanged, 0 within threshold, 0 superseded, 0 settled, 0 failed (0 refused), 12 KB, 1 whole, 0 partial, 0 rects, 0 packed, 0 back to exact, 0 budget holds\nlayer 5 image of aref_eta on panel, content z 20: shown\n';
+    const t = (text) => { const r = rig(); r.f.toggle(); r.f.status(text); return !!r.f.seen; };
+    assert.ok(t(real('panel', 'shown', 12))); assert.ok(!t(real('map', 'shown', 12)), 'its own target is not the panel'); assert.ok(!t(real('panel', 'waiting - target acquiring', 0))); assert.ok(!t(real('panel', 'shown', 0)));
+    assert.ok(t(real('panel', 'shown', 3).replace('content z 0', 'content z 0, guide_hold 0')));
+});
+test('a tool that cannot do it says what it lacks', () => { const r = rig({ win: false }); r.f.toggle(); assert.ok(r.log.some((l) => /host's window/.test(l)), r.log.join('|')); });
 let bad = 0; tests.forEach((t) => { try { t[1](); console.log('ok   ' + t[0]); } catch (e) { bad++; console.log('FAIL ' + t[0] + '\n     ' + (e.stack || e).split('\n').slice(0, 3).join(' | ')); } });
 console.log(tests.length - bad + '/' + tests.length + ' passed'); process.exit(bad ? 1 : 0);

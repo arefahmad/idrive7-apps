@@ -399,7 +399,7 @@ class Strip {
      */
     earlyPopup() {
         const now = Date.now();
-        if (!this.shown && now >= (this.hideUntil || 0)) return;       // nothing of ours on the cluster: nothing to step aside
+        if (!this.shown && now >= (this.hideUntil || 0) && !(this.fullMap && this.fullMap.hosting())) return;       // nothing of ours on the cluster: nothing to step aside (Dec 30: the full map steps aside too)
         const wasHidden = now < (this.hideUntil || 0);
         if (!wasHidden) { this.earlyAt = now; this.note('heated-steering signal: the ETA steps aside'); }
         if (!this.popKind) this.popKind = 'early';

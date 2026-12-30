@@ -16,11 +16,31 @@ const NUMS = [
     [1738, 315, 50, 58, 'eNpjYKAvUBbAFBNUMnYJX9meFhpsbIQkrFK59967d/9B4N+7N8ucYOJW9/+jgDcOEHEmNPH//xsgElzo4v83QiRkMSQuIUn8u7N716pVu8/cR5KQAbGvKoI9IRgH4lyBSOiC2AehLrQDqxJAsGESfmAdAgj2JRQJCNsWlwSKHf4gzmUk+zYiS0C162HoIEkiHknCDpcOsAsvYpHwxyWBGSSEJPxxScQj2xGPpMoflwSKc5E5mHYcxNSNoioeI84vYnEVsh1+GKF7kBiJQ1CJeqR4Btv3IsTVJSQkovw8kg6wxP9379/9gyVqFAlkcBApwaGABUipHQUEQCTY36OJ/4Jma8aos8jCf3cGwrOzUNbZu8D8/Pbu3TunVwShFABCwBJASUnIRBFHoaGEQ5zRCYcEUxIOCRZcEmKJOCTUcUmY45JwT8Dh2nQHHK5NN8Dh2nIFBAcAFJ/yIg=='],
     [1472, 582, 158, 48, 'eNrtlsFrU1kUxs/re0mTunmKUjEuojKImEVABB1SqFIXYgtxwMpAC5EZRZBChYpVLLSbGXAI1JUoBgoVwdaAcRBU+hamtaWau5lpmzTvnv/F79wkbWJS6cAMzCJnkZZ33/ndc7/z3ZMQtaMd/1V03Pz9svw9k/pXcJeYy1EiW0222Kqvr+/6jXP/pDilFY8ShXWyefEkS3y+vXtcmGdPcJ6o33ebFwcMjou7x8V0vMNbJ8quUyvc6vxLxTq6Y7q1VcQ+85lAVekNclSuxcsJnib3B8WpxkyyavnHF1alj/bdfbe+xE1GmWiiSCHRrwVOng6xbPXzwodrAN0HOjCPxwcLUQoq5i+9csSHrHslowe4kSJ1cW9LnLS7i/8m+pFNZicvIlvETug4HcJDfVveW6jiBnyDa9kJ5E3jMyS4rGSO4v81yV5CInBpfu/xCtEwFn0jcI+GdkXKLtF3cHloqwuKl1HdBsThEmrwXUdtut0KhYywHjtfzUhZ3rrD09bglXhrXJg/UoQ/Hbmo/KitSlIpFMqWcNYpojQMO4yNKhHhP89yLsxJ6LDitsQleAZJvWRl0JksivFYux1qg/o5Xlkd4JovArgVOtnj783g/JNNuBncmywnLa9cpU/Ap2pBx230ZEQMGUHtPWZbEw9QFZwX4OVb0rCGOMwr9+ZecRm1FKsiJjgV4Ic86mCnCX3nxvgz4BLbOPvpu7ij8iFO2Wq9CWfiDdksS45aQzGTYb7KMyEcJV1ZzqPsunO5YuIIdIC6jRExr69GyRGvGGiIc3v0KfUxAh0zFdxM1Z/bdtXRGHRIl5tw/pO5x2Z8/SXVARfkxZh2s3nzvh4b/PXClSha0YBLb5q7O9GMq3bMVosGt4aBtjZUpszGMOyPtmzf7fqZtyiTRajf4l5X77wnrQhKr7KlTBEezpTEzsl6Q9VCZI1hySvuVJ3lySUMi2/SPuZZTMtQG+BHRAdeVA1VP/Pg8GkbjWuMPTBBJTIypMyAGWI47rD0E7Nh07XSEDFWO0Xl3bI09/MfnNsR18/LR/Z7ohW6ncOCAAIYMuLKRpyjlkRsDIVvL23XFq4TI6Ag1x8nhjQhNmo9EJ/MUqPvggoS0IlC4Tk14Wq7WuIxPWX6gRod5ct4C+L2wpV0cK5uWloXzKg6epSacVsd635VKLw1Nhgfw+fpn8zTY4O/RHf/veT8Vvf90HfMbf/IaUc72vE/ia+FttVk'],
 ];
-let list = null;
+/**
+ * The left gauge's, for the full map (Dec 30: it covers both rings, so BMW's numbers there are drawn again): 120 80 60 40 20 0 and the
+ * "mph" beside the 0, from his photo of Dec 30 (rectified to cluster px with the right side's fit, so the places are good to ~3 px
+ * where the right side's are ~0.3). The 200 and 160 lie above the map's flat top: BMW's own show.
+ */
+const LEFT = [
+    [322, 115, 88, 38, 'eNq11TFo1FAYAOC/lbbqlBcc7NXh7iIuKpS+0q3loBmc5GitOggOYjsqDg2dXAUHdSkUKXbpUjgqrlUOabdLEXUSzRUsCIK+LFaU5i7+7393eS/XWFukPze8P//33v1JXhKAIwybDxVo0O26V29PT10ZsloVxooOLxaYyk95M3OvhPj+BOW1ShhTiI+3ZNW+tFmvCyz6tXvSXlDV+BfA+VhH8wXOXQyTvDGPky+2ksiCy4aVc/vMPL6rbaPD7gIMpOwSQE7bHHYmRIwNKntG9vLJ92u+7OWtPCHPmwvJdhWLeNbuOB/Zop7kul8Yhn0DR5/VlelaJZuEzNGeRPGODuTSNjIsqLk59c8dtooWDmEPsW5nv5ifSOyAYd+0LHNcjuHIPE9Wn9t2yh57uFaXV1cE8sLm4XiymmmrtI65H9p2O6tfrKXuceNvdjXDWge3kbI/CPTrfkHb6GUQBPVAiA3Yxw7CGB5Zp73CHG6p/ausntW2o2qXJvH/9hmOS2QfZ9q+TLv0T/sosc8zbS+OdvbY1x12J7E/DVsm+3V2xvO8B7PTk8r+thjWTxvr3k+svseDZJtrtZWFhYrR7529FnvqTeXtHm5SbSxVK0NPpkXVLNG7Q+/fEnRXzQPvW7Y/EB8s6NkSYVNQhHGUBzhX0fRbuf0w2g6W4CwfHuccf8Pu1AS9j68/9TfxmfL95cIB3uPMdniBsaP8VPwBYgvNMA==', '120'],
+    [217, 201, 68, 37, 'eNqtlM9LAlEQx99uUddF6VBdbL0mFNaxEFTqYkSUEUR4cY8hBOUtoYN2yv6Big5RFulRMhL6A/QS3dRLdAhdb0H+2G3eD3ffrnrzXXbmy2dn5r158xAayXIEwifHys62f44JgmMpGA34ZeYLa286XVr9TAJB3H2qEldt5BcxMd3UzfUJwj7n1yMgrHCCri0gscwL30Ac8oK+icQa7/8BcQrfRqVRqVRwuhgl7h8zmdcSGC1G3DpkWXZfEEKALB0X3sJUjRIHREeGhYkW8UVGbIAeIQq1cKUdqUe02Z92okuIMY6IGQSrgxLNQUTCRnQYcWlUmrBlwYQH9J9UKpmMF+mJ9RETfF/aEsnCEWBZ+vAFBwWhuq7ebjE7zvfhdxAxg1taVVWV9NaHhKxBsHy40g/Z6w2Er8BKkxiahcD344bsllpmFqGP8FAi24vRI1btRNFO4Bg5Wxa4jLgOxppEX5ZhhFlp1iTeiRAaQuA/Oy+ZQqFQM+s4wvd2uUwrmrdMQ44QMG8qPWVMzNoIlLWMGGSZtBBphK55n3T/mRcgaMg+lci5V1XJLdIad3jWxfWSkSPvYw+IO6goStR4P5zBcPw885BUtqTRvFDoH27EbLg=', '80'],
+    [131, 315, 66, 37, 'eNpjYKAGEBRUNlYSFEQSYRREcBmFq8/efffu7d07p5cpgAXUV+/ec/funV3tZWC+5L3/cPBmMgMDU897OP91M1CB338k8NeAgQONzxCPLPA/gIEThV/AwBCHpgOk4N87IHiPpOBYWEV7eUdHR3syA1jBYSUlRSXlaIgCkBsakHwIUrAAzgrAVMAF5E+AsxKwmwBRIIVdAQdcgSR2BexwN0AV2AGpRaCwF8CmAOgLW1CQ7jlz5sypmaWGAhArNsBdA1UAA+9uCiApgJpghxK0CUgKpLApaAC7AcUEkC/+3b17FxL4ExjY4Ao4ECYcURQSUlKuw6IAGCK6cG/ZggVQrViArEAXTYEEugkQFsiKA8hW2MLDHl0BO8IEdAUHwXw2hBsWoim4COazvocreBkaFpoWNg9sFiuQfALOHxoIExBgAQMLUN/flTNnzlx9DpuCDWAFyBoYpNFMYEVXwIYs8C+Agek+auQxMHjshSt5MwXI9zyHyEc7wMmM0a2iY9aqlTM7yhzB3hPOXAVKYadXrQjEWWIglw8UAwDbpzY4', '60'],
+    [177, 433, 68, 37, 'eNq11L1Lw0AUAPBLqVY7JVt16gcIfgwFcXK0gougzg6CICod+h90chbHutTR1kEdFaE4iheL4iDYtFBFt2ToRyrYxnt3l+YSEnDQN13vfnn33vUShP4tJIWEe2qlcFYql0tpWJ06vsFY1bT70215CGKGReOEjLN8TGJwl7bFIZ+6QCjUsIS45GDECBKPXKzCD1C3TAywitW6TiaaDIThsZdN9ggIE1pJLjSGYhaKWp90crRYy1VbSEWy1kPRYBFjRUedXTxCgla/41Q8+Qra6jOioukr5qDONUdUvSJ0TlZMMhhnAubbLjFjH26gyPNN0JifeGPbWqbMBelFqnjEKKTIIS7gj3JEhdYcIfNfMnJyIFJ5ZyjaTHwmZHLvoOR3l2AVwZH3Nbh1dRhdx0F0RTFhuWPLN4cYObdoCRdQzNEVK0VZrNYwxjX8AH2/xlFRFDSbrLCYJuIjQe99j4pQxbY84OzIEUKO/kEms7yza3hExBFOmKKAM23/SuRF0RFF2KB3HS3WHTA4cr3/e4UCffdT+6qmG7qua1cbQZ8PRUllluaTyl99jn4AoAAZCQ==', '40'],
+    [259, 534, 66, 37, 'eNpjYKAcMBoKCikbGxspCsJFBAWFlAQFYFzhrrP33gHB2zs7g8ACqnvOnLn79u7p3buKQYqY9/2Hg3+LgQLR7xH87UAVHP+RwG8BBubzSPx/ExgYtJEV/DNgYEfm/3/MwGCNIuDAIIHC/8rAILrmzJkzu4Hu2nUfruBPamhaWsVaIOsLyFMCgoIgnwnWAwUCwFZ8BftGAmIFAuQDBRLACr6A+WxwFoaCb2A+wiw8Cr6hKwjAYwIjxJFsmAoEVdLLy8tT0/djMQHoSMaeu4jAx3DDF7S4+F+AaYU0mgLW92i+0EGW/2MAVvAdHlBQBb/LykLLK2Z0tANTDEjBD7iCrxAFyCHO+h/ZhCeQ9HAJWQGKFVBHXkRSwAJXAFUqha7gPwEFrCgKgM6VRHMDwgoWhILnSkpKysZAZAQR/glWIApRqgUKIGC+eQ8k3r8NACv4NyM1LK2i5z/YBC2UoF4AVoAAPwkpAFphhaJgAgPzfrSMI46s458DA7PFXgT/dQAwwWR2tpeXp6VXzGyvmFkC5DMIVe25exeY2++eWW6Iq8gQAvpbUVCQgSoAAPs/MtE=', '20'],
+    [371, 560, 42, 47, 'eNpjYCANCCq7hoampRgJwAQYTbt2n333HwTe3dm9whEsmPP+PzJ4uw2onBVVDAgaGBik0MX+P2ZgsMEQ/AoTfPfu7jsggAnqgOhfzsZKRsYurjUgzjeo4Feo8ySggmDtX9AEdZAFJaGC2siCWjgFv6Npxy34A4egNrI7sQpqkib4Eyr4DdmbWAV/IXyGohLmCTAQh6qUokDwJ8JnYMAOFbRCFmSDascqqIlNUBJZEJywfiE8AQYs75G0/zFkEBQUEBS0QBb8f+cMCNx9j2wRCoCFEgr4CbUdBQDDUfQ+uuBGYOaIuoci9O+1ASjLKEfuvQfNDe/u3pmiCHWzkLJbReeqlTPbnJQEUXMdoyAD6QAA8ubzPg==', '0'],
+    [416, 577, 66, 34, 'eNq1lD1PAkEQhucOCZZHNAJWR2JBqCAYEzoSKpTCWCqFiQUNhVpTnDQm0vgRTTTXaEIMgQaNicEtEeRufpQzcweiJkejW2z2dp9535nZzQH814jdzAEqrhkM1HEukAkGarPAUtEAWMt6H9p61gf0nLisHGx0sWWUlHtEp9XsLvKCLIpNfDUlXYXontI0NiGMfUR0TAY6tHoWLWzbtL5VaMEisXcKTxhAp4Njg4FRMoX4Es3jE8QRj6ObOOBtZ2fZ5kwrFBhSuE3yA0hwTJinOj4AbNE2AQXQlWvAAr6TAgVrHFjHQ4A07ns91dQYICRAT9IqEEDBqwI4BmjdEQFqABE858LosMZAQgAK1rpDTyFCCQGU6ZCdfwFDiM0AGQYokRpb2GLBwMRCgLgAnKQHjAjoSZsLpDJVcA3fQgApk2J8C8sH7Cng8IV8wKzCbA4RxMvoHsuUvSoIqH/1QQCXbtGCSZnWREEsuA9vdLF8hwKkGUhdU96lKwD9rEFAq6n6DdrJPxIVa397mBrQe7jQcvLkNIPn5M+nmpBGBYz4fOA+GIjMA/Rq5u//A580EuIf', 'mph'],
+];
+let list = null, left = null;
 /** [{ x, y, w, h, a: a byte a pixel, 0..15 }] */
 function numbers() {
     if (!list) list = NUMS.map((n) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { x: n[0], y: n[1], w: n[2], h: n[3], a: a }; });
     return list;
+}
+const unpack = (n) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { x: n[0], y: n[1], w: n[2], h: n[3], a: a }; };
+/** The left gauge's numbers and the "mph": [{ x, y, w, h, a, name }] */
+function leftNumbers() {
+    if (!left) left = LEFT.map((n) => Object.assign(unpack(n), { name: n[5] }));
+    return left;
 }
 /** The insides of a number's closed shapes (the hole of a 0, a 4, a 6): BMW shades them dark. n's pixels, 1 inside. */
 function insides(n) {
@@ -35,9 +55,9 @@ function insides(n) {
     return n.in;
 }
 /** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its soft dark edge, and its insides, 0..1 a pixel. In steps (it yields every few rows). */
-function* over(W, H, x0, y0, bw, bh) {
+function* over(W, H, x0, y0, bw, bh, only) {
     const num = new Float32Array(W * H), edge = new Float32Array(W * H), dark = new Float32Array(W * H), kx = W / bw, ky = H / bh;
-    for (const n of numbers()) {
+    for (const n of only || numbers()) {
         const I = insides(n), ins = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : I[y * n.w + x]);
         const at = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : n.a[y * n.w + x] / 15);
         for (let y = Math.max(0, Math.floor((n.y - y0 - 5) * ky)); y < Math.min(H, (n.y + n.h - y0 + 5) * ky); y++) { if (y % 6 === 0) yield; for (let x = Math.max(0, Math.floor((n.x - x0 - 5) * kx)); x < Math.min(W, (n.x + n.w - x0 + 5) * kx); x++) {
@@ -51,4 +71,4 @@ function* over(W, H, x0, y0, bw, bh) {
     }
     return { num: num, edge: edge, dark: dark };
 }
-module.exports = { numbers, over };
+module.exports = { numbers, leftNumbers, over };
