@@ -1,7 +1,7 @@
 {
   "id": "aref_leaving",
   "title": "Leaving Check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "aref",
   "loggingId": "OARL",
   "description": "After a drive, when you open and shut the driver's door with the engine off, it looks at what is still open (doors, windows, sunroof, hood, trunk) and tells your homelab. Read-only. Runs inside Car Hub.",
