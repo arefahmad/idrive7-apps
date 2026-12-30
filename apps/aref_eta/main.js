@@ -214,7 +214,7 @@ mgu.run({
             const textOf = (v) => { const e = v && v.elements; return Array.isArray(e) && e.length ? e.map((x) => x && x.text).filter(Boolean).join(' ') || null : null; };
             const road = () => navStreet || textOf(val('carplay.currentRoad'));
             // the second slot: oil / gear / g / clock / music where BMW's widgets are, while the strip holds the panel
-            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode'], { demo: false });
+            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode', 'speed'], { demo: false });       // (speed: the full map's readout, Dec 30)
             const NP_IFACES = [   // (as Car Lyrics': only the fields the song, its time and play / pause come in)
                 { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', instances: ['CarPlayManagerInst1'] },
                 { iface: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', instances: ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'], only: true,
@@ -400,6 +400,9 @@ mgu.run({
             // the full map: BC twice (fullmap.js), and a dark cross-fade when another app's cluster comes or goes (Sport)
             const FM = require('./fullmap');
             const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
+                speed: () => { const v = car.data().speed; return typeof v === 'number' ? v : null; },       // (Dec 30: km/h, as the car sends it)
+                gauge: () => gauge(),                                                                          // (Dec 30: engine off -> BMW's OFF, which the map covers most of)
+                popup: () => Date.now() < (strip.hideUntil || 0),                                            // (a BMW pop-up or message: the strip is aside, the map too)
                 save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
             const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });
             // Going only (Dec 30, Aref: Sport is fine, back to Comfort got laggy, it was smoother before): on the way back the dark

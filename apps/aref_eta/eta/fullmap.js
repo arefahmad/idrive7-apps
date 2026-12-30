@@ -1,7 +1,7 @@
 'use strict';
 /**
  * fullmap.js - the full map: BC on the left stalk pressed twice, and the cluster's map spreads from BMW's place for it to
- * the number rings, on the panel (Aref, Dec 28). Twice again: back. In between, nothing of the normal cluster is touched:
+ * BMW's outer rings, end to end, on the panel (Aref, Dec 28; to the rings Dec 30), with BMW's numbers drawn again on it and the speed large. Twice again: back. In between, nothing of the normal cluster is touched:
  * no host, no layer of ours shown, the map in BMW's own slot.
  *
  * The map is Maps on cluster's own picture, hosted (cluster-render PROTOCOL.md "Hosting from layers") through a soft-edged
@@ -9,17 +9,93 @@
  * each, no frames from here. Closed, the picture lies exactly where BMW's slot shows it, so the hand-over isn't seen.
  *
  *   off -> placing (hosted, closed, waiting for its first picture) -> open -> closing -> off
+ *   open -> aside (closed again for a BMW pop-up or message) -> open
  *
  * Curtain: a soft dark cross-fade over the switch to and from another app's cluster (Sport): one animation that ends by
  * itself whatever happens here.
  */
 const mir = (P) => P.concat(P.slice().reverse().map((p) => [1920 - p[0], p[1]]));
-// the outline of BMW's map between the gauges, and the space inside both number rings (cluster px, from Aref's photo)
-const CLOSED = mir([[700, 186], [640, 186], [590, 190], [520, 285], [434, 388], [455, 470], [478, 540], [495, 594], [700, 598]]);
-const OPEN = mir([[760, 172], [590, 188], [450, 240], [340, 312], [284, 388], [316, 462], [384, 530], [486, 560], [760, 606]]);
-// the part of the 1088 x 480 map used (its lower 416 rows) at 1.42 x; closed, 1:1 where the slot has it (416, 120)
-const SRC = { x: 0, y: 64, w: 1088, h: 416 }, RECT = { x: 188, y: 130, w: 1544, h: 590 }, FROM = { x: 416, y: 184, w: 1088, h: 416 };
-const OPEN_MS = 720, CLOSE_MS = 600, SOFT = 26, PLACE_MAX_MS = 3000, GONE_MS = 1500, POLL_MS = 80, OPEN_POLL_MS = 300, NEAR_MS = 1800;
+// The full view fills everything between BMW's outer rings (Dec 30, Aref: "full screen, from end to end", as the video he sent): up
+// to the ring's thin line on both sides (slot.js FACE_RING, measured from his photos; the left side is its mirror about x = 960),
+// up the ring to where it starts (y 93, x 1300) and flat across the middle there (the display's notch hides the middle top: the map
+// goes behind it), and across the bottom at y 596, just above BMW's "i" icon and the status row.
+// The renderer takes 3-32 points an outline: 14 a side for the ring (none more than 2.4 px off it), 4 for the sign's notch.
+const TOP = 93, BOTTOM = 596;
+// BMW's speed limit sign (x 520-582, y 577-650 in the photo) stands in the bottom left: the map goes round it, a few px clear
+// (the edge fades over SOFT px either side of the outline)
+const SIGN = { l: 506, r: 594, top: 568 };      // (the sign's top is 577: 9 px clear, and the edge fades over 8 more)
+const SIDE_POINTS = 14;
+/** The part of a line from y t to y b (it runs down), its ends on those rows. */
+function between(P, t, b) {
+    const o = [];
+    for (let i = 0; i < P.length - 1; i++) {
+        const a = P[i], c = P[i + 1];
+        if (!o.length && a[1] < t && c[1] >= t) o.push([a[0] + (c[0] - a[0]) * (t - a[1]) / (c[1] - a[1]), t]);
+        if (a[1] >= t && a[1] <= b) o.push(a);
+        if (a[1] < b && c[1] > b) o.push([a[0] + (c[0] - a[0]) * (b - a[1]) / (c[1] - a[1]), b]);
+    }
+    const z = P[P.length - 1];
+    if (z[1] >= t && z[1] <= b) o.push(z);
+    return o;
+}
+/** How far the points between a and b of P lie from the line a-b. */
+function sag(P, a, b) {
+    let m = 0;
+    const dx = P[b][0] - P[a][0], dy = P[b][1] - P[a][1], l = Math.hypot(dx, dy) || 1;
+    for (let i = a + 1; i < b; i++) m = Math.max(m, Math.abs((P[i][0] - P[a][0]) * dy - (P[i][1] - P[a][1]) * dx) / l);
+    return m;
+}
+/** P cut to n points: the one whose loss bends the line least goes first. */
+function fewer(P, n) {
+    const keep = P.map((p, i) => i);
+    while (keep.length > n) {
+        let best = Infinity, at = -1;
+        for (let k = 1; k < keep.length - 1; k++) { const e = sag(P, keep[k - 1], keep[k + 1]); if (e < best) { best = e; at = k; } }
+        keep.splice(at, 1);
+    }
+    // each point moved to wherever the two lines beside it bend least (the ring curves most near the top and the right end)
+    for (let again = true, n = 0; again && n < 50; n++) {
+        again = false;
+        for (let k = 1; k < keep.length - 1; k++) {
+            let bi = keep[k], bv = Math.max(sag(P, keep[k - 1], keep[k]), sag(P, keep[k], keep[k + 1]));
+            for (let j = keep[k - 1] + 1; j < keep[k + 1]; j++) { const v = Math.max(sag(P, keep[k - 1], j), sag(P, j, keep[k + 1])); if (v < bv - 1e-9) { bv = v; bi = j; } }
+            if (bi !== keep[k]) { keep[k] = bi; again = true; }
+        }
+    }
+    return keep.map((i) => P[i]);
+}
+/** The map's outline at the rings: the right ring from the top down, the bottom leftwards round the sign, the mirrored left ring up. */
+function ringOutline() {
+    const SLOT = require('./slot');          // (when asked for: Sport's cross-fade and the buttons need none of it)
+    const R = fewer(between(SLOT.smoothLine(SLOT.FACE_RING, 24), TOP, BOTTOM), SIDE_POINTS).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+    const L = R.slice().reverse().map((p) => [Math.round((1920 - p[0]) * 10) / 10, p[1]]);
+    return R.concat([[SIGN.r, BOTTOM], [SIGN.r, SIGN.top], [SIGN.l, SIGN.top], [SIGN.l, BOTTOM]], L);
+}
+/** The points of P with the longest edges cut in two, until there are n (the same shape). */
+function split(P, n) {
+    const Q = P.map((p) => p.slice());
+    while (Q.length < n) {
+        let best = -1, at = 0;
+        for (let i = 0; i < Q.length; i++) { const a = Q[i], b = Q[(i + 1) % Q.length], l = Math.hypot(a[0] - b[0], a[1] - b[1]); if (l > best) { best = l; at = i; } }
+        const a = Q[at], b = Q[(at + 1) % Q.length];
+        Q.splice(at + 1, 0, [Math.round((a[0] + b[0]) * 5) / 10, Math.round((a[1] + b[1]) * 5) / 10]);
+    }
+    return Q;
+}
+// the outline of BMW's map between the gauges (cluster px, from Aref's photo), and the one at the rings; both the same number of points
+const pics = () => require('./fullpics');      // (made when the map first opens, not when the file loads)
+let shapes = null;
+const geo = () => {
+    if (!shapes) {
+        const open = ringOutline();
+        shapes = { OPEN: open, CLOSED: split(mir([[700, 186], [640, 186], [590, 190], [520, 285], [434, 388], [455, 470], [478, 540], [495, 594], [700, 598]]), open.length) };
+    }
+    return shapes;
+};
+// the part of the 1088 x 480 map used (its lower 416 rows), closed 1:1 where BMW's slot has it (416, 120); open at 1.5 x, 1632 x 624
+// (x 144-1776, y 0-624: the outline and its edge inside, the car's arrow, at map y 256-440, lands at y 288-564: the middle of it)
+const SRC = { x: 0, y: 64, w: 1088, h: 416 }, RECT = { x: 144, y: 0, w: 1632, h: 624 }, FROM = { x: 416, y: 184, w: 1088, h: 416 };
+const OPEN_MS = 720, CLOSE_MS = 600, ASIDE_MS = 320, SOFT = 8, PLACE_MAX_MS = 6000, GONE_MS = 1500, POLL_MS = 80, OPEN_POLL_MS = 300, NEAR_MS = 1800, SPEED_MS = 150, ASIDE_MIN_MS = 400;
 const CLEAR_FS = '#version 100\nprecision mediump float;\nvoid main() { gl_FragColor = vec4(0.0); }';
 const BC = 0x40, TAP_MS = 700, DOUBLE_MS = 650, BOUNCE_MS = 30, GAP_MS = 50;
 
@@ -98,21 +174,31 @@ class Buttons {
 }
 
 class FullMap {
-    /** o: { cr() -> client, mapShown(), foreign(), save(on), note(line), later(fn, ms), now() } */
+    /**
+     * o: { cr() -> client, mapShown(), foreign(), save(on), note(line), later(fn, ms), now(),
+     *      speed() -> km/h or null (the car's speed signal), gauge() -> true, 'off' (engine off: BMW shows OFF) or false, popup() -> a BMW pop-up or message is up (the strip is aside for it) }
+     */
     constructor(o) {
         this.o = o; this.want = false; this.phase = 'off'; this.at = 0; this.ref = null; this.seen = 0; this.lost = 0; this.timer = null;
-        this.fails = 0;
+        this.fails = 0; this.dress = null; this.sp = null; this.spShown = null; this.spTurn = 0; this.numTurn = 0;
         this.now = o.now || Date.now; this.later = o.later || setTimeout;
     }
-    can() { const cr = this.o.cr(); return !!(cr && cr.ready && cr.hostLayers && cr.hostWindow); }
+    /** What the cluster tool lacks for this, in words ('' when nothing). */
+    lacks() {
+        const cr = this.o.cr();
+        if (!cr) return 'no cluster tool';
+        if (!cr.ready) return 'not connected yet';
+        return [!cr.hostLayers && 'a host from layers', !cr.hostWindow && 'a host\'s window (cluster-render 0.11.7 and up)'].filter(Boolean).join(', ');
+    }
+    can() { return !this.lacks(); }
     /** The map is on the panel, or on its way there. */
     hosting() { return this.phase !== 'off'; }
     /** Hosting, or just given back (the map's slot takes a moment to say it is shown again). */
     near() { return this.phase !== 'off' || (this.at && this.now() - this.at < NEAR_MS); }
-    /** The full view covers the widget's place: it steps aside, and is back as the map has nearly closed. */
-    open() { return this.phase === 'open' || (this.phase === 'closing' && this.now() - this.at < CLOSE_MS * 0.5); }
+    /** The full view covers the widget's place: it steps aside, and is back as the map has nearly closed (not for a BMW pop-up: that is short). */
+    open() { return this.phase === 'open' || this.phase === 'aside' || (this.phase === 'closing' && this.now() - this.at < CLOSE_MS * 0.5); }
     set(on) {
-        if (on && !this.can()) { this.o.note('full map: the cluster tool can\'t do it yet (needs its update)'); return false; }
+        if (on && !this.can()) { this.o.note('full map: the cluster tool can\'t do it yet, it lacks ' + this.lacks()); return false; }
         if (on !== this.want) { this.want = on; if (this.o.save) this.o.save(on); this.o.note('full map: ' + (on ? 'on' : 'off')); }
         this.tick();
         return true;
@@ -120,8 +206,9 @@ class FullMap {
     toggle() { return this.set(!this.want); }
 
     _host(opened, ms) {
+        // (the turn card: centred, just under the notch's bottom (y ~125), inside the rect)
         this.o.cr().host('panel', { target: 'map', x: RECT.x, y: RECT.y, w: RECT.w, h: RECT.h, src_x: SRC.x, src_y: SRC.y, src_w: SRC.w, src_h: SRC.h,
-            card_x: 960, card_top: 200, card_w: 412, window: { closed: CLOSED, open: OPEN, from: FROM, soft: SOFT, ms: ms, opened: opened } });
+            card_x: 960, card_top: 132, card_w: 412, window: { closed: geo().CLOSED, open: geo().OPEN, from: FROM, soft: SOFT, ms: ms, opened: opened } });
     }
     _go(phase) { this.phase = phase; this.at = this.now(); if (this.o.changed) this.o.changed(phase); }
     _poll() {
@@ -133,7 +220,17 @@ class FullMap {
         if (this.phase === 'off') return;
         this.o.note('full map: put away (' + why + ')');
         try { this.o.cr().unhost('map'); this.o.cr().set(this.ref, { visible: false }); } catch (e) { /* the client is gone: its host too */ }
+        this._numbers(false, 0);
         this._go('off');
+    }
+    /** What the cluster says of our host: live or waiting, and why (once each, for the log). */
+    _attach(cr) {
+        if (!cr || cr.fullMapSeen || typeof cr.on !== 'function') return;
+        cr.fullMapSeen = true;
+        cr.on('hosting', (target, ev) => {
+            const k = (ev && ev.state) + ' ' + ((ev && ev.reason) || '');
+            if (target === 'map' && k !== this.hostSaid) { this.hostSaid = k; this.o.note('full map: the map\'s host is ' + k.trim()); }
+        });
     }
     /** The renderer's status text: whether the map's video on the panel has its picture. */
     status(text) {
@@ -145,27 +242,117 @@ class FullMap {
         const now = this.now(), cr = this.o.cr();
         if (this.phase !== 'off' && !this.can()) { this.drop('the cluster tool is gone'); return; }
         if (this.phase !== 'off' && this.o.foreign()) { this.drop('another app\'s cluster'); return; }
+        const pop = !!(this.o.popup && this.o.popup());
         if (this.phase === 'off') {
             if (!this.want || !this.can() || this.o.foreign() || !this.o.mapShown() || now < (this.notBefore || 0)) return;
+            this._attach(cr);
             if (!this.ref) this.ref = cr.effect({ target: 'panel', klass: 'content', z: 1, x: RECT.x, y: RECT.y, w: RECT.w, h: RECT.h, fs: CLEAR_FS, visible: false });
             cr.set(this.ref, { visible: true });
+            this._dress();
             this.seen = this.lost = 0;
             this._host(false, OPEN_MS);
             this._go('placing');
         } else if (this.phase === 'placing') {
             if (!this.want) this._close();
-            else if (this.seen) { this.o.note('full map: its picture was there after ' + (this.seen - this.at) + ' ms, opening'); this.fails = 0; this._host(true, OPEN_MS); this._go('open'); }
+            else if (this.seen) { this.o.note('full map: its picture was there after ' + (this.seen - this.at) + ' ms, opening'); this.fails = 0; this._open(); }
             else if (now - this.at > PLACE_MAX_MS) { this.drop('no picture after ' + (now - this.at) + ' ms'); this.notBefore = now + Math.min(300000, 10000 * Math.pow(2, this.fails++)); }
         } else if (this.phase === 'open') {
             if (!this.want) this._close();
             else if (this.lost && now - this.lost > GONE_MS) this.drop('the map stopped');
+            else if (pop) { this.o.note('full map: a BMW pop-up, the map steps aside'); this._host(false, ASIDE_MS); this._numbers(false, ASIDE_MS); this._go('aside'); }
+        } else if (this.phase === 'aside') {
+            // BMW's pop-up is in its own slot, which the closed map leaves free; the map spreads again once it is gone
+            if (!this.want) this._close();
+            else if (this.lost && now - this.lost > GONE_MS) this.drop('the map stopped');
+            else if (!pop && now - this.at >= ASIDE_MIN_MS) { this._open(); }
         } else if (this.phase === 'closing') {
-            if (this.want) { this._host(true, OPEN_MS); this._go('open'); }
-            else if (now - this.at >= CLOSE_MS + 60) { cr.unhost('map'); cr.set(this.ref, { visible: false }); this._go('off'); }
+            if (this.want) this._open();
+            else if (now - this.at >= CLOSE_MS + 60) { cr.unhost('map'); cr.set(this.ref, { visible: false }); this._numbers(false, 0); this._go('off'); }
         }
         if (this.phase !== 'off') { if (cr.status) cr.status(); this._poll(); }
     }
-    _close() { this._host(false, CLOSE_MS); this._go('closing'); this.later(() => { if (this.o.changed) this.o.changed(this.phase); }, CLOSE_MS * 0.5 + 10); }
+    _open() { this._host(true, OPEN_MS); this._numbers(true, OPEN_MS); this._go('open'); this._speedLoop(); }
+    _close() { this._host(false, CLOSE_MS); this._numbers(false, CLOSE_MS); this._go('closing'); this.later(() => { if (this.o.changed) this.o.changed(this.phase); }, CLOSE_MS * 0.5 + 10); }
+
+    /**
+     * BMW's numbers and the speed, made once as small pictures on effect layers (fullpics.js), hidden. Without the client's pieces
+     * for it (an older kit) the map opens without them.
+     */
+    _dress() {
+        if (this.dress !== null) return;
+        const cr = this.o.cr();
+        this.dress = false;
+        if (!cr || !cr.asset || !cr.effect || !cr.bind || !cr.pixels || !cr.animate || !cr.uniform) { this.o.note('full map: no numbers or speed on it (the kit\'s client lacks effects)'); return; }
+        try {
+            const layers = [], mk = (it, fs, z) => {
+                const asset = cr.asset({ target: 'panel', format: 'rgba8', w: it.w, h: it.h, sampling: 'bilinear' });
+                const ref = cr.effect({ target: 'panel', klass: 'content', z: z, x: it.x, y: it.y, w: it.w, h: it.h, fs: fs, visible: false });
+                cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_a', [0]); cr.pixels(asset, null, it.rgba);
+                return ref;
+            };
+            pics().numberItems(TOP + 2).forEach((it, i) => { const L = { ref: mk(it, pics().NUM_FS, 40 + i), anim: 0, name: it.name }; layers.push(L); if (it.name === 'OFF') this.offLayer = L; });
+            const sp = pics().speedAtlas();
+            if (sp) {
+                const r = sp.rect, asset = cr.asset({ target: 'panel', format: 'rgba8', w: sp.w, h: sp.h, sampling: 'bilinear' });
+                const ref = cr.effect({ target: 'panel', klass: 'content', z: 60, x: r.x, y: r.y, w: r.w, h: r.h, fs: pics().SPEED_FS, visible: false });
+                cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_a', [0]); cr.uniform(ref, 'u_s', [0, 0, 0, 0]); cr.uniform(ref, 'u_t', [sp.trim]); cr.pixels(asset, null, sp.rgba);
+                layers.push({ ref: ref, anim: 0, name: 'speed' }); this.speedRef = ref;
+                const un = pics().speedUnit(sp);
+                if (un) layers.push({ ref: mk(un, pics().NUM_FS, 61), anim: 0, name: 'unit' });
+            }
+            this.dress = layers; this.shownNums = false;
+        } catch (e) { this.dress = false; this.o.note('full map: numbers and speed: ' + e.message); }
+    }
+    /** The numbers and the speed in (the last part of the opening) or out (the first part of the closing, at once for ms 0). */
+    _numbers(on, ms) {
+        const cr = this.o.cr(), turn = ++this.numTurn;
+        if (!this.dress || !cr) return;
+        if (on === !!this.shownNums && ms) return;
+        this.shownNums = on;
+        this.dress.forEach((L) => {
+            try {
+                if (on && (L !== this.offLayer || this._engineOff())) cr.set(L.ref, { visible: true });
+                if (!ms) { if (L.anim) cr.stop(L.ref, L.anim); L.anim = 0; cr.uniform(L.ref, 'u_a', [0]); cr.set(L.ref, { visible: false }); return; }
+                const keys = on ? '0:0 ' + Math.round(ms * 0.55) + ':0 ' + ms + ':1' : '0:1 ' + Math.round(ms * 0.4) + ':0';
+                L.anim = cr.animate(L.ref, { anim: L.anim, property: 'uniform', name: 'u_a', interp: 'ease_in_out', keys: keys }) || L.anim;
+            } catch (e) { /* the client is gone */ }
+        });
+        this.offOn = on && this._engineOff();
+        if (on) this._speed(true);
+        else if (ms) this.later(() => { if (turn === this.numTurn && !this.shownNums) this.dress.forEach((L) => { try { cr.set(L.ref, { visible: false }); } catch (e) { /* gone */ } }); }, ms + 40);
+    }
+    /** The car's speed on the readout: mph, smoothed, changed only when the whole number is clear of the last (no flicker at .5). */
+    _speed(force) {
+        const cr = this.o.cr();
+        if (!this.speedRef || !cr) return;
+        const kmh = this.o.speed ? this.o.speed() : null;
+        if (typeof kmh !== 'number' || !isFinite(kmh) || kmh < 0 || kmh > 400) { if (this.spShown !== null) { this.spShown = null; this.sp = null; cr.uniform(this.speedRef, 'u_s', pics().speedUniform(null)); } return; }
+        const mph = kmh * 0.621371;
+        this.sp = this.sp === null ? mph : this.sp + 0.5 * (mph - this.sp);
+        if (this.spShown === null || Math.abs(this.sp - this.spShown) >= 0.6 || (this.sp < 0.3 && this.spShown !== 0)) {
+            this.spShown = this.sp < 0.3 ? 0 : Math.round(this.sp);
+            cr.uniform(this.speedRef, 'u_s', pics().speedUniform(this.spShown));
+        } else if (force) cr.uniform(this.speedRef, 'u_s', pics().speedUniform(this.spShown));
+    }
+    _engineOff() { return !!(this.o.gauge && this.o.gauge() === 'off'); }
+    /** BMW's OFF under the right 0 shows with the engine off, and the map hides most of it (a stray F is left): ours then, as it is not otherwise. */
+    _offSync() {
+        const L = this.offLayer, cr = this.o.cr();
+        if (!L || !cr || !this.shownNums) return;
+        const need = this._engineOff();
+        if (need === this.offOn) return;
+        this.offOn = need;
+        if (L.anim) { cr.stop(L.ref, L.anim); L.anim = 0; }
+        cr.uniform(L.ref, 'u_a', [need ? 1 : 0]); cr.set(L.ref, { visible: need });
+    }
+    _speedLoop() {
+        const turn = ++this.spTurn, run = () => {
+            if (turn !== this.spTurn || this.phase !== 'open') return;
+            try { this._speed(false); this._offSync(); } catch (e) { this.o.note('full map: speed: ' + e.message); }
+            this.later(run, SPEED_MS);
+        };
+        this.later(run, SPEED_MS);
+    }
 }
 
 const CURTAIN_FS = '#version 100\nprecision highp float;\nuniform float u_a;\nvarying vec2 v_uv;\n' +
@@ -217,4 +404,6 @@ class Curtain {
     }
 }
 
-module.exports = { FullMap, DoublePress, Buttons, LEARN_MS, Curtain, CLOSED, OPEN, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
+module.exports = { FullMap, DoublePress, Buttons, LEARN_MS, Curtain, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, ASIDE_MS, SOFT, TOP, BOTTOM, SIGN, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
+Object.defineProperty(module.exports, 'OPEN', { enumerable: true, get: () => geo().OPEN });
+Object.defineProperty(module.exports, 'CLOSED', { enumerable: true, get: () => geo().CLOSED });
