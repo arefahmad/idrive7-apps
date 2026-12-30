@@ -28,8 +28,8 @@ function rig(o) {
 test('normal view: nothing is asked of the cluster', () => { const r = rig(); r.run(5000); assert.strictEqual(r.calls.length, 0); });
 test('on: hosted closed, opened once its picture is there; off: closed first, then given back', () => {
     const r = rig(); assert.ok(r.f.toggle()); assert.deepStrictEqual(r.hosts(), [false]); r.run(150); assert.deepStrictEqual(r.hosts(), [false]);
-    r.run(200); assert.deepStrictEqual(r.hosts(), [false, true]); assert.ok(r.f.open()); r.run(3000); assert.deepStrictEqual(r.hosts(), [false, true]);
-    r.f.toggle(); r.run(200); assert.ok(r.f.open()); assert.ok(!r.calls.some((x) => x[0] === 'unhost')); r.run(150); assert.ok(!r.f.open());
+    r.run(200); assert.deepStrictEqual(r.hosts(), [false, true]); assert.ok(!r.f.open(), 'the widget stays till the edge reaches it'); r.run(1200); assert.ok(r.f.open()); r.run(3000); assert.deepStrictEqual(r.hosts(), [false, true]);
+    r.f.toggle(); r.run(60); assert.ok(r.f.open()); assert.ok(!r.calls.some((x) => x[0] === 'unhost')); r.run(400); assert.ok(!r.f.open(), 'back once the edge has passed it');
     r.run(500); assert.ok(r.calls.some((x) => x[0] === 'unhost')); assert.strictEqual(r.f.phase, 'off'); assert.deepStrictEqual(r.saved, [true, false]);
 });
 test('pressed again while it closes: it opens from there, never given back', () => { const r = rig(); r.f.toggle(); r.run(600); r.f.toggle(); r.run(250); r.f.toggle(); r.run(2000); assert.deepStrictEqual(r.hosts(), [false, true, false, true]); assert.ok(!r.calls.some((x) => x[0] === 'unhost')); });
@@ -151,16 +151,65 @@ test('OFF: ours only with the engine off, and the map takes no part of BMW\'s aw
     const a = q(true), b = q('off'); assert.ok(off(a) && off(b)); assert.notStrictEqual(vis(a, off(a)), true, 'engine on: no OFF'); assert.strictEqual(vis(b, off(b)), true, 'engine off: OFF is drawn');
     b.g = true; b.run(400); assert.strictEqual(vis(b, off(b)), false, 'and goes when the engine starts');
 });
-const fade = (r) => r.calls.filter((x) => x[0] === 'animate' && x[2].name === 'u_a');
+const fade = (r) => r.calls.filter((x) => x[0] === 'animate' && x[2].name === 'u_o');
 const lastU = (r, ref) => { const u = r.calls.filter((x) => x[0] === 'uniform' && x[1] === ref && x[2] === 'u_s'); return u.length ? u[u.length - 1][3] : null; };
-test('opening: the numbers and the speed fade in over the last part, and out in the first part of closing; nothing per frame', () => {
+const keysOf = (x) => x[2].keys.split(' ').map((k) => k.split(':').map(Number));
+test('opening: one move of u_o for every number and the speed (the window\'s own curve, 60 keys a second), the reverse on closing; nothing per frame', () => {
     const r = rig({ kmh: 0, live: 600 }); r.f.toggle(); r.run(400);
     assert.strictEqual(fade(r).length, 0, 'nothing yet while it waits for its picture');
-    r.run(600); const a = fade(r); assert.ok(a.length >= 12, 'numbers, speed and unit: ' + a.length);
-    a.forEach((x) => { const k = x[2].keys.split(' '); assert.strictEqual(k[0], '0:0'); assert.strictEqual(k[2], F.OPEN_MS + ':1'); assert.ok(Number(k[1].split(':')[0]) >= F.OPEN_MS * 0.5, 'in the last part: ' + x[2].keys); });
-    const n = r.calls.length; r.run(800); const per = r.calls.slice(n).filter((x) => x[0] !== 'host' && x[0] !== 'uniform'); assert.ok(per.every((x) => x[0] === 'set' || x[0] === 'animate' || x[0] === 'unhost') || per.length === 0, 'only the ends of it: ' + per.map((x) => x[0]).join());
-    const before = fade(r).length; r.f.toggle(); r.run(100); const b = fade(r).slice(before); assert.ok(b.length >= 12); b.forEach((x) => assert.ok(/^0:1 \d+:0$/.test(x[2].keys) && Number(x[2].keys.split(' ')[1].split(':')[0]) <= F.CLOSE_MS * 0.5, x[2].keys));
+    r.run(600); const a = fade(r), n = Object.keys(r.fx).filter((id) => r.fx[id].fs === PICS.NUM_FS || r.fx[id].fs === PICS.SPEED_FS).length;
+    assert.ok(n >= 18 && a.length === n, 'a move for each of the ' + n + ' layers: ' + a.length);
+    const k = keysOf(a[0]); assert.deepStrictEqual(k[0], [0, 0]); assert.strictEqual(k[k.length - 1][0], F.OPEN_MS); assert.strictEqual(k[k.length - 1][1], 1); assert.ok(k.length >= 50 && k.length <= 256, 'keys ' + k.length);
+    k.forEach((q, i) => { if (i) { assert.ok(q[0] > k[i - 1][0] && q[1] >= k[i - 1][1]); assert.ok(Math.abs(q[0] - k[i - 1][0]) < 20); } });
+    assert.ok(k[10][1] < 0.3 && k[k.length - 12][1] > 0.97, 'a short ease in, a long settle');
+    a.forEach((x) => assert.strictEqual(x[2].keys, a[0][2].keys, 'the same move for all'));
+    const n0 = r.calls.length; r.run(800); const per = r.calls.slice(n0).filter((x) => x[0] !== 'host' && x[0] !== 'uniform'); assert.ok(per.every((x) => x[0] === 'set' || x[0] === 'animate' || x[0] === 'unhost'), 'nothing per frame: ' + per.map((x) => x[0]).join());
+    const before = fade(r).length; r.f.toggle(); r.run(100); const b = fade(r).slice(before); assert.strictEqual(b.length, n);
+    const c = keysOf(b[0]); assert.deepStrictEqual(c[0], [0, 1]); assert.strictEqual(c[c.length - 1][0], F.CLOSE_MS); assert.strictEqual(c[c.length - 1][1], 0);
     r.run(1000); assert.strictEqual(r.f.phase, 'off');
+});
+test('each number comes in as the map\'s edge reaches it: its own start from where it lies between the outlines, 150 ms, the speed last', () => {
+    const r = rig({ kmh: 5, live: 100 }); r.f.toggle(); r.run(300);
+    const ps = {}; r.calls.filter((x) => x[0] === 'uniform' && x[2] === 'u_p').forEach((x) => { ps[x[1]] = x[3]; });
+    const lay = Object.keys(r.fx).map(Number).filter((id) => r.fx[id].fs === PICS.NUM_FS && ps[id]).map((id) => ({ id: id, o: r.fx[id], p: ps[id] }));
+    assert.ok(lay.length >= 17);
+    const u = (t) => F.EASE_OPEN(t / F.OPEN_MS), time = (o) => { let lo = 0, hi = F.OPEN_MS; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (u(m) < o) lo = m; else hi = m; } return lo; };
+    const nums = lay.filter((l) => l.p[2] === 0);
+    nums.forEach((l) => { assert.ok(l.p[0] < l.p[1] && l.p[1] <= 1); assert.ok(Math.abs(time(l.p[1]) - time(l.p[0]) - F.FADE_MS) < 3 || time(l.p[1]) >= F.OPEN_MS - 3, 'a fade of ' + F.FADE_MS + ' ms'); });
+    // nearer the closed outline = earlier (the clamp to the end of the move aside)
+    const o = (l) => F.reach(l.o.x + l.o.w / 2, l.o.y + l.o.h / 2), t0 = (l) => time(l.p[0]);
+    nums.forEach((a) => nums.forEach((b) => { if (o(a) < o(b) - 0.02 && t0(b) < F.OPEN_MS - F.FADE_MS - 5) assert.ok(t0(a) <= t0(b) + 1, 'reach ' + o(a).toFixed(2) + ' before ' + o(b).toFixed(2)); }));
+    assert.ok(Math.max.apply(null, nums.map(t0)) - Math.min.apply(null, nums.map(t0)) > 200, 'spread over the move, not all at the end');
+    const sp = lay.filter((l) => l.p[2] > 0); assert.ok(sp.length >= 1);
+    sp.forEach((l) => { assert.ok(Math.abs(l.p[2] * l.o.h - 8) < 0.01, 'rises 8 px'); assert.ok(time(l.p[0]) > 0); });
+    const lastNum = Math.max.apply(null, nums.map(t0)); assert.ok(time(sp[0].p[0]) >= lastNum - 1, 'the speed comes in after the last number starts');
+    nums.forEach((l) => assert.ok(F.reach(l.o.x + l.o.w / 2, l.o.y + l.o.h / 2) >= 0));
+});
+test('BMW\'s M440i badge stays whole: the closed outline and its edge keep clear of it', () => {
+    const badge = [[828, 150], [1095, 150], [828, 190], [1095, 190], [960, 188]];
+    badge.forEach((p) => { const d = F.outlineDist(F.CLOSED, p[0], p[1]); assert.ok(d < -F.SOFT, 'the badge at ' + p + ' is ' + d.toFixed(1) + ' px from the closed edge'); });
+    assert.ok(F.outlineDist(F.CLOSED, 960, 215) > F.SOFT, 'and the map is there below it');
+});
+test('the widget fades as the edge reaches it, and is back as the edge has passed on the way out', () => {
+    const r = rig({ live: 100 }); r.f.toggle(); for (let i = 0; i < 100 && r.f.phase !== 'open'; i++) r.run(10); const t0 = r.f.at; let away = null, back = null; const ow = F.reach(1531, 354); assert.ok(ow > 0.1 && ow < 0.9, 'it lies between the outlines: ' + ow);
+    for (let i = 0; i < 100 && away === null; i++) { r.run(10); if (r.f.open()) away = r.t - t0; }
+    const want = F.timeAt(ow, true) - 100; assert.ok(Math.abs(away - want - (r.t - t0 - (r.t - t0))) < 60, 'away at ' + away + ', the edge is on it at ' + want);
+    r.run(1500); r.f.toggle(); const t1 = r.t; for (let i = 0; i < 100 && back === null; i++) { r.run(10); if (!r.f.open()) back = r.t - t1; }
+    assert.ok(back > 100 && back < 600 && Math.abs(back - F.timeAt(ow, false)) < 40, 'back at ' + back + ' ms, the edge passes at ' + F.timeAt(ow, false));
+    assert.ok(r.f.away() === -1);
+});
+test('ETA Bar\'s assets and layers together stay under the renderer\'s limits (16 assets, 64 layers a client) with 3 to spare', () => {
+    const fs = require('fs'), dir = path.join(R, 'apps', 'aref_eta', 'eta'), sites = (f, re) => (fs.readFileSync(path.join(dir, f), 'utf8').match(re) || []).length;
+    const L = /cr\.(image|effect|mesh)\(/g, A = /cr\.asset\(/g;
+    // the places in the other files that make layers and assets, and what each makes at most at once (a new one fails this: count it here)
+    const known = { 'design.js': [1, 0, 1, 0], 'hudcard.js': [2, 0, 2, 0], 'island.js': [2, 0, 4, 0], 'slot.js': [13, 4, 17, 5], 'strip.js': [3, 0, 3, 0] };
+    let layers = 0, assets = 0;
+    Object.keys(known).forEach((f) => { const k = known[f]; assert.strictEqual(sites(f, L), k[0], f + ': layer sites changed'); assert.strictEqual(sites(f, A), k[1], f + ': asset sites changed'); layers += k[2]; assets += k[3]; });
+    assert.strictEqual(fs.readdirSync(dir).filter((f) => /\.js$/.test(f) && !known[f] && /cr\.(image|effect|asset)\(/.test(fs.readFileSync(path.join(dir, f), 'utf8'))).join(), 'fullmap.js', 'only these files make layers');
+    const r = rig({ kmh: 5 }); r.f.toggle(); r.run(1200);
+    const mine = r.calls.filter((x) => x[0] === 'effect').length + 1, myAssets = r.calls.filter((x) => x[0] === 'asset').length;     // (+ the cross-fade's)
+    assert.ok(myAssets <= 2, 'at most 2 new assets: ' + myAssets);
+    assert.ok(assets + myAssets <= 16 - 3, 'assets ' + (assets + myAssets)); assert.ok(layers + mine <= 64 - 3, 'layers ' + (layers + mine));
 });
 test('the speed: mph from the car\'s km/h, smooth, no flicker, none when the car says nothing', () => {
     const r = rig({ kmh: 0 }); r.f.toggle(); r.run(1200);

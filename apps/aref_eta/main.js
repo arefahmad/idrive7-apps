@@ -321,9 +321,9 @@ mgu.run({
                     ends: ctx.settings.get('music_bar_ends') || 'round' });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
                 // the full map up: it fades out first, then rests
-                const full = !!(strip.fullMap && strip.fullMap.open());
+                const away = strip.fullMap ? strip.fullMap.away() : -1, full = away >= 0;       // (Dec 30: it fades as the map's edge reaches it, fullmap.js)
                 strip.slot.fade(full);
-                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign() && !(full && Date.now() - strip.fullMap.at > 300), c);
+                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign() && !(full && away > 300), c);
                 if (fast && t) { let ae = null; try { ae = artwork.cache.get(ART.Artwork.key(t)); } catch (e) { /* none */ } fast.after(t, ae); }
                 // how long a skip takes to show (measured from the car's first change event): the title, then the cover
                 if (skip.at && c && c.music) {
