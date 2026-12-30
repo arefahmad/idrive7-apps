@@ -307,6 +307,10 @@ const TICK_MS = 50;              // 20 Hz: shift bar and gauges
 // Sport Themes (Dec 30): the theme sits above ETA Bar's layers (content z 19-25), so ETA Bar can leave its own up behind the
 // theme through the switch; the switch's clock; how often the original Cluster Themes is looked for
 const Z_BASE = 100, SWITCH_MS = 40, ORIGINAL_MS = 5000;
+// the warm copy (Dec 30): the Sport theme's layers kept made, hidden, while the car is in Comfort. Built once the app has been up
+// WARM_AFTER_MS and nothing has moved for WARM_IDLE_MS; only a theme of at most WARM_MAX_BYTES of the service's 16 MiB pixel memory
+// (shared with ETA Bar's covers and widget, Maps on cluster's map) is kept
+const WARM_AFTER_MS = 8000, WARM_IDLE_MS = 3000, WARM_MAX_BYTES = 4 * 1048576;
 /**
  * An effect's fragment shader with a fade: its own main() is renamed and a new one multiplies the alpha by u_fade (0..1, set
  * and animated by the cluster itself). Straight alpha, as the layers blend. Each shader here has one main().
@@ -600,6 +604,10 @@ class HudApp {
         this.suspended = null;           // why nothing is drawn: the original Cluster Themes is running (text for the page)
         this.stepTimers = [];            // the fade as opacity steps, where the cluster refused its animation
         this.later = (fn, ms) => setTimeout(fn, ms);   // (the tests run it on their own clock)
+        this.warm = null;                // { name, shown, needs, ride }: the Sport theme's layers made and hidden, kept while in Comfort
+        this.createVisible = true;       // false while the warm copy is made: its layers start visible: false
+        this.warmSkip = null;            // a layout that was too big to keep warm (until a setting changes)
+        this.busyAt = Date.now(); this.startedAt = Date.now();
         this.link = new Link('theme');
         this.original = new Original({ root: path.resolve(__dirname, '..', '..', '..') });
         this.sw = new Switch({ link: this.link, log: (m) => this.log.info(m), hooks: {
@@ -619,6 +627,7 @@ class HudApp {
         ctx.settings.onChange((key) => {
             // a theme or layout picked anywhere (the page asks first, the kit's All settings list doesn't): no longer stepping aside
             if (['hudLayout', 'inComfort', 'inSport', 'inEco', 'inHybrid', 'inElectric', 'byMode'].indexOf(key) >= 0 && this.screen.yielded) this.screen.release();
+            this.warmSkip = null;
             if (PLACE_KEYS.indexOf(key) >= 0) this._guard('place', () => this._place());
             else if (LIVE_KEYS.indexOf(key) >= 0) this.widgets.forEach((x) => { x.last = null; });
             else if (key === 'autoStart') { /* read by main.js at the next start only */ }
@@ -922,6 +931,7 @@ class HudApp {
             const w = this._widgetOf(ci, ref);
             this.log.warn('refused ' + op + ' on ' + ref + tag + (w ? ' (' + w + ')' : '') + ': ' + reason);
             if (op === 'animate') this._fadeRefused();
+            if (this.warm && /pixel memory|too many/.test(reason)) this._dropWarm('refused: ' + reason);
             if (!this.refused) this.refused = (w || op) + ': ' + reason;   // the first one, until the next rebuild
             this._statusSoon();
         });
@@ -976,6 +986,7 @@ class HudApp {
         }), 60000);
         this.statusTimer = setInterval(() => this._guard('status', () => this._status()), 5000);
         this.switchTimer = setInterval(() => this._guard('switch', () => this.sw.tick()), SWITCH_MS);
+        this.warmTimer = setInterval(() => this._guard('warm', () => this._warmTick()), 1000);
         this.originalTimer = setInterval(() => this._guard('original', () => this._originalCheck()), ORIGINAL_MS);
         this._guard('original', () => this._originalCheck());
         this.link.write({ state: 'off', suspended: !!this.suspended });
@@ -1058,7 +1069,7 @@ class HudApp {
         clearInterval(this.statusTimer);
         clearInterval(this.dmeTimer);
         clearInterval(this.claimTimer);
-        clearInterval(this.switchTimer); clearInterval(this.originalTimer); this._stopSteps();
+        clearInterval(this.switchTimer); clearInterval(this.originalTimer); clearInterval(this.warmTimer); this._stopSteps();
         try { this.link.stop(); } catch (e) { /* gone */ }
         clearTimeout(this.statusAskT);
         clearTimeout(this.diagTimer); this.diagTimer = null;
@@ -1914,18 +1925,22 @@ class HudApp {
         this._status();
     }
 
-    _rebuildInner() {
+    _rebuildInner(forceName) {
         if (!this.client.ready) return; // the 'ready' handler calls us again
         if (this._vehKeep()) return;
         // Sport Themes (Dec 30): a theme coming is made hidden and faded in once all of it is written; a theme going stays up
         // while ETA Bar gets ready behind it, then fades out as one (switch.js). Other rebuilds are as they were.
-        const want = this._layoutName(), sw = this._smooth() ? this.sw : null;
-        if (sw && !this.forceDrop) {
+        const want = forceName || this._layoutName(), sw = this._smooth() ? this.sw : null;
+        if (!forceName) this.busyAt = Date.now();
+        if (sw && this.warm && !forceName && !this.forceDrop && want === this.warm.name && sw.state === 'off') { this._wake(); return; }
+        this.warm = null;                                   // (a rebuild of anything else drops the warm copy with the rest, below; it is made again when idle)
+        if (sw && !this.forceDrop && !forceName) {
             if (want === 'off' && this.activeName && this.activeName !== 'off' && sw.holds()) { sw.want(false); this._status(); return; }
             if (want !== 'off' && want === this.activeName && (sw.state === 'leaving' || sw.state === 'fadeout')) { sw.want(true); this._status(); return; }
         }
         const enter = !!sw && want !== 'off' && !sw.holds();
-        this.startHidden = enter;
+        this.startHidden = enter || !!forceName;
+        this.createVisible = !forceName;
         this._stopSteps();
         this._layerRefs().forEach((r) => r.c.drop(r.ref));
         this.placed = [];
@@ -1938,7 +1953,7 @@ class HudApp {
         this.refused = null;
         clearTimeout(this.statusAskT); this.statusAskT = null;
         this.car.setRedline(this.setting('redline'));
-        const name = this._layoutName();
+        const name = want;
         this.activeName = name;
         this.holidayAt = this._holidayNow();     // the light string's holiday (garland.js); the minute timer rebuilds when it changes
         this.mapLayout = false;
@@ -2059,9 +2074,89 @@ class HudApp {
         });
         if (px > PIXEL_BYTES) this.log.warn('layout "' + layout.name + '" needs ' + mib(px) + ' of pixel memory; cluster-render has 16 MiB for every app together (each image counts twice)');
         this.statusAskT = setTimeout(() => { this.statusAskT = null; this._guard('status request', () => this.client.status()); }, STATUS_ASK_MS);
+        this.startHidden = false; this.createVisible = true;
+        if (forceName) { this._keepWarm(name); return; }
         if (enter) { this.sw.entered(); this.log.info('switch: ' + this._layerRefs().length + ' layers made hidden, waiting for them to be written'); }
         else if (this.sw.holds()) this.sw.reset(true);
+    }
+
+    /* ---------------- the warm copy ---------------- */
+
+    /** The layout the Sport mode shows, or null (none, or the same as Comfort's own). */
+    _warmLayout() {
+        const n = this.setting('byMode') === true ? this.setting('inSport') : this.setting('hudLayout');
+        return n && n !== 'off' && n !== 'same' ? n : null;
+    }
+
+    /** Just made (forceName): kept hidden, written to nothing, never updated, until the mode wants it (_wake). */
+    _keepWarm(name) {
+        if (this.pixelBytes > WARM_MAX_BYTES || this.refused) {
+            this.log.info('warm copy of ' + name + ' not kept: ' + mib(this.pixelBytes) + ' of the 16 MiB pixel memory' + (this.refused ? ', refused ' + this.refused : ''));
+            this.warmSkip = name; this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.activeName = 'off'; this.pixelBytes = 0;
+            return;
+        }
+        const needs = { b: this.needsBoost, i: this.needsIntake, h: this.needsHv, f: this.needsFuel };
+        this.warm = { name: name, shown: this.shownW, needs: needs, ride: false };
+        this.needsBoost = this.needsIntake = this.needsHv = this.needsFuel = false;       // (nothing is asked of the car for a hidden theme)
+        this.activeName = 'off'; this.layerStates.clear();
+        this.log.info('warm copy of ' + name + ': ' + this._layerCount(this._layerRefs().length) + ', ' + mib(this.pixelBytes) + ' of 16 MiB pixels, hidden');
+        this._status();
+    }
+
+    /** The warm copy let go (the service has no room for it): the layers dropped, not made again until a setting changes. */
+    _dropWarm(why) {
+        const w = this.warm; if (!w) return;
+        this.log.warn('warm copy of ' + w.name + ' dropped: ' + why);
+        this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.warm = null; this.warmSkip = w.name; this.pixelBytes = 0;
+    }
+
+    /** The warm copy's layers made again hidden after a fade out (the same layers, no rebuild), or false when it should not be kept. */
+    _rewarm() {
+        if (!this._smooth() || this.suspended || this._layoutName() !== 'off' || this.activeName !== this._warmLayout() || this.pixelBytes > WARM_MAX_BYTES || this.warmSkip) return false;
+        this._fadeSettle(0);
+        const needs = { b: this.needsBoost, i: this.needsIntake, h: this.needsHv, f: this.needsFuel };
+        this.warm = { name: this.activeName, shown: this.shownW, needs: needs, ride: true };
+        this.needsBoost = this.needsIntake = this.needsHv = this.needsFuel = false;
+        this.activeName = 'off';
+        this._warmRide(false, true);
+        return true;
+    }
+
+    /**
+     * The sheets of the warm copy are visible (opacity 0) only while ETA Bar holds the panel anyway: a visible layer with pixels
+     * holds it whatever its opacity (cluster-render stack.cpp: wanted = visible and ready) and takes BMW's media widget off the
+     * screen, and a hidden one is not written to the display (layer.cpp: stage() needs drawn_). Riding on ETA Bar's hold has the
+     * sheets written to the display before the switch; the effect layers need no pixels and stay hidden.
+     */
+    _warmRide(on, force) {
+        const w = this.warm; if (!w || (w.ride === on && !force)) return;
+        w.ride = on;
+        this._layerRefs().forEach((r) => { const l = r.c.layers.get(r.ref); if (l && l.kind === 'image') r.c.set(r.ref, { visible: on, opacity: 0 }); else if (l) r.c.set(r.ref, { visible: false }); });
+    }
+
+    /** Every second: make the warm copy when it is quiet, ride on ETA Bar's hold, and push nothing else. */
+    _warmTick() {
+        const now = Date.now(), p = this.link.partner();
+        if (this.warm) { if (!(p && p.busy)) this._warmRide(!!(p && p.holds)); return; }
+        if (!this._smooth() || !this.started || !this.client.ready || this.suspended || this.sw.state !== 'off' || this._layoutName() !== 'off') return;
+        const name = this._warmLayout();
+        if (!name || name === this.warmSkip || this.vstate.hold() || now - this.startedAt < WARM_AFTER_MS || now - this.busyAt < WARM_IDLE_MS || (p && p.busy)) return;
+        this.log.info('warm copy of ' + name + ': making it while nothing moves');
+        this._guard('warm', () => this._rebuildInner(name));
+        this._status();
+    }
+
+    /** The mode wants the warm theme: current values into it, its layers visible at opacity 0, and the switch prepares as for a new one. */
+    _wake() {
+        const w = this.warm, now = Date.now(); this.warm = null;
+        this.activeName = w.name; this.shownW = w.shown;
+        this.needsBoost = w.needs.b; this.needsIntake = w.needs.i; this.needsHv = w.needs.h; this.needsFuel = w.needs.f;
+        this.startHidden = true;
+        this.widgets.forEach((x) => { x.last = null; this._guard('widget ' + x.w.id, () => this._update(x, now, true)); });
         this.startHidden = false;
+        this._layerRefs().forEach((r) => r.c.set(r.ref, { visible: true }));
+        this.log.info('warm copy of ' + w.name + ' woken: current values pushed');
+        this.sw.entered(); this._status();
     }
 
     /* ---------------- the soft switch (switch.js) ---------------- */
@@ -2077,6 +2172,7 @@ class HudApp {
 
     /** The switch's own drop of the layers (a theme gone): rebuilt with the layout as the mode says now. */
     _swDrop() {
+        if (this._rewarm()) { this._status(); return; }
         this.forceDrop = true;
         try { this._rebuild(); } finally { this.forceDrop = false; }
     }
@@ -2193,7 +2289,7 @@ class HudApp {
     /** One image layer for a sheet: every member painted into a local buffer, then sent whole once. */
     _createSheet(s) {
         const c = this._clientAt(s.conn);
-        const ref = c.image({ target: this.target, klass: s.klass, z: s.z + Z_BASE, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.w, ih: s.h, opacity: this.startHidden ? 0 : 1 });
+        const ref = c.image({ target: this.target, klass: s.klass, z: s.z + Z_BASE, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.w, ih: s.h, opacity: this.startHidden ? 0 : 1, visible: this.createVisible });
         if (!ref) { this.log.warn('sheet ' + s.klass + '/' + s.z + ' at ' + s.x + ',' + s.y + ' ' + s.w + 'x' + s.h + ': layer refused'); return; }
         s.ref = ref; s.c = c; s.ci = s.conn;
         this.placed.push({ c, ref, x: s.x, y: s.y, w: s.w, h: s.h });
@@ -2252,8 +2348,8 @@ class HudApp {
         if (sheet) { ref = sheet.ref; c = sheet.c; }
         else {
             c = this._clientAt(this._connOf(w));
-            const base = { target: this.target, klass: w.class || 'content', z: (w.z || 0) + Z_BASE, x: w.x, y: w.y, w: w.w, h: w.h };
-            if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h, opacity: this.startHidden ? 0 : 1 }, w.type === 'nav' ? this._navImage(w) : null, base));
+            const base = { target: this.target, klass: w.class || 'content', z: (w.z || 0) + Z_BASE, x: w.x, y: w.y, w: w.w, h: w.h, visible: this.createVisible };
+            if (IMAGE_TYPES[w.type]) ref = c.image(Object.assign({ iw: w.w, ih: w.h, opacity: this.startHidden ? 0 : 1, visible: this.createVisible }, w.type === 'nav' ? this._navImage(w) : null, base));
             else ref = c.effect(Object.assign({ fs: fadeFs(w.type === 'swatch' ? calibration.SWATCH : shaders[w.type]) }, base));
             if (!ref) { this.log.warn('widget "' + w.id + '": layer refused'); return; }
             if (!IMAGE_TYPES[w.type]) c.uniform(ref, 'u_fade', [this.startHidden ? 0 : 1]);
@@ -2693,6 +2789,7 @@ class HudApp {
         this.flash = flashing ? Math.floor(now / 62.5) % 2 === 0 : false;
         // the count-in's latched flash: the shift bars and arcs flash with it at 5 Hz (shift_cue.js)
         if (!flashing && this._countIn() && this.cue.now.shift) this.flash = this.cue.blink(now);
+        if (this.warm) return;                      // (a hidden theme is not painted or written: nothing is sent while it waits)
         this.widgets.forEach((x) => this._guard('widget ' + x.w.id, () => this._update(x, now, false)));
     }
 

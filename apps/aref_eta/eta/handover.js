@@ -16,13 +16,14 @@
  */
 const L = require('./handover_link');
 
-const READY_MIN_MS = 250;    // after "leaving": at the soonest ready (the map's request and the layers need this long to start)
-const STRIP_SETTLE_MS = 450; // the strip's spring in is done (its opacity is full after ~380 ms)
+const READY_MIN_MS = 200;    // after "leaving": at the soonest ready. The strip and the widget stay written behind the theme, so they show again in
+                             // ~0.1-0.2 s (logs: +55..+240 ms); the map is asked for at once, and if it is late it comes in by itself over BMW's own content
 
 class ThemeHandover {
     /**
-     * o: { link, now, note(text), yielding() -> bool, ready(ctx) -> bool, shown() -> bool (the strip is up), leaving(), changed() }
-     * ready({ elapsed, stripFor }): ETA Bar's layers and the map are up behind the theme; elapsed ms since "leaving", stripFor ms since the strip came up
+     * o: { link, now, note(text), yielding() -> bool, ready({ elapsed }) -> bool, holds() -> bool (ETA Bar's layers hold the panel),
+     *      busy() -> bool (a skip, a switch or a pop-up is running), changed() }
+     * ready: ETA Bar's layers are up behind the theme; elapsed ms since "leaving"
      */
     constructor(o) {
         this.o = o; this.link = o.link; this.now = o.now || Date.now;
@@ -50,14 +51,13 @@ class ThemeHandover {
         this.link.beat();
         this.p = this.link.partner();
         const p = this.p;
-        // the strip's rise, so ready() waits until it has settled
-        const sh = !!this.o.shown();
-        if (sh && !this.wasShown) this.shownAt = now;
-        this.wasShown = sh;
+        // what the theme app wants to know while it keeps its copy warm: ETA Bar holds the panel (its sheets may ride on that), and is busy
+        const holds = !!(this.o.holds && this.o.holds()), busy = !!(this.o.busy && this.o.busy());
+        if (holds !== this.link.mine.holds || busy !== this.link.mine.busy) this.link.write({ holds: holds, busy: busy });
         if (p && !p.suspended && p.state === 'leaving') {
             if (this.answered !== p.gen) {
-                if (this.leaveAt === 0 || this.leaveGen !== p.gen) { this.leaveAt = now; this.leaveGen = p.gen; if (this.o.leaving) this.o.leaving(); }
-                if (this.o.ready({ elapsed: now - this.leaveAt, stripFor: sh ? now - this.shownAt : 1e9 })) {
+                if (this.leaveAt === 0 || this.leaveGen !== p.gen) { this.leaveAt = now; this.leaveGen = p.gen; }
+                if (this.o.ready({ elapsed: now - this.leaveAt })) {
                     this.answered = p.gen;
                     this.link.write({ state: 'ready', for: p.gen });
                     this.o.note('theme handover: ready ' + (now - this.leaveAt) + ' ms after leaving, the theme fades out');
@@ -76,4 +76,4 @@ class ThemeHandover {
     }
 }
 
-module.exports = { ThemeHandover, READY_MIN_MS, STRIP_SETTLE_MS, Link: L.Link };
+module.exports = { ThemeHandover, READY_MIN_MS, Link: L.Link };

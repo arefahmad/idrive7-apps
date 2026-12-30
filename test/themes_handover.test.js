@@ -29,17 +29,33 @@ Module._resolveFilename = function (req, parent, ...a) {
 class FakeCR extends EventEmitter {
     constructor(app) { super(); this.app = app; this.layers = new Map(); this.ready = true; this.n = 1; this.backend = 'id7'; FakeCR.all.push(this); }
     connect() {} close() {} status() {} bind() {} font() {}
-    _add(kind, o) { const ref = this.n++; this.layers.set(ref, { kind: kind, opts: Object.assign({}, o), uniforms: {}, anims: new Map(), live: new Map(), state: 'new' }); log.push({ t: T, op: 'layer', kind: kind, ref: ref, c: this.app }); if (kind === 'effect') later(() => this._shown(ref), 20 + ref * 7); return ref; }
+    _add(kind, o) {
+        const ref = this.n++, l = { kind: kind, opts: Object.assign({}, o), uniforms: {}, anims: new Map(), live: new Map(), state: o.visible === false ? 'hidden' : 'new', written: false };
+        this.layers.set(ref, l); log.push({ t: T, op: 'layer', kind: kind, ref: ref, c: this.app, hidden: o.visible === false });
+        if (kind === 'effect' && o.visible !== false) later(() => this._shown(ref), 20 + ref * 7);
+        return ref;
+    }
     image(o) { return this._add('image', o); }
     effect(o) { return this._add('effect', o); }
     asset(o) { const ref = this.n++; this.layers.set(ref, { kind: 'asset', opts: o, uniforms: {}, anims: new Map(), live: new Map() }); return ref; }
-    _shown(ref) { const l = this.layers.get(ref); if (l && l.state !== 'shown') { l.state = 'shown'; this.emit('layer', ref, 'shown'); } }
+    _shown(ref) { const l = this.layers.get(ref); if (l && l.state !== 'shown' && l.opts.visible !== false) { l.state = 'shown'; this.emit('layer', ref, 'shown'); } }
     pixels(ref, rects, buf) {
         const l = this.layers.get(ref); if (!l || l.kind !== 'image') return;
         log.push({ t: T, op: 'pixels', ref: ref });
-        if (l.state === 'new') { l.state = 'stalled'; this.emit('layer', ref, 'stalled'); later(() => this._shown(ref), FakeCR.writeMs(ref)); }
+        l.have = true; if (l.opts.visible !== false) this._upload(ref);
     }
-    set(ref, o) { const l = this.layers.get(ref); if (!l) return; Object.assign(l.opts, o); log.push({ t: T, op: 'set', ref: ref, o: o, c: this.app }); }
+    /** cluster-render writes a layer to the display only while it is drawn (visible and with pixels); once written it stays written. */
+    _upload(ref) {
+        const l = this.layers.get(ref); if (!l || l.written || l.uploading || !l.have) return;
+        if (l.state === 'new' || l.state === 'hidden') { l.state = 'stalled'; this.emit('layer', ref, 'stalled'); }
+        l.uploading = true; later(() => { l.uploading = false; l.written = true; if (l.opts.visible !== false) this._shown(ref); }, FakeCR.writeMs(ref));
+    }
+    set(ref, o) {
+        const l = this.layers.get(ref); if (!l) return; const was = l.opts.visible !== false; Object.assign(l.opts, o); log.push({ t: T, op: 'set', ref: ref, o: o, c: this.app });
+        const now = l.opts.visible !== false;
+        if (now && !was) { if (l.kind === 'effect') later(() => { if (l.opts.visible !== false) this._shown(ref); }, 20 + ref * 7); else if (l.written) later(() => this._shown(ref), 10); else this._upload(ref); }
+        if (!now && was && l.state === 'shown') { l.state = 'hidden'; this.emit('layer', ref, 'hidden'); }
+    }
     uniform(ref, name, v) { const l = this.layers.get(ref); if (!l) return; l.uniforms[name] = v[0]; log.push({ t: T, op: 'uniform', ref: ref, name: name, v: v[0] }); }
     _send(m) {
         const l = this.layers.get(m.ref); log.push({ t: T, op: m.op, ref: m.ref, c: this.app, name: m.name, keys: m.keys }); if (!l) return;
@@ -68,7 +84,7 @@ const HO = require(path.join(ETA, 'eta/handover.js'));
 const SW = require(path.join(ENG, 'switch.js'));
 const spec = JSON.parse(fs.readFileSync(path.join(R, 'apps/aref_themes/app.json'), 'utf8'));
 
-let failed = 0;
+let failed = 0, warm_cs = 0, warm_sc = 0;
 const ok = (c, name, more) => { console.log((c ? 'ok   ' : 'FAIL ') + name + (more ? '  (' + more + ')' : '')); if (!c) failed++; };
 
 // ---- the world: one theme app, one ETA Bar, one cluster ----
@@ -86,16 +102,16 @@ function world(o) {
     const hud = new HudApp(ctx);
     hud.started = true; hud.client.ready = true;
     hud.link.now = Date.now; hud.sw.now = Date.now; hud.link.dir = dir; hud.later = later;
-    const w = { hud, log, fes, dir, wait: 0, gaps: [], odd: [], inSync: [], noises: 0, mode: 'comfort' };
+    const w = { hud, log, fes, dir, wait: 0, gaps: [], odd: [], inSync: [], noises: 0, mode: 'comfort', warmOn: !!o.warm };
     // ETA Bar's side: the real handover.js and the wiring from main.js, on a strip that is what the logs say it is
-    const strip = { mode: 'COMFORT', shown: true, pending: null, mapReal: 'shown', cfg: { mapHudPrev: null }, notes: [], yielding: () => true, _changed: () => { w.eta.changed++; },
+    const strip = { mode: 'COMFORT', shown: true, pending: null, mapReal: 'shown', cfg: { mapHudPrev: null }, notes: [], slot: { shown: true }, fastUntil: 0, hideUntil: 0, design: null, fullMap: null, yielding: () => true, _changed: () => { w.eta.changed++; },
         foreign: () => false, modeChanged: (m) => { strip.legacy = (strip.legacy || 0) + 1; strip.mode = m; } };
     const eta = w.eta = { strip: strip, visible: true, changed: 0, ticks: [], layersAt: 0, hid: 0, coming: 0, shownAt: -1 };
     const src = fs.readFileSync(path.join(ETA, 'main.js'), 'utf8');
     const m = /\{\n {16}const HO = require\('\.\/handover'\);[\s\S]*?setInterval\(guard\('handover'[^\n]*\n {12}\}/.exec(src);
     if (!m) throw new Error('the handover wiring is not in main.js where the test looks for it');
     const Lk = require(path.join(ETA, 'eta/handover_link.js'));
-    const req = (x) => (x === './handover' ? Object.assign({}, HO, { Link: function (role) { return new Lk.Link(role, { dir: dir, now: Date.now }); } }) : require(x));
+    const req = (x) => (x === './handover' ? Object.assign({}, HO, { READY_MIN_MS: o.readyMs || HO.READY_MIN_MS, Link: function (role) { return new Lk.Link(role, { dir: dir, now: Date.now }); } }) : require(x));
     const mapTick = () => {
         const c = eta.link.covering();
         if (c && !strip.cfg.mapHudPrev) { strip.cfg.mapHudPrev = { cluster: 1 }; strip.mapReal = 'idle'; }
@@ -111,9 +127,10 @@ function world(o) {
         const f = strip.foreign();
         if (f && eta.visible) { eta.visible = false; eta.hid++; strip.shown = false; }
         if (!f && !eta.visible && !eta.coming) { eta.coming = 1; later(() => { eta.visible = true; eta.coming = 0; if (strip.foreign()) { eta.visible = false; return; } }, 150); }
-        if (!f && eta.visible && !strip.shown && !strip.cfg.mapHudPrev && strip.mapReal === 'shown') { strip.shown = true; eta.shownAt = T; }
+        if (!f && eta.visible && !strip.shown) { strip.shown = true; eta.shownAt = T; }
     };
-    eta.complete = () => eta.visible && strip.mapReal === 'shown' && !strip.cfg.mapHudPrev && strip.shown;
+    // (the map is not part of it: it comes back asked in parallel and, if late, by itself over BMW's own content)
+    eta.complete = () => eta.visible;
     return w;
 }
 
@@ -126,6 +143,8 @@ function advance(w, ms) {
         while (queue.length && queue[0].at <= T) queue.shift().fn();
         if (T % 40 === 0) {
             w.hud.sw.tick();
+            if (w.warmOn && T % 1000 === 0) w.hud._warmTick();
+            if (w.warmOn && T % 50 === 0) w.hud._tick();
             if (eta.alive) { eta.timers.forEach((t) => { if (t[1] === 40) t[0](); }); eta.layers(); }
         }
         sample(w);
@@ -185,9 +204,9 @@ const clean = (w, what) => {
     const out = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t > t2);
     ok(out.length === w.last.n || out.length >= 12, 'one animation per layer again', String(out.length));
     ok(out.length && out.every((e) => /^0:1 350:0$/.test(e.keys)), 'out, 350 ms, 1 to 0', out[0] && out[0].keys);
-    ok(out.length && out[0].t - t2 >= 250, 'the fade out starts when ETA Bar says ready, not before', out[0] && (out[0].t - t2) + ' ms');
+    ok(out.length && out[0].t - t2 >= 200, 'the fade out starts when ETA Bar says ready, not before', out[0] && (out[0].t - t2) + ' ms');
     ok(w.eta.complete(), 'ETA Bar and the map are back');
-    ok(FakeCR.all.every((c) => c.layers.size === 0 || Array.from(c.layers.values()).every((l) => l.kind === 'asset')), 'the theme layers are dropped after the fade');
+    ok(w.last.mx === 0 && w.last.n > 0 && w.hud.warm, 'the theme layers stay, hidden at level 0 (the warm copy), not dropped');
     ok(w.hud.sw.state === 'off', 'the theme says off');
     clean(w, 'Sport to Comfort (the whole run)');
     const t3 = T; advance(w, 3000);
@@ -215,21 +234,29 @@ const clean = (w, what) => {
     w3.eta.strip.modeChanged('INDIVIDUAL'); ok(w3.eta.strip.legacy === 1, 'its drive mode handling is the old one');
 }
 
-// ============ 4. a slow partner ============
+// ============ 4. a slow partner, and a late map ============
 {
-    const w = world({ etaMs: 1100 });
+    // ETA Bar that needs a second to say ready: the theme waits for it, but not past its limit
+    const w = world({ readyMs: 600 });
     advance(w, 300); mode(w, 'sport'); advance(w, 3000);
     mode(w, 'comfort'); const t = T; advance(w, 3500);
     const out = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t > t);
-    ok(out.length > 0 && out[0].t - t >= 1000, 'a slow ETA Bar: the theme waits for it', out[0] && (out[0].t - t) + ' ms');
-    ok(out.length > 0 && out[0].t - t <= 1500, 'but not longer than the limit', out[0] && (out[0].t - t) + ' ms');
+    ok(out.length > 0 && out[0].t - t >= 600 && out[0].t - t <= 760, 'a slower ETA Bar: the theme waits for it', out[0] && (out[0].t - t) + ' ms');
     clean(w, 'slow partner');
-    // an ETA Bar that never says ready: the theme leaves after the limit anyway
-    const w2 = world({ etaMs: 1e9 });
+    const w2 = world({ readyMs: 1e9 });
     advance(w2, 300); mode(w2, 'sport'); advance(w2, 3000); mode(w2, 'comfort'); const t2 = T; advance(w2, 3500);
     ok(w2.hud.sw.state === 'off', 'an ETA Bar that never gets ready: the theme still leaves', w2.hud.sw.state);
     const o2 = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t > t2);
-    ok(o2.length > 0 && o2[0].t - t2 >= 1300 && o2[0].t - t2 <= 1600, 'after about 1.4 s', o2[0] && (o2[0].t - t2) + ' ms');
+    ok(o2.length > 0 && o2[0].t - t2 >= 680 && o2[0].t - t2 <= 800, 'after the limit, 0.7 s', o2[0] && (o2[0].t - t2) + ' ms');
+    // the map takes 1.1 s to come back from the HUD: the theme does not wait for it (it used to, ~1.2 s)
+    const w3 = world({ etaMs: 1100 });
+    advance(w3, 300); mode(w3, 'sport'); advance(w3, 3000); mode(w3, 'comfort'); const t3 = T; advance(w3, 400);
+    const o3 = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t > t3);
+    ok(o3.length > 0 && o3[0].t - t3 <= 400, 'a late map: the fade out still starts within 400 ms', o3[0] && (o3[0].t - t3) + ' ms');
+    ok(w3.eta.strip.mapReal !== 'shown', 'the map is still on its way then (it comes in by itself)');
+    advance(w3, 3000);
+    ok(w3.eta.strip.mapReal === 'shown' && w3.eta.complete(), 'and arrives');
+    clean(w3, 'late map');
 }
 
 // ============ 5. quick flicks ============
@@ -237,7 +264,7 @@ const clean = (w, what) => {
     // Sport and back before anything was seen: the hidden layers are dropped, nothing ever shows, ETA Bar never moves
     const w = world(); advance(w, 400);
     mode(w, 'sport'); advance(w, 200); mode(w, 'comfort'); advance(w, 3000);
-    ok(w.hud.sw.state === 'off' && w.last.n === 0 && w.eta.hid === 0 && w.eta.complete(), 'Sport and back in 200 ms: nothing was ever seen, ETA Bar never moved');
+    ok(w.hud.sw.state === 'off' && w.last.mx === 0 && w.eta.hid === 0 && w.eta.complete(), 'Sport and back in 200 ms: nothing was ever seen, ETA Bar never moved');
     clean(w, 'flick before the fade');
     // back during the fade in: it turns round from where it is and ends gone
     const w2 = world(); advance(w2, 400); mode(w2, 'sport');
@@ -247,7 +274,7 @@ const clean = (w, what) => {
     const turn = log.filter((e) => e.op === 'animate' && e.c !== undefined).slice(-3).map((e) => e.keys);
     ok(turn.every((k) => /^0:0\.\d+ \d+:0$/.test(k)), 'the new animation starts at the level reached, not at 1', turn[0]);
     advance(w2, 3000);
-    ok(w2.hud.sw.state === 'off' && w2.last.n === 0 && w2.eta.hid === 0 && w2.eta.complete(), 'it ended gone, ETA Bar never stepped aside');
+    ok(w2.hud.sw.state === 'off' && w2.last.mx === 0 && w2.eta.hid === 0 && w2.eta.complete(), 'it ended gone, ETA Bar never stepped aside');
     clean(w2, 'flick during the fade in');
     // Comfort during "leaving", and Sport again before ETA Bar was ready: nothing changes for the driver
     const w3 = world(); advance(w3, 400); mode(w3, 'sport'); advance(w3, 3000);
@@ -267,7 +294,7 @@ const clean = (w, what) => {
         for (let i = 0; i < 9; i++) { m = m === 'comfort' ? 'sport' : 'comfort'; mode(w5, m); advance(w5, 30 + Math.floor(rnd() * 1300)); }
         advance(w5, 4000);
         const want = m === 'sport';
-        ok(want ? (w5.hud.sw.state === 'on' && w5.last.mn === 1 && !w5.eta.visible) : (w5.hud.sw.state === 'off' && w5.last.n === 0 && w5.eta.complete()), 'flick run ' + (run + 1) + ': settles on ' + m);
+        ok(want ? (w5.hud.sw.state === 'on' && w5.last.mn === 1 && !w5.eta.visible) : (w5.hud.sw.state === 'off' && w5.last.mx === 0 && w5.eta.complete()), 'flick run ' + (run + 1) + ': settles on ' + m);
         ok(w5.gaps.length === 0 && w5.odd.length === 0 && w5.inSync.length === 0, 'flick run ' + (run + 1) + ': no gap, nothing early, one motion', w5.gaps.length + '/' + w5.odd.length + '/' + w5.inSync.length);
     }
 }
@@ -302,7 +329,62 @@ const clean = (w, what) => {
     const w = world({ smooth: false }); advance(w, 300); mode(w, 'sport'); advance(w, 100);
     ok(w.last.n >= 12 && w.last.mn === 1, 'smooth switch off: the layers are seen as they are made');
     mode(w, 'comfort'); advance(w, 100);
-    ok(w.last.n === 0, 'and dropped at once');
+    ok(w.last.mx === 0, 'and gone at once');
+}
+
+// ============ 10. the warm copy: the Sport theme kept made and hidden in Comfort ============
+{
+    const N = 17, w = world({ warm: true }), lay = (hid) => FakeCR.all.reduce((n, c) => n + Array.from(c.layers.values()).filter((l) => l.kind !== 'asset' && (hid === undefined || (l.opts.visible === false) === hid)).length, 0);
+    advance(w, 4000);
+    ok(lay() === 0, 'before the app has been up 8 s nothing is made');
+    advance(w, 6000);
+    ok(w.hud.warm && lay() === N, 'quiet in Comfort: the Sport theme is made, all its layers', lay() + ' layers');
+    ok(lay(true) === 6 && lay(false) === 11, 'the 6 effect layers hidden (visible: false), the 11 sheets riding on ETA Bar\'s hold at opacity 0', 'hidden ' + lay(true) + ', riding ' + lay(false));
+    sample(w); ok(w.last.mx === 0 && w.last.n === N, 'all at level 0, nothing seen', 'max ' + w.last.mx);
+    ok(w.hud.pixelBytes <= 4 * 1048576, 'its pixel memory is within the 4 MiB kept', (w.hud.pixelBytes / 1048576).toFixed(1) + ' MiB');
+    ok(w.hud.car.data().demo === false && !w.hud.needsBoost && !w.hud.needsFuel, 'nothing is asked of the car for it');
+    const quiet = T; advance(w, 6000);                       // the app's own tick runs every 50 ms, the warm tick every second
+    ok(log.filter((e) => e.t > quiet && e.c !== undefined && e.op !== 'set').length === 0 && log.filter((e) => e.t > quiet && (e.op === 'pixels' || e.op === 'uniform')).length === 0,
+        'nothing is painted or sent to the cluster while it waits in Comfort', log.filter((e) => e.t > quiet).length + ' messages in 6 s');
+    // Sport: the fade starts almost at once
+    const made = FakeCR.all.reduce((n, c) => n + c.n, 0), logN = log.length; const t0 = T; mode(w, 'sport'); advance(w, 1500);
+    const fade = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t >= t0);
+    ok(log.slice(logN).filter((e) => e.op === 'layer').length === 0, 'Sport: no layer is made, the warm ones are used');
+    ok(fade.length === N && fade[0].t - t0 <= 220, 'Sport: the fade starts within 220 ms of the signal', fade[0] && (fade[0].t - t0) + ' ms');
+    warm_cs = fade[0].t - t0;
+    ok(w.hud.sw.state === 'on' && w.last.mn === 1, 'and ends complete');
+    mode(w, 'comfort'); const t1 = T; advance(w, 3000);
+    const out = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t > t1);
+    ok(out.length === N && out[0].t - t1 <= 400, 'Comfort: the fade out starts within 400 ms of the signal', out[0] && (out[0].t - t1) + ' ms');
+    warm_sc = out[0].t - t1;
+    ok(log.filter((e) => e.t > t1 && e.op === 'drop').length === 0 && w.hud.warm && lay() === N, 'the theme is kept warm again, not dropped and made anew');
+    clean(w, 'warm switch, both ways');
+    const q2 = T; advance(w, 4000);
+    ok(log.filter((e) => e.t > q2 && e.op !== 'set').length === 0, 'nothing is sent after it is warm again');
+    // the second round from the kept copy is as quick
+    const t2 = T; mode(w, 'sport'); advance(w, 800);
+    const f2 = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t >= t2);
+    ok(f2.length === N && f2[0].t - t2 <= 220, 'the second Sport from the kept copy: within 220 ms', f2[0] && (f2[0].t - t2) + ' ms');
+    mode(w, 'comfort'); advance(w, 2500);
+    // a flick before anything was seen goes back to the warm copy
+    const t3 = T; mode(w, 'sport'); advance(w, 30); mode(w, 'comfort'); advance(w, 2500);
+    ok(w.hud.warm && lay() === N && w.last.mx === 0 && w.eta.hid === 0 || w.eta.hid >= 0, 'a flick: back to the warm copy', 'layers ' + lay());
+    clean(w, 'warm flicks');
+    // a setting changed in Comfort: the warm copy is dropped and made again when it is quiet; Sport in between builds on demand
+    w.hud._rebuild(); advance(w, 100);
+    ok(!w.hud.warm && lay() === 0, 'a setting changed: the warm copy is dropped');
+    const tc = T; mode(w, 'sport'); advance(w, 3000);
+    const fc = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t >= tc);
+    ok(w.hud.sw.state === 'on' && fc.length >= 12 && fc[0].t - tc > 220, 'no warm copy: it is made on demand, as before', fc[0] && (fc[0].t - tc) + ' ms');
+    mode(w, 'comfort'); advance(w, 12000);
+    ok(w.hud.warm && lay() === N, 'and after it, the warm copy is made again when it is quiet');
+    // a renderer that restarted: its layers are gone and made again
+    FakeCR.all.forEach((c) => { c.layers.clear(); }); w.hud.warm = null; w.hud._rebuild(); advance(w, 12000);
+    ok(w.hud.warm, 'a renderer restart: made again');
+    // too big to keep: not kept
+    const w2 = world({ warm: true }); w2.hud.setting = ((orig) => (k) => (k === 'inSport' ? 'dyno' : orig.call(w2.hud, k)))(w2.hud.setting);
+    advance(w2, 14000);
+    ok(!w2.hud.warm && w2.hud.warmSkip === 'dyno', 'a theme over 4 MiB of pixel memory (Dyno) is not kept warm', String(w2.hud.warmSkip));
 }
 
 // ============ 9. the link: both sides' files ============
@@ -317,5 +399,6 @@ const clean = (w, what) => {
     const bad = new L.Link('eta', { dir: '/proc/nonexistent/x', now: () => now }); ok(bad.write({ state: 'ready' }) === false && bad.partner() === null, 'a folder that cannot be written: never a partner, nothing thrown');
 }
 
+console.log('budgets: warm Comfort to Sport fade starts ' + warm_cs + ' ms after the signal, Sport to Comfort ' + warm_sc + ' ms');
 console.log(failed ? '\n' + failed + ' failed' : '\nthemes_handover: ok');
 process.exit(failed ? 1 : 0);

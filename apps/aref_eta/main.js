@@ -425,12 +425,15 @@ mgu.run({
             // step ETA Bar aside for 2.5 s and show BMW's own layout (Dec 30 logs: "COMFORT -> ?: waiting 2.5 s").
             {
                 const HO = require('./handover');
-                let needMap = false;
                 const foreign0 = strip.foreign.bind(strip), modeChanged0 = strip.modeChanged.bind(strip);
                 themeLink = new HO.ThemeHandover({ link: new HO.Link('eta'), note: note2, yielding: () => strip.yielding(),
-                    shown: () => !!strip.shown, changed: guard('handover', () => { strip._changed(); mapTick(); }),
-                    leaving: () => { needMap = !!strip.cfg.mapHudPrev; },
-                    ready: (r) => r.elapsed >= HO.READY_MIN_MS && (!needMap || strip.mapReal === 'shown') && !strip.pending && r.stripFor >= HO.STRIP_SETTLE_MS });
+                    changed: guard('handover', () => { strip._changed(); mapTick(); }),
+                    // (Dec 30) for the theme app's warm copy: whether our layers hold the panel, and whether something is moving (a switch, a pop-up)
+                    holds: () => !!(strip.shown || (strip.slot && strip.slot.shown) || (strip.design && strip.design.shown) || (strip.fullMap && strip.fullMap.near())),
+                    busy: () => Date.now() < (strip.fastUntil || 0) || Date.now() < (strip.hideUntil || 0),
+                    // the strip and the widget stay written behind the theme and show again at once; the map is asked for in parallel (mapTick on
+                    // "leaving") and, if late, comes in by itself: the theme does not wait for either (Dec 30: it waited ~1.2 s for the map)
+                    ready: (r) => r.elapsed >= HO.READY_MIN_MS });
                 strip.foreign = () => (themeLink.active() && strip.yielding() ? themeLink.covering() : foreign0());
                 strip.modeChanged = (m) => {
                     if (!themeLink.active()) return modeChanged0(m);

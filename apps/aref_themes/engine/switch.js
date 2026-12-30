@@ -17,7 +17,7 @@
  */
 const FADE_MS = 350, SETTLE_MS = 60;           // the fade, and how long after its end the animations are stopped and the end set outright
 const PREP_MIN_MS = 80, PREP_MAX_MS = 2500;    // preparing: shortest, and the longest before it fades in whatever is written by then
-const ETA_MAX_MS = 1400;                       // leaving: the longest to wait for ETA Bar
+const ETA_MAX_MS = 700;                        // leaving: the longest to wait for ETA Bar
 const EASE = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
 
 class Switch {
