@@ -9,6 +9,141 @@ const { Control } = require(path.join(APP, 'control.js'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (ok, name, d) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (d ? '  (' + d + ')' : '')); if (!ok) fails++; };
+// Turn signals with the real Control and the real Lights (a fake light bus): what every light shows, and every write.
+const fs = require('fs'), os = require('os');
+const { Lights } = require(path.join(APP, 'lights.js'));
+const SCENE = { kind: 'solid', upper: { rgb: [120, 60, 255], bright: 80 }, lower: { rgb: [120, 60, 255], bright: 80 }, speed: 2 };
+const LIGHTS = [
+    { bus: 0, nad: 1, name: 'Driver front door line', x: 0.06, y: 0.24 }, { bus: 0, nad: 2, name: 'Passenger front door line', x: 0.94, y: 0.24 },
+    { bus: 0, nad: 3, name: 'Driver rear door line', x: 0.06, y: 0.54 }, { bus: 0, nad: 4, name: 'Passenger rear door line', x: 0.94, y: 0.54 },
+    { bus: 1, nad: 1, name: 'Dash line centre', x: 0.5, y: 0.1 }, { bus: 1, nad: 2, name: 'Footwell driver front (lower)', x: 0.29, y: 0.2 },
+    { bus: 1, nad: 3, name: 'Footwell passenger front (lower)', x: 0.71, y: 0.2 }];
+// a cabin: every light's colour as the car shows it (null: the car's own), updated by each write that is acknowledged
+function cabin(settings, o) {
+    o = o || {};
+    const store = Object.assign({ on: true }, settings), model = {}, writes = [];
+    const lights = new Lights({ diag: { physical: async () => { await wait(2); return [0x6e]; } }, log: { info() {}, warn() {} }, known: LIGHTS, checkMs: 150 });
+    const next = lights._next.bind(lights);
+    lights._next = () => {
+        const w = next();
+        if (w) { writes.push({ t: Date.now(), off: !!w.off, n: w.lights.length }); w.lights.forEach((l) => { model[l.name] = w.off ? null : w.want.rgb.join() + '/' + w.want.bright; }); }
+        return w;
+    };
+    if (o.music) { lights.music = () => ({ k: 0.8 }); }
+    const c = new Control({ settings: { get: (k) => store[k], set: (k, v) => { store[k] = v; } }, lights, log: { info() {}, warn() {} } });
+    lights.show(SCENE);
+    return { c, lights, model, writes, store };
+}
+const snap = (m) => JSON.stringify(Object.keys(m).sort().map((k) => [k, m[k]]));
+// the real Settings class of kit/runtime/mgu.js (the file itself needs the car's SDK): its source, run here
+const settingsClass = (dir) => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'kit', 'runtime', 'mgu.js'), 'utf8');
+    const i = src.indexOf('class Settings {'), j = src.indexOf('\n}\n', i) + 2;
+    return new Function('fs', 'path', 'DATA_DIR', 'log', 'return ' + src.slice(i, j))(fs, path, dir, { info() {}, warn() {}, error() {} });
+};
+async function more() {
+    const spec = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), item = (k) => spec.settings.find((s) => s.key === k);
+    check(item('turnGlow').default === false && item('hazardRed').default === false, 'off by default: turnGlow and hazardRed');
+    check(item('turnGlow').reset === 1 && item('hazardRed').reset === 1, 'a one-time reset on both (a saved "on" goes off once)');
+
+    // the migration: a saved "on" goes off once; a later "on" is kept
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabin-'));
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ turnGlow: true, hazardRed: true, doorRed: true, look: 'x' }));
+    const make = () => { const S = settingsClass(dir); return new S(spec.settings); };
+    const s1 = make();
+    check(s1.get('turnGlow') === false && s1.get('hazardRed') === false, 'migration: the saved "on" is off after the update');
+    check(s1.get('doorRed') === true && s1.get('look') === 'x', 'migration: other settings kept');
+    s1.set('turnGlow', true);
+    check(make().get('turnGlow') === true, 'migration: he can turn it on again, and it stays on');
+
+    // off (the default, and after the migration): a turn signal changes nothing at all
+    {
+        const h = cabin({});
+        await wait(500);
+        const before = snap(h.model), n = h.writes.length;
+        h.c.turn('left'); await wait(300); h.c.turn(null); await wait(200); h.c.turn('both'); await wait(300); h.c.turn('right'); await wait(200); h.c.turn(null);
+        await wait(2400);
+        check(h.writes.length === n && snap(h.model) === before && !(h.lights._overs && h.lights._overs.size), 'off: signals, hazards and taps write nothing and leave no overlay', (h.writes.length - n) + ' writes');
+        h.c.stop(); h.lights.stop();
+    }
+    // off, no scene (the car's own colour): still nothing, no give-back either
+    {
+        const h = cabin({}); h.lights.scene = null; h.lights._release = []; h.lights._checks = 0; await wait(300);
+        const n = h.writes.length;
+        h.c.turn('left'); await wait(200); h.c.turn(null); await wait(1800);
+        check(h.writes.length === n, 'off, the car\'s own colour: nothing written on a signal');
+        h.c.stop(); h.lights.stop();
+    }
+    // on: the glow is one overlay on that side's door lines only; the rest keep the scene; exact colours back
+    const SC = '120,60,255/80';
+    {
+        const h = cabin({ turnGlow: true });
+        await wait(500);
+        const before = snap(h.model);
+        h.c.turn('left'); await wait(500);
+        const lit = Object.keys(h.model).filter((k) => h.model[k] !== SC);
+        check(lit.length === 2 && lit.every((k) => /^Driver (front|rear) door line$/.test(k)), 'on: only the signal side\'s door lines glow', lit.join(' | '));
+        h.c.turn(null); await wait(2500);
+        check(snap(h.model) === before, 'on: the exact previous colours after the signal');
+        h.c.stop(); h.lights.stop();
+    }
+    // on: fast toggles (left, right, off, left, off...) end on the exact colours, nothing left half set
+    {
+        const h = cabin({ turnGlow: true });
+        await wait(500);
+        const before = snap(h.model);
+        const seq = ['left', null, 'left', 'right', null, 'right', 'left', null, 'left', null];
+        for (const x of seq) { h.c.turn(x); await wait(60); }
+        await wait(3000);
+        check(snap(h.model) === before && !h.lights._overs.size, 'on: fast toggles end with the exact previous colours, no overlay left');
+        h.c.stop(); h.lights.stop();
+    }
+    // on: hazards (both sides), then lane-change taps (three short blinks)
+    {
+        const h = cabin({ turnGlow: true });
+        await wait(500);
+        const before = snap(h.model);
+        h.c.turn('both'); await wait(500);
+        const lit = Object.keys(h.model).filter((k) => h.model[k] !== SC);
+        check(lit.length === 4, 'on: hazards glow both sides\' door lines', lit.length + ' lights');
+        h.c.turn(null); await wait(2500);
+        check(snap(h.model) === before, 'on: exact colours after the hazards');
+        for (let i = 0; i < 3; i++) { h.c.turn('right'); await wait(150); h.c.turn(null); await wait(250); }
+        await wait(3000);
+        check(snap(h.model) === before, 'on: exact colours after lane-change taps');
+        h.c.stop(); h.lights.stop();
+    }
+    // on: writes while the glow stays on are slow (a steady colour is not rewritten like a moving scene)
+    {
+        const h = cabin({ turnGlow: true });
+        await wait(500); h.c.turn('left'); await wait(300);
+        const n = h.writes.length, t = Date.now();
+        await wait(2500);
+        check(h.writes.length - n <= 2, 'on: a steady glow is not rewritten every frame', (h.writes.length - n) + ' writes in ' + (Date.now() - t) + ' ms');
+        h.c.stop(); h.lights.stop();
+    }
+    // on, with music sync running: the signal ends with the music's lights back, no glow left
+    {
+        const h = cabin({ turnGlow: true }, { music: true });
+        h.lights.musicPlan = null;
+        await wait(500);
+        h.c.turn('left'); await wait(500); h.c.turn(null); await wait(2500);
+        const left = Object.keys(h.model).filter((k) => h.model[k] === GLOWV);
+        check(left.length === 0, 'on, music running: no glow colour left after the signal', left.join(','));
+        h.c.stop(); h.lights.stop();
+    }
+    // on: the app stops mid-signal: the glow comes off, no repaint timer left
+    {
+        const h = cabin({ turnGlow: true });
+        await wait(500); h.c.turn('left'); await wait(400);
+        h.c.stop(); await wait(600);
+        const n = h.writes.length;
+        await wait(3000);
+        check(!h.lights._overs.size && h.writes.length - n <= 2 && !h.c._turnOff && Object.keys(h.model).every((k) => h.model[k] !== GLOWV), 'on: app stop mid-signal: glow off, nothing left running');
+        h.lights.stop();
+    }
+}
+const GLOWV = '255,110,0/100';
 (async () => {
     const store = { turnGlow: true, on: true };
     const refreshes = [];
@@ -31,5 +166,6 @@ const check = (ok, name, d) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (
     L.refresh();
     const vals = [...L._last.values()];
     check(vals.every((v) => v.at === -Infinity) && vals[0].rgb[1] === 150 && vals[1].rgb[2] === 255 && kicked === 1, 'Lights.refresh(): every light due, colours kept');
+    await more();
     if (fails) { console.log(fails + ' failed'); process.exit(1); } else { console.log('all passed'); process.exit(0); }
 })().catch((e) => { console.error(e.stack || e); process.exit(1); });
