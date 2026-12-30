@@ -13,7 +13,7 @@ const INSIDE = 0.72;            // how dark the insides of BMW's numbers are (as
 const EDGE = 0.7;               // the dark edge's strength, so a number reads on a light map
 const NAMES = ['80', '60', '40', '20', '0', 'Power %'];
 const SPEED_AT = { x: 420, y: 330 };
-const SPEED_SIZE = 128, SPEED_PAD = 10, SPEED_TRIM = 6;      // (trim: how much of each cell's room the neighbour may take, so two digits stand close)
+const SPEED_PAD = 10, SPEED_TRIM = 6;      // (trim: how much of each cell's room the neighbour may take, so two digits stand close)
 
 /** A generator run to its end (digits.over yields every few rows for the slow path; here the pieces are small). */
 function drain(g) { for (;;) { const s = g.next(); if (s.done) return s.value; } }
@@ -24,7 +24,7 @@ function drain(g) { for (;;) { const s = g.next(); if (s.done) return s.value; }
  * above this is left to BMW's own (it lies over the dark above the map, where the map's flat top is).
  */
 function numberItems(minBottom) {
-    const all = D.numbers().map((n, i) => Object.assign({ name: NAMES[i] }, n)).concat(D.leftNumbers().map((n) => Object.assign({ left: true }, n)));
+    const all = D.numbers().map((n, i) => Object.assign({ name: NAMES[i] }, n)).concat(D.extraNumbers(), D.leftNumbers());
     const out = [];
     all.forEach((n) => {
         if (n.y + n.h <= minBottom) return;
@@ -42,33 +42,37 @@ function numberItems(minBottom) {
     return out;
 }
 
-/** The digits 0-9 side by side, white with a soft dark edge, and the layer's rect for 3 of them centred on SPEED_AT. */
+/**
+ * The digits 0-9 side by side, white with a soft dark edge (Inter Display Bold, smooth: speeddigits.js), and the layer's rect for 3 of them
+ * centred on SPEED_AT. (Dec 30: the car's own squared digits exist only for 0 2 4 6 8 and 1 here; the baked 'num' font is thin and condensed.)
+ */
 function speedAtlas() {
-    const f = fonts.get('num', SPEED_SIZE, '0');
-    if (!f) return null;
-    const sc = SPEED_SIZE / f.size, adv = Math.round(fonts.measure(f, '0') * sc), cw = adv + 2 * SPEED_PAD, base = SPEED_PAD + Math.round(f.ascent * sc);
-    const ch = base + Math.round(f.descent * sc) + SPEED_PAD, cv = new Canvas(cw * 10, ch);
-    const ring = (r, n) => { const o = []; for (let k = 0; k < n; k++) o.push([Math.round(r * Math.cos(k * 2 * Math.PI / n)), Math.round(r * Math.sin(k * 2 * Math.PI / n))]); return o; };
+    const g = require('./speeddigits').digits(), cw = g.cw + 2 * SPEED_PAD, ch = g.ch + 2 * SPEED_PAD, W = cw * 10, rgba = Buffer.alloc(W * ch * 4);
+    const rings = [[6, 12, 0.07], [4, 12, 0.11], [2, 8, 0.2]], offs = [];
+    rings.forEach((r) => { for (let k = 0; k < r[1]; k++) offs.push([Math.round(r[0] * Math.cos(k * 2 * Math.PI / r[1])), Math.round(r[0] * Math.sin(k * 2 * Math.PI / r[1])), r[2]]); });
     for (let d = 0; d < 10; d++) {
-        const x = d * cw + SPEED_PAD, put = (dx, dy, c) => cv.text(String(d), x + dx, base + dy, SPEED_SIZE, c, { font: 'num', literal: true });
-        ring(6, 12).forEach((o) => put(o[0], o[1], [0, 0, 0, 40]));
-        ring(4, 12).forEach((o) => put(o[0], o[1], [0, 0, 0, 60]));
-        ring(2, 8).forEach((o) => put(o[0], o[1], [0, 0, 0, 90]));
-        ring(2, 8).forEach((o) => put(o[0] / 2, o[1] / 2, [255, 255, 255, 255]));      // (a little heavier than the font: it reads on a light map)
-        put(0, 0, [255, 255, 255, 255]);
+        const A = (x, y) => (x < 0 || y < 0 || x >= g.cw || y >= g.ch ? 0 : g.a[y * g.cw * 10 + d * g.cw + x] / 255);
+        for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+            const sx = x - SPEED_PAD, sy = y - SPEED_PAD, a = A(sx, sy);
+            let clear = 1;
+            for (let i = 0; i < offs.length; i++) clear *= 1 - offs[i][2] * A(sx + offs[i][0], sy + offs[i][1]);
+            const out = a + (1 - clear) * (1 - a), o = (y * W + d * cw + x) * 4;
+            if (out <= 0.002) continue;
+            rgba[o] = rgba[o + 1] = rgba[o + 2] = Math.round(255 * a / out); rgba[o + 3] = Math.round(255 * out);
+        }
     }
     const pitch = cw - 2 * SPEED_TRIM, w = pitch * 3;
-    return { w: cv.w, h: ch, cell: cw, pitch: pitch, trim: SPEED_TRIM / cw, rgba: Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length), rect: { x: Math.round(SPEED_AT.x - w / 2), y: Math.round(SPEED_AT.y - ch / 2), w: w, h: ch } };
+    return { w: W, h: ch, cell: cw, pitch: pitch, trim: SPEED_TRIM / cw, rgba: rgba, rect: { x: Math.round(SPEED_AT.x - w / 2), y: Math.round(SPEED_AT.y - ch / 2), w: w, h: ch } };
 }
-/** The "mph" under the speed: small, light gray, with the same dark edge. */
+/** The "mph" under the speed: a third larger than before, light gray, with the same dark edge. */
 function speedUnit(speed) {
-    const size = 30, f = fonts.get('label', size, 'mph');
+    const size = 40, f = fonts.get('bold', size, 'mph');
     if (!f) return null;
     const w = Math.ceil(fonts.measure(f, 'mph') * size / f.size) + 2 * SPEED_PAD, h = size + 2 * SPEED_PAD, cv = new Canvas(w, h);
-    const put = (dx, dy, c) => cv.text('mph', SPEED_PAD + dx, SPEED_PAD + size - 6 + dy, size, c, { font: 'label', literal: true });
+    const put = (dx, dy, c) => cv.text('mph', SPEED_PAD + dx, SPEED_PAD + size - 8 + dy, size, c, { font: 'bold', literal: true });
     [[-2, 0], [2, 0], [0, -2], [0, 2], [-1, -1], [1, 1], [-1, 1], [1, -1]].forEach((o) => put(o[0], o[1], [0, 0, 0, 110]));
-    put(0, 0, [225, 227, 232, 255]);
-    return { name: 'speed unit', x: Math.round(SPEED_AT.x - w / 2), y: speed.rect.y + speed.rect.h - SPEED_PAD - 4, w: w, h: h, rgba: Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) };
+    put(0, 0, [228, 230, 235, 255]);
+    return { name: 'speed unit', x: Math.round(SPEED_AT.x - w / 2), y: speed.rect.y + speed.rect.h - SPEED_PAD - 6, w: w, h: h, rgba: Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) };
 }
 
 /** The speed's 4 numbers for the layer's u_s: how many digits, then each (the shader centres them). */

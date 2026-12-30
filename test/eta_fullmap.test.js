@@ -93,25 +93,25 @@ test('the closed picture lies where BMW\'s slot shows the map, and both outlines
 const ptSeg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
 const toRing = (p, ring) => { let m = 1e9; for (let i = 0; i < ring.length - 1; i++) m = Math.min(m, ptSeg(p, ring[i], ring[i + 1])); return m; };
 const inPoly = (p, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > p[1]) !== (P[j][1] > p[1]) && p[0] < (P[j][0] - P[i][0]) * (p[1] - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
-const RING = SLOT.FACE_RING, MIRROR = RING.map((p) => [1920 - p[0], p[1]]), N = F.OPEN.length, SIDE = (N - 3) / 2;
+const RING = SLOT.FACE_RING, MIRROR = RING.map((p) => [1920 - p[0], p[1]]), N = F.OPEN.length, SIDE = (N - 4) / 2;
 test('the open outline lies on the ring everywhere (< 3 px) on both sides, flat across the top and the bottom', () => {
     for (let side = 0; side < 2; side++) {
-        const ring = side ? MIRROR : RING, from = side ? SIDE + 3 : 0;
+        const ring = side ? MIRROR : RING, from = side ? SIDE + 4 : 0;
         for (let i = from; i < from + SIDE - 1; i++) for (let k = 0; k <= 20; k++) {
             const a = F.OPEN[i], b = F.OPEN[i + 1], p = [a[0] + (b[0] - a[0]) * k / 20, a[1] + (b[1] - a[1]) * k / 20];
             assert.ok(toRing(p, ring) < 3, 'side ' + side + ' point ' + i + ' at ' + k + '/20: ' + toRing(p, ring).toFixed(2));
         }
     }
-    assert.ok(F.OPEN[0][1] === F.TOP && F.OPEN[N - 1][1] === F.TOP && F.TOP >= 144, 'flat across the top, below the notch (the picture shows from y 144)');
-    assert.ok(F.OPEN[SIDE - 1][1] === F.BOTTOM && F.OPEN[SIDE + 3][1] === F.BOTTOM && F.BOTTOM <= 606, 'flat across the bottom, above the status row (y > 612)');
+    assert.ok(F.OPEN[0][1] === F.TOP && F.OPEN[N - 1][1] === F.TOP && Math.abs(F.TOP - RING[0][1]) < 1 && Math.abs(F.OPEN[0][0] - RING[0][0]) < 6, 'up the ring to where it starts (1300, 92.7), then flat across (the notch hides the middle)');
+    assert.ok(F.OPEN[SIDE - 1][1] === F.BOTTOM && F.OPEN[SIDE + 3][1] === F.BOTTOM && F.OPEN[SIDE + 4][1] === F.BOTTOM && F.BOTTOM <= 598, 'flat across the bottom, above BMW\'s i icon');
     assert.ok(Math.abs(F.OPEN[0][0] + F.OPEN[N - 1][0] - 1920) < 0.2, 'the left side mirrors the right');
 });
-test('the two outlines have as many points, within the renderer\'s 3 to 32', () => { assert.strictEqual(F.CLOSED.length, F.OPEN.length); assert.ok(F.OPEN.length >= 3 && F.OPEN.length <= 32, String(F.OPEN.length)); });
+test('the two outlines have as many points, within the renderer\'s 3 to 32', () => { assert.strictEqual(F.CLOSED.length, F.OPEN.length); assert.ok(F.OPEN.length >= 3 && F.OPEN.length <= 32, String(F.OPEN.length)); const flat = F.OPEN.filter((p, i) => i > 0 && i < N - 1 && (p[1] === F.TOP)); assert.strictEqual(flat.length, 0, 'no point wasted on the flat top'); });
 test('the map goes round BMW\'s speed limit sign, and leaves the status row and the warning lights alone', () => {
     const sign = [[520, 577], [582, 577], [520, 650], [582, 650], [551, 600]];
     sign.forEach((p) => assert.ok(!inPoly(p, F.OPEN), 'the sign at ' + p));
     F.OPEN.forEach((p) => assert.ok(p[1] <= F.BOTTOM, 'nothing below the row at 606'));
-    [[640, 690], [900, 690], [1400, 690], [1870, 245], [100, 500], [1800, 600]].forEach((p) => assert.ok(!inPoly(p, F.OPEN), 'BMW\'s own at ' + p));
+    [[640, 690], [900, 690], [1400, 690], [1870, 245], [100, 500], [1800, 600], [1262, 604], [1262, 596 + 10]].forEach((p) => assert.ok(!inPoly(p, F.OPEN), 'BMW\'s own at ' + p));
 });
 test('the picture covers both outlines: closed where BMW\'s slot has it, open the whole outline and its edge, the arrow in the middle', () => {
     const k = F.RECT.w / F.SRC.w;
@@ -126,17 +126,22 @@ test('the picture covers both outlines: closed where BMW\'s slot has it, open th
     assert.ok(Math.abs(F.RECT.x + 538 * k - 960) < 40, 'and near the middle across');
     assert.ok(F.SOFT >= 6 && F.SOFT <= 9, 'a short soft edge (' + 2 * F.SOFT + ' px)');
 });
-test('the numbers: BMW\'s, on both rings, where the map covers them', () => {
+test('the numbers: BMW\'s, on both rings, up the ring to the top', () => {
     const items = PICS.numberItems(F.TOP + 2), by = {}; items.forEach((it) => { (by[it.name] = by[it.name] || []).push(it); });
-    ['40', '20', '0'].forEach((n) => assert.strictEqual(by[n].length, 2, n + ' on both sides'));
-    ['120', '80', '60'].forEach((n) => assert.strictEqual(by[n].length, 1, n + ' on the left (the right ones lie above the flat top)'));
-    assert.ok(by.mph && by['Power %'], 'the mph beside the left 0 and Power %');
+    ['80', '60', '40', '20', '0'].forEach((n) => assert.strictEqual(by[n].length, 2, n + ' on both sides'));
+    ['200', '160', '120', '100', 'Power %', 'mph', 'OFF'].forEach((n) => assert.strictEqual(by[n].length, 1, n));
     const left = (n) => by[n].filter((it) => it.x < 960)[0], right = (n) => by[n].filter((it) => it.x > 960)[0];
-    // places measured on his photo (cluster px, picture incl. a 7 px margin)
-    [['120', 322, 115], ['80', 217, 201], ['60', 131, 315], ['40', 177, 433], ['20', 259, 534], ['0', 371, 560]].forEach((e) => assert.ok(Math.abs(left(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(left(e[0]).y + PICS.MARGIN - e[2]) < 1, 'left ' + e[0]));
-    [['40', 1572, 142], ['20', 1664, 217], ['0', 1738, 315]].forEach((e) => assert.ok(Math.abs(right(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(right(e[0]).y + PICS.MARGIN - e[2]) < 1, 'right ' + e[0]));
-    items.forEach((it) => { assert.strictEqual(it.rgba.length, it.w * it.h * 4); assert.ok(inPoly([it.x + it.w / 2, it.y + 12], F.OPEN) || inPoly([it.x + it.w / 2, it.y + it.h - 12], F.OPEN), it.name + ' lies in the map'); let n = 0, max = 0; for (let i = 3; i < it.rgba.length; i += 4) { if (it.rgba[i]) n++; max = Math.max(max, it.rgba[i]); } assert.ok(n > 40 && max > 200, it.name + ' has ink'); });
-    assert.ok(!by['80'].some((it) => it.x > 960) && !by['60'].some((it) => it.x > 960), 'the right 100, 80, 60 and the left 200, 160 are above the flat top: BMW\'s own show');
+    // places measured on his photo (cluster px; the pictures have a 7 px margin)
+    [['200', 644, 68], ['160', 476, 80], ['120', 322, 115], ['80', 217, 201], ['60', 131, 315], ['40', 177, 433], ['20', 259, 534], ['0', 371, 560]].forEach((e) => assert.ok(Math.abs(left(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(left(e[0]).y + PICS.MARGIN - e[2]) < 1, 'left ' + e[0]));
+    [['100', 1182, 70], ['80', 1334, 74], ['60', 1466, 92], ['40', 1572, 142], ['20', 1664, 217], ['0', 1738, 315]].forEach((e) => assert.ok(Math.abs(right(e[0]).x + PICS.MARGIN - e[1]) < 1 && Math.abs(right(e[0]).y + PICS.MARGIN - e[2]) < 1, 'right ' + e[0]));
+    items.forEach((it) => { assert.strictEqual(it.rgba.length, it.w * it.h * 4); assert.ok(inPoly([it.x + it.w / 2, it.y + it.h * 0.7], F.OPEN) || inPoly([it.x + it.w / 2, it.y + PICS.MARGIN + 6], F.OPEN) || it.name === 'OFF', it.name + ' lies in the map'); let n = 0, max = 0; for (let i = 3; i < it.rgba.length; i += 4) { if (it.rgba[i]) n++; max = Math.max(max, it.rgba[i]); } assert.ok(n > 40 && max > 200, it.name + ' has ink'); });
+});
+test('OFF: ours only with the engine off, and the map takes no part of BMW\'s away then', () => {
+    const q = (g) => { const r = rig({ kmh: 0, gauge: g }); r.f.o.gauge = () => r.g; r.g = g; r.f.toggle(); r.run(1200); return r; };
+    const vis = (r, ref) => { let v = null; r.calls.forEach((x) => { if (x[0] === 'set' && x[1] === ref && x[2] && x[2].visible !== undefined) v = x[2].visible; }); return v; };
+    const off = (r) => Object.keys(r.fx).map(Number).filter((id) => r.fx[id].fs === PICS.NUM_FS && r.fx[id].w === PICS.numberItems(0).filter((it) => it.name === 'OFF')[0].w && r.fx[id].x === PICS.numberItems(0).filter((it) => it.name === 'OFF')[0].x)[0];
+    const a = q(true), b = q('off'); assert.ok(off(a) && off(b)); assert.notStrictEqual(vis(a, off(a)), true, 'engine on: no OFF'); assert.strictEqual(vis(b, off(b)), true, 'engine off: OFF is drawn');
+    b.g = true; b.run(400); assert.strictEqual(vis(b, off(b)), false, 'and goes when the engine starts');
 });
 const fade = (r) => r.calls.filter((x) => x[0] === 'animate' && x[2].name === 'u_a');
 const lastU = (r, ref) => { const u = r.calls.filter((x) => x[0] === 'uniform' && x[1] === ref && x[2] === 'u_s'); return u.length ? u[u.length - 1][3] : null; };

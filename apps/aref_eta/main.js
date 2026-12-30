@@ -401,6 +401,7 @@ mgu.run({
             const FM = require('./fullmap');
             const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
                 speed: () => { const v = car.data().speed; return typeof v === 'number' ? v : null; },       // (Dec 30: km/h, as the car sends it)
+                gauge: () => gauge(),                                                                          // (Dec 30: engine off -> BMW's OFF, which the map covers most of)
                 popup: () => Date.now() < (strip.hideUntil || 0),                                            // (a BMW pop-up or message: the strip is aside, the map too)
                 save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
             const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });

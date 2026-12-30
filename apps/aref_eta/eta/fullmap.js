@@ -17,12 +17,13 @@
 const mir = (P) => P.concat(P.slice().reverse().map((p) => [1920 - p[0], p[1]]));
 // The full view fills everything between BMW's outer rings (Dec 30, Aref: "full screen, from end to end", as the video he sent): up
 // to the ring's thin line on both sides (slot.js FACE_RING, measured from his photos; the left side is its mirror about x = 960),
-// flat across the top under the display's notch (its picture shows from y 144) and across the bottom above the status row (y > 612).
-// The renderer takes 3-32 points an outline, so each side's ring is cut to 14 points, none more than ~2.5 px off the ring.
-const TOP = 146, BOTTOM = 604;
+// up the ring to where it starts (y 93, x 1300) and flat across the middle there (the display's notch hides the middle top: the map
+// goes behind it), and across the bottom at y 596, just above BMW's "i" icon and the status row.
+// The renderer takes 3-32 points an outline: 14 a side for the ring (none more than 2.4 px off it), 4 for the sign's notch.
+const TOP = 93, BOTTOM = 596;
 // BMW's speed limit sign (x 520-582, y 577-650 in the photo) stands in the bottom left: the map goes round it, a few px clear
 // (the edge fades over SOFT px either side of the outline)
-const SIGN = { l: 506, r: 594, top: 568 };
+const SIGN = { l: 506, r: 594, top: 568 };      // (the sign's top is 577: 9 px clear, and the edge fades over 8 more)
 const SIDE_POINTS = 14;
 /** The part of a line from y t to y b (it runs down), its ends on those rows. */
 function between(P, t, b) {
@@ -52,6 +53,15 @@ function fewer(P, n) {
         for (let k = 1; k < keep.length - 1; k++) { const e = sag(P, keep[k - 1], keep[k + 1]); if (e < best) { best = e; at = k; } }
         keep.splice(at, 1);
     }
+    // each point moved to wherever the two lines beside it bend least (the ring curves most near the top and the right end)
+    for (let again = true, n = 0; again && n < 50; n++) {
+        again = false;
+        for (let k = 1; k < keep.length - 1; k++) {
+            let bi = keep[k], bv = Math.max(sag(P, keep[k - 1], keep[k]), sag(P, keep[k], keep[k + 1]));
+            for (let j = keep[k - 1] + 1; j < keep[k + 1]; j++) { const v = Math.max(sag(P, keep[k - 1], j), sag(P, j, keep[k + 1])); if (v < bv - 1e-9) { bv = v; bi = j; } }
+            if (bi !== keep[k]) { keep[k] = bi; again = true; }
+        }
+    }
     return keep.map((i) => P[i]);
 }
 /** The map's outline at the rings: the right ring from the top down, the bottom leftwards round the sign, the mirrored left ring up. */
@@ -59,7 +69,7 @@ function ringOutline() {
     const SLOT = require('./slot');          // (when asked for: Sport's cross-fade and the buttons need none of it)
     const R = fewer(between(SLOT.smoothLine(SLOT.FACE_RING, 24), TOP, BOTTOM), SIDE_POINTS).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
     const L = R.slice().reverse().map((p) => [Math.round((1920 - p[0]) * 10) / 10, p[1]]);
-    return R.concat([[SIGN.r, BOTTOM], [SIGN.r, SIGN.top], [SIGN.l, SIGN.top]], L);
+    return R.concat([[SIGN.r, BOTTOM], [SIGN.r, SIGN.top], [SIGN.l, SIGN.top], [SIGN.l, BOTTOM]], L);
 }
 /** The points of P with the longest edges cut in two, until there are n (the same shape). */
 function split(P, n) {
@@ -166,7 +176,7 @@ class Buttons {
 class FullMap {
     /**
      * o: { cr() -> client, mapShown(), foreign(), save(on), note(line), later(fn, ms), now(),
-     *      speed() -> km/h or null (the car's speed signal), popup() -> a BMW pop-up or message is up (the strip is aside for it) }
+     *      speed() -> km/h or null (the car's speed signal), gauge() -> true, 'off' (engine off: BMW shows OFF) or false, popup() -> a BMW pop-up or message is up (the strip is aside for it) }
      */
     constructor(o) {
         this.o = o; this.want = false; this.phase = 'off'; this.at = 0; this.ref = null; this.seen = 0; this.lost = 0; this.timer = null;
@@ -196,9 +206,9 @@ class FullMap {
     toggle() { return this.set(!this.want); }
 
     _host(opened, ms) {
-        // (the turn card: centred, just under the notch's bottom, inside the rect)
+        // (the turn card: centred, just under the notch's bottom (y ~125), inside the rect)
         this.o.cr().host('panel', { target: 'map', x: RECT.x, y: RECT.y, w: RECT.w, h: RECT.h, src_x: SRC.x, src_y: SRC.y, src_w: SRC.w, src_h: SRC.h,
-            card_x: 960, card_top: TOP + 6, card_w: 412, window: { closed: geo().CLOSED, open: geo().OPEN, from: FROM, soft: SOFT, ms: ms, opened: opened } });
+            card_x: 960, card_top: 132, card_w: 412, window: { closed: geo().CLOSED, open: geo().OPEN, from: FROM, soft: SOFT, ms: ms, opened: opened } });
     }
     _go(phase) { this.phase = phase; this.at = this.now(); if (this.o.changed) this.o.changed(phase); }
     _poll() {
@@ -280,7 +290,7 @@ class FullMap {
                 cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_a', [0]); cr.pixels(asset, null, it.rgba);
                 return ref;
             };
-            pics().numberItems(TOP + 2).forEach((it, i) => layers.push({ ref: mk(it, pics().NUM_FS, 40 + i), anim: 0, name: it.name }));
+            pics().numberItems(TOP + 2).forEach((it, i) => { const L = { ref: mk(it, pics().NUM_FS, 40 + i), anim: 0, name: it.name }; layers.push(L); if (it.name === 'OFF') this.offLayer = L; });
             const sp = pics().speedAtlas();
             if (sp) {
                 const r = sp.rect, asset = cr.asset({ target: 'panel', format: 'rgba8', w: sp.w, h: sp.h, sampling: 'bilinear' });
@@ -301,12 +311,13 @@ class FullMap {
         this.shownNums = on;
         this.dress.forEach((L) => {
             try {
-                if (on) cr.set(L.ref, { visible: true });
+                if (on && (L !== this.offLayer || this._engineOff())) cr.set(L.ref, { visible: true });
                 if (!ms) { if (L.anim) cr.stop(L.ref, L.anim); L.anim = 0; cr.uniform(L.ref, 'u_a', [0]); cr.set(L.ref, { visible: false }); return; }
                 const keys = on ? '0:0 ' + Math.round(ms * 0.55) + ':0 ' + ms + ':1' : '0:1 ' + Math.round(ms * 0.4) + ':0';
                 L.anim = cr.animate(L.ref, { anim: L.anim, property: 'uniform', name: 'u_a', interp: 'ease_in_out', keys: keys }) || L.anim;
             } catch (e) { /* the client is gone */ }
         });
+        this.offOn = on && this._engineOff();
         if (on) this._speed(true);
         else if (ms) this.later(() => { if (turn === this.numTurn && !this.shownNums) this.dress.forEach((L) => { try { cr.set(L.ref, { visible: false }); } catch (e) { /* gone */ } }); }, ms + 40);
     }
@@ -323,10 +334,21 @@ class FullMap {
             cr.uniform(this.speedRef, 'u_s', pics().speedUniform(this.spShown));
         } else if (force) cr.uniform(this.speedRef, 'u_s', pics().speedUniform(this.spShown));
     }
+    _engineOff() { return !!(this.o.gauge && this.o.gauge() === 'off'); }
+    /** BMW's OFF under the right 0 shows with the engine off, and the map hides most of it (a stray F is left): ours then, as it is not otherwise. */
+    _offSync() {
+        const L = this.offLayer, cr = this.o.cr();
+        if (!L || !cr || !this.shownNums) return;
+        const need = this._engineOff();
+        if (need === this.offOn) return;
+        this.offOn = need;
+        if (L.anim) { cr.stop(L.ref, L.anim); L.anim = 0; }
+        cr.uniform(L.ref, 'u_a', [need ? 1 : 0]); cr.set(L.ref, { visible: need });
+    }
     _speedLoop() {
         const turn = ++this.spTurn, run = () => {
             if (turn !== this.spTurn || this.phase !== 'open') return;
-            try { this._speed(false); } catch (e) { this.o.note('full map: speed: ' + e.message); }
+            try { this._speed(false); this._offSync(); } catch (e) { this.o.note('full map: speed: ' + e.message); }
             this.later(run, SPEED_MS);
         };
         this.later(run, SPEED_MS);
