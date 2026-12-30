@@ -27,7 +27,7 @@ Module._resolveFilename = function (req, parent, ...a) {
     return orig.call(this, req, parent, ...a);
 };
 class FakeCR extends EventEmitter {
-    constructor(app) { super(); this.app = app; this.layers = new Map(); this.ready = true; this.n = 1; this.backend = 'id7'; FakeCR.all.push(this); }
+    constructor(app) { super(); this.app = app; this.animRedraw = !!FakeCR.animRedraw; this.layers = new Map(); this.ready = true; this.n = 1; this.backend = 'id7'; FakeCR.all.push(this); }
     connect() {} close() {} status() {} bind() {} font() {}
     _add(kind, o) {
         const ref = this.n++, l = { kind: kind, opts: Object.assign({}, o), uniforms: {}, anims: new Map(), live: new Map(), state: o.visible === false ? 'hidden' : 'new', written: false };
@@ -74,7 +74,7 @@ class FakeCR extends EventEmitter {
         return v;
     }
 }
-FakeCR.all = []; FakeCR.refuse = false; FakeCR.writeMs = (ref) => 90 + (ref * 131) % 520;
+FakeCR.all = []; FakeCR.refuse = false; FakeCR.animRedraw = false; FakeCR.writeMs = (ref) => 90 + (ref * 131) % 520;
 const log = [];
 const crPath = path.join(ENG, 'cluster_render_client.js');
 require.cache[crPath] = { id: crPath, filename: crPath, loaded: true, exports: { ClusterRender: FakeCR, DEFAULT_PATH: '/nowhere' } };
@@ -385,6 +385,36 @@ const clean = (w, what) => {
     const w2 = world({ warm: true }); w2.hud.setting = ((orig) => (k) => (k === 'inSport' ? 'dyno' : orig.call(w2.hud, k)))(w2.hud.setting);
     advance(w2, 14000);
     ok(!w2.hud.warm && w2.hud.warmSkip === 'dyno', 'a theme over 4 MiB of pixel memory (Dyno) is not kept warm', String(w2.hud.warmSkip));
+}
+
+// ============ 11. the fade is nudged while it plays (until the cluster says anim_redraw), and the assets stay within the renderer's limits ============
+{
+    const w = world({ warm: true }); advance(w, 14000);
+    const t0 = T; mode(w, 'sport'); advance(w, 1500);
+    const f = log.filter((e) => e.op === 'animate' && e.c !== undefined && e.t >= t0)[0], endAt = f.t + 350;
+    const nud = log.filter((e) => e.op === 'uniform' && e.name === 'u_size' && e.t >= f.t - 4 && e.t <= endAt + 100);
+    ok(nud.length >= 8 && nud.length <= 14, 'during the fade one tiny change goes about every 33 ms', nud.length + ' in 350 ms');
+    const gaps = nud.slice(1).map((e, i) => e.t - nud[i].t);
+    ok(gaps.slice(0, -1).every((g) => g >= 28 && g <= 40), 'evenly (the last one is the exact size again)', gaps.join(' '));
+    ok(nud[nud.length - 1].v === Math.round(nud[nud.length - 1].v), 'and it ends on the exact size', String(nud[nud.length - 1].v));
+    ok(log.filter((e) => e.t > endAt + 100).length === 0, 'nothing after the fade has ended');
+    ok(log.filter((e) => e.op === 'uniform' && e.name === 'u_size' && e.t < f.t - 4 && e.t >= t0).length === 0, 'none before it');
+    // the cluster that redraws by itself: none
+    FakeCR.animRedraw = true;
+    const w2 = world({ warm: true }); advance(w2, 14000); const t1 = T; mode(w2, 'sport'); advance(w2, 1500);
+    ok(log.filter((e) => e.op === 'uniform' && e.name === 'u_size' && e.t >= t1).length === 0, 'with anim_redraw 1 in the hello: no nudge');
+    FakeCR.animRedraw = false;
+    // assets (PROTOCOL.md: 16 a client, 32 all clients together): every theme's glyph atlases, a connection each
+    const names = fs.readdirSync(path.join(R, 'apps/aref_themes/data/hud/layouts')).map((f) => f.replace('.json', '')).filter((n) => !/^(grid|mapcal)$/.test(n));
+    const worst = { n: 0, name: '', all: 0, allName: '' };
+    names.forEach((n) => {
+        const wl = world(); wl.hud.ctx.settings.values.hudLayout = n; wl.hud.ctx.settings.values.byMode = false; wl.hud._rebuild(); advance(wl, 100);
+        const per = FakeCR.all.map((c) => Array.from(c.layers.values()).filter((l) => l.kind === 'asset').length), tot = per.reduce((a, b) => a + b, 0), mx = Math.max.apply(null, per.concat([0]));
+        if (mx > worst.n) { worst.n = mx; worst.name = n; } if (tot > worst.all) { worst.all = tot; worst.allName = n; }
+    });
+    console.log('assets: most on one connection ' + worst.n + ' (' + worst.name + '), most together ' + worst.all + ' (' + worst.allName + ')');
+    ok(worst.n <= 16, 'no theme needs more than 16 assets on one connection (the renderer\'s limit a client)', worst.n + ' (' + worst.name + ')');
+    ok(worst.all <= 12, 'and together at most 12 of the 32 for all clients, the rest left to ETA Bar and the map', worst.all + ' (' + worst.allName + ')');
 }
 
 // ============ 9. the link: both sides' files ============

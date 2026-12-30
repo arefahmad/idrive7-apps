@@ -18,7 +18,7 @@ Where the notices below say "shared/", "kit/" or "hud.pack" of the original: her
 there), the kit modules the engine was written against are kept under the names engine/tc_car.js, tc_dids.js, tc_rodiag.js,
 tc_claim.js, tc_gauges.js and tc_sim.js (the car data, the engine unit's read-only link, the HUD claim, the page's gauges and
 the demo drive: bimmer-lab's versions of the kit's modules, the same licence as item 1), and the data folder is data/hud
-(packed into hud.pack by the build). engine/cluster_render_client.js is the unmodified copy of item 2.
+(packed into hud.pack by the build). engine/cluster_render_client.js is the copy of item 2 with one line added (the hello's anim_redraw is kept as `animRedraw`; marked in the file).
 
 ----------------------------------------------------------------------------------------------
 The original's notice follows (apps/perea_cluster_themes/NOTICE, alexpereap's copy):

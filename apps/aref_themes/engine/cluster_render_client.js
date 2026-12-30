@@ -207,6 +207,7 @@ class ClusterRender extends EventEmitter {
     _event(ev) {
         if (ev.ev === 'hello') {
             this.backend = ev.backend;
+            this.animRedraw = ev.anim_redraw === 1;       // (Dec 30, Aref's change to this copy: the service redraws for a client's animation alone)
             this.targets = ev.targets;
             this.ready = true;
             this.backoff = 0;

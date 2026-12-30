@@ -2186,6 +2186,8 @@ class HudApp {
         const r3 = (v) => Math.round(v * 1000) / 1000, keys = '0:' + r3(from) + ' ' + ms + ':' + r3(to);
         this._stopSteps();
         this.fadeNow = { from: from, to: to, ms: ms, at: Date.now() };
+        this.nudgeGen = (this.nudgeGen || 0) + 1; clearTimeout(this.nudgeT);
+        this._nudge();
         this._layerRefs().forEach((r) => {
             const l = r.c.layers.get(r.ref);
             if (!l) return;
@@ -2195,10 +2197,32 @@ class HudApp {
         });
     }
 
+    /**
+     * While a fade plays the cluster may not redraw for an animation alone (the car, Dec 30: the full map's opening played only when the
+     * next message arrived; the service will say `anim_redraw` 1 in its hello once it does). Until it does, one tiny change goes every
+     * ~33 ms, only during the fade: a layer's u_size by a thousandth of a pixel, and the exact value again when the fade ends.
+     */
+    _nudge() {
+        const c = this.client, f = this.fadeNow;
+        if (!f || c.animRedraw) return;
+        if (!this.nudgeOn) { this.nudgeOn = true; this.nudgeN = 0; }
+        let fx = null; this.widgets.forEach((x) => { if (!fx && !x.sheet && !IMAGE_TYPES[x.w.type] && x.w.type !== 'atext') fx = x; });
+        if (fx) { this.nudged = fx; fx.c.uniform(fx.ref, 'u_size', [fx.w.w + (this.nudgeN++ % 2 ? 0 : 0.001), fx.w.h]); }
+        const left = f.at + f.ms + 60 - Date.now();
+        const gen = this.nudgeGen;
+        if (left > 0 && this.fadeNow === f) this.nudgeT = this.later(() => { if (gen === this.nudgeGen) this._guard('nudge', () => this._nudge()); }, 33);
+        else this.nudgeOn = false;
+    }
+    _nudgeEnd() {
+        clearTimeout(this.nudgeT); this.nudgeOn = false; this.nudgeGen = (this.nudgeGen || 0) + 1;
+        const fx = this.nudged; this.nudged = null;
+        if (fx) fx.c.uniform(fx.ref, 'u_size', [fx.w.w, fx.w.h]);
+    }
+
     /** The end of a fade, set outright (the animation stopped, its level now the layer's own): nothing moves after this. */
     _fadeSettle(level) {
         this._stopSteps();
-        this.fadeNow = null;
+        this.fadeNow = null; this._nudgeEnd();
         this._layerRefs().forEach((r) => {
             const l = r.c.layers.get(r.ref);
             if (!l) return;
