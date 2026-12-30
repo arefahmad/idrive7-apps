@@ -93,7 +93,16 @@ class Control {
         this._poll = setInterval(() => this._flashFile(), 300);
     }
 
-    stop() { clearInterval(this._poll); clearTimeout(this._carDoorTimer); }
+    stop() {
+        clearInterval(this._poll); clearTimeout(this._carDoorTimer);
+        // the app ends mid-signal: no timer left to repaint, and the glow and pulse taken off (the lights go back to the look)
+        clearTimeout(this._turnOff); clearTimeout(this._turnRepaint);
+        this._turn = null; this._glow = ''; this._hazard = false;
+        if (this.lights && this.lights.overlay) { this.lights.overlay('turn', null); this.lights.overlay('hazard', null); }
+    }
+
+    /** Is a turn signal shown at all (settings turnGlow, hazardRed)? Off: a signal changes nothing. */
+    _signalOn() { return this.settings.get('turnGlow') === true || this.settings.get('hazardRed') === true; }
 
     /** The driving mode changed. */
     mode(m) {
@@ -124,16 +133,21 @@ class Control {
     turn(side) {
         side = side || null;
         clearTimeout(this._turnOff);
+        // both settings off: only remember the side (for when one is switched on); no overlay, no write, no repaint
+        if (!this._signalOn()) { this._turn = side; return; }
         if (!side && this._turn) {
             this._turnOff = setTimeout(() => {
+                // (the glow was on: its lights are repainted once it ends)
+                const shown = !!(this._glow || this._hazard);
                 this._turn = null; this.signals();
                 // the car's own turn-signal light (iDrive: ambient light with the indicators) paints the same LEDs and leaves
                 // them in its own colour (Dec 21: purple, then a peach mix, while ours was orange): every light ours again
                 // now that it's over, and once more a moment later in case the car's effect ran on
-                this._repaintAfterTurn();
+                if (shown) this._repaintAfterTurn();
             }, TURN_HOLD_MS);
             return;
         }
+        if (side) clearTimeout(this._turnRepaint);       // a new signal: the repaint of the last one is not due
         this._turn = side; this.signals();
     }
     _repaintAfterTurn() {
@@ -178,7 +192,7 @@ class Control {
         const key = sides.join() + (both ? '+2' : '');
         if (key !== this._glow) {
             this._glow = key;
-            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null, steady(GLOW));
+            this.lights.overlay('turn', sides.length ? linesOf(all, (l) => sides.indexOf(sideOf(l)) >= 0, both) : null, steady(GLOW), { steady: true });
         }
         this._carDoor();
         // our red blink: the open doors the car's own warning doesn't show

@@ -206,6 +206,7 @@
       "label": "Turn signal glow (amber on that side)",
       "type": "bool",
       "default": false,
+      "reset": 1,
       "hidden": true
     },
     {
@@ -232,6 +233,7 @@
       "label": "Hazard red",
       "type": "bool",
       "default": false,
+      "reset": 1,
       "hidden": true
     },
     {
