@@ -312,7 +312,7 @@ const BG = { dx: 66, dy: 14, w: 525, h: 520 };
 // BMW's own gauge face, clockwise, in cluster px at the default place (his photos of Dec 30, measured from our own drawing in them): the ring's thin line from the top left, then its side
 // beside the map from the bottom corner up, 2 px past it so no sliver of BMW's face shows there (two straight lines, round where they meet) to the thin band under the 100
 const FACE_RING = [[1300, 92.7], [1332, 95.2], [1395.1, 103.6], [1425, 108], [1450, 112], [1490.2, 118], [1532.2, 128.6], [1552.4, 134], [1580.7, 145.7], [1606.1, 160.3], [1636.5, 182.1], [1656.4, 198.8], [1676.9, 216.5], [1697, 236], [1719, 258.1], [1738.4, 279.2], [1753.2, 301.3], [1761.8, 319.9], [1765.7, 341.7], [1765, 362.5], [1759.9, 383.1], [1748.1, 411.4], [1734.6, 438.3], [1718.4, 466.8], [1692.1, 509.4], [1672, 537.4], [1647.9, 565.8], [1629.2, 583.8], [1610, 594], [1579.8, 601], [1530, 603.5], [1424, 604]];
-const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1252, 110], [1242, 90], [1300, 92]], FACE_ROUND = [0, 60, 60, 110, 0, 0];     // (Dec 30: 26 at the top read as a bend)
+const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1291, 113], [1284, 93], [1300, 92]], FACE_ROUND = [0, 60, 60, 110, 0, 0];     // (Dec 30: 26 at the top read as a bend)
 /** A line through the points made smooth (Catmull-Rom, then evened out); its ends stay. */
 function smoothLine(P, rounds) {
     const n = P.length, at = (i) => P[Math.max(0, Math.min(n - 1, i))];
@@ -437,6 +437,7 @@ const edgeWidth = (e, L, beside) => {
     if (!beside || L.edges !== 'bmw') return w;
     const x = BOX0.x + (e.ax + e.ex / 2) * BG.w, y = BOX0.y + (e.ay + e.ey / 2) * BG.h;
     if (y > 160 || x > 1480) return w;
+    if (e.nx < -0.8) return 0.05;                 // (its left end, beside the 100: a fade, not a cut. Dec 30, his photo: a bright stub on the 100's foot)
     if (e.ny > 0) return Math.min(w, L.left);
     const t = Math.max(0, Math.min(1, (x - 1340) / 140));
     return L.left + (w - L.left) * t * t * (3 - 2 * t);

@@ -2,7 +2,7 @@
   "id": "aref_ambient",
   "title": "Cabin Light",
   "description": "Aref's ambient lighting: any colour, animations, a look for each driving mode, door and turn-signal lights, and Music: the lights move with the song's beat (beat maps from the owner's homelab).",
-  "version": "0.4.18",
+  "version": "0.4.19",
   "vendor": "aref",
   "loggingId": "OARB",
   "signals": {
@@ -206,6 +206,7 @@
       "label": "Turn signal glow (amber on that side)",
       "type": "bool",
       "default": false,
+      "reset": 1,
       "hidden": true
     },
     {
@@ -232,6 +233,7 @@
       "label": "Hazard red",
       "type": "bool",
       "default": false,
+      "reset": 1,
       "hidden": true
     },
     {
@@ -482,6 +484,7 @@
   "mguAppStartType": "autostart",
   "share": [
     "aref_carlyrics/net/http.js",
+    "aref_carlyrics/car/sounddelay.js",
     "aref_carlyrics/art/artwork.js",
     "aref_carlyrics/art/px.js",
     "aref_carlyrics/art/px_wasm.js",

@@ -1,7 +1,7 @@
 {
   "id": "aref_replay",
   "title": "Drive Replay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "aref",
   "loggingId": "OARR",
   "description": "Records a drive (position, speed, g) and sends it to your homelab after you park. Drives it could not send are kept and sent later. Runs inside Car Hub.",

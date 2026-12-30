@@ -386,8 +386,11 @@ class Lights extends EventEmitter {
         }, (ms || 600) + 20);
     }
 
+    /** An overlay that changes from frame to frame (a blink, a pulse). A steady one (opts.steady) is written once and renewed like a still colour. */
+    _overMoves() { return !!this._overs && Array.from(this._overs.values()).some((o) => !o.steady); }
+
     /** A colour over the lights test(light) picks: at(ms since it began) -> { rgb, bright }; test null: taken off. */
-    overlay(key, test, at) {
+    overlay(key, test, at, opts) {
         if (!this._overs) this._overs = new Map();
         if (!test) {
             if (!this._overs.delete(key)) return;
@@ -395,7 +398,7 @@ class Lights extends EventEmitter {
             if (!this.scene && !this._overs.size) this._giveBack();
         } else {
             this._overs.delete(key);
-            this._overs.set(key, { test, at, t0: this.now() });
+            this._overs.set(key, { test, at, t0: this.now(), steady: !!(opts && opts.steady) });
         }
         this._frame = null;
         this._kick();
@@ -456,7 +459,7 @@ class Lights extends EventEmitter {
         }
         const now = this.now(), flashing = !!(this._flash && now < this._flash.until + 50), over = !!(this._overs && this._overs.size);
         if (!this.scene && !flashing && !over) return null;
-        const moving = S.moves(this.scene) || this._musicOn() || flashing || over, renew = moving ? MOVE_RENEW_MS : RENEW_MS, hold = moving ? MOVE_HOLD_S : HOLD_S;
+        const moving = S.moves(this.scene) || this._musicOn() || flashing || this._overMoves(), renew = moving ? MOVE_RENEW_MS : RENEW_MS, hold = moving ? MOVE_HOLD_S : HOLD_S;
         for (let tries = 0; tries < 2; tries++) {
             if (!this._frame || !this._frame.todo.length) {
                 if (this._frame && this._frame.wrote) this._frames.push(now);
@@ -481,7 +484,7 @@ class Lights extends EventEmitter {
      * a write for each light that wants another. [{ lights (written), need (the lights it is for), want, nad }]
      */
     _plan(t) {
-        const items = [], moving = S.moves(this.scene) || this._musicOn() || !!(this._flash && this.now() < this._flash.until + 50) || !!(this._overs && this._overs.size);
+        const items = [], moving = S.moves(this.scene) || this._musicOn() || !!(this._flash && this.now() < this._flash.until + 50) || this._overMoves();
         for (let bus = 0; bus < BUSES.length; bus++) {
             // (no scene: only the lights an overlay or a flash colours; the others keep the car's own colour)
             const all = this.lights.filter((l) => l.bus === bus).sort((a, b) => a.y - b.y);

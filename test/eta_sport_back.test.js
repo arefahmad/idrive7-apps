@@ -27,7 +27,7 @@ assert.strictEqual(curtain.level(), 0);
 // the numbers on the music cover follow BMW's gauge: engine running in Comfort, none with it off, as they were while Sport has the cluster
 {
     const g = /const gauge = (\(\) => \{[\s\S]*?\n {12}\});/.exec(src); assert.ok(g, 'the gauge is where the test looks for it');
-    const d = {}, st = { mode: undefined, foreign: () => st.theme }, G = new Function('car', 'strip', 'note2', 'let gaugeNow = false, ran = false; return ' + g[1])({ data: () => d }, st, () => {});
+    const d = {}, st = { mode: undefined, foreign: () => st.theme }, G = new Function('car', 'strip', 'note2', 'let gaugeNow = false, ran = false, carState = null; const numbersOn = () => null; return ' + g[1])({ data: () => d }, st, () => {});
     assert.strictEqual(G(), false, 'nothing known yet: none of ours');
     d.rpm = 0; d.stage = 'P'; st.mode = 'COMFORT'; assert.strictEqual(G(), 'off', 'engine off in Park');
     d.rpm = 700; assert.strictEqual(G(), true, 'started');
