@@ -17,6 +17,7 @@
  */
 const { Canvas } = require('./kit/canvas');
 let PX = null;                     // the pixel work in WebAssembly (Car Lyrics' art/px.js); without it the JavaScript here
+const DIGITS = require('./digits');
 try { PX = require('./px'); PX.load().catch(() => {}); } catch (e) { PX = null; }
 
 const SW = 420, SH = 420;   // room around the cover and names for a soft patch's whole fade                               // the picture
@@ -291,6 +292,41 @@ const BG = { dx: 66, dy: 14, w: 525, h: 520 };
 // Settings > Music backdrop: shapes in the box (0..1 each way), drawn with soft edges
 // (a repeated point, the last one closing on the first most of all, is dropped: a zero-length edge made every
 // distance NaN, and NaN counted as inside, the whole box: Dec 16, the gray-face shape showed as a square)
+// BMW's own gauge face, clockwise, in cluster px at the default place (his photo of Dec 29 on the test grid of Dec 16, ~0.5 px): the ring's thin line from the top left, then its side
+// beside the map from the bottom corner up, 2 px past it so no sliver of BMW's face shows there (two straight lines, round where they meet) to the thin band under the 100
+const FACE_RING = [[1300, 93], [1332, 95.5], [1395, 104], [1425, 108], [1450, 112], [1490, 119], [1532, 129.5], [1552, 135], [1580, 147], [1605, 162], [1635, 184], [1655, 200.5],
+    [1675, 218.5], [1695, 238], [1717, 260], [1736, 281], [1750, 303], [1758, 321], [1761.5, 342], [1761, 362], [1756.5, 382], [1745, 410], [1732, 437], [1717, 466], [1691.5, 509], [1671.5, 537],
+    [1647, 565], [1629, 583.5], [1610, 594], [1580, 602.5], [1530, 605], [1424, 604]];
+const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1252, 110], [1242, 90], [1300, 92]], FACE_ROUND = [0, 60, 60, 26, 0, 0];
+/** A line through the points made smooth (Catmull-Rom, then evened out); its ends stay. */
+function smoothLine(P, rounds) {
+    const n = P.length, at = (i) => P[Math.max(0, Math.min(n - 1, i))];
+    let L = [];
+    for (let i = 0; i < n - 1; i++) for (let k = 0; k < 6; k++) {
+        const t = k / 6, a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+        L.push([0, 1].map((m) => 0.5 * (2 * b[m] + (c[m] - a[m]) * t + (2 * a[m] - 5 * b[m] + 4 * c[m] - d[m]) * t * t + (3 * b[m] - a[m] - 3 * c[m] + d[m]) * t * t * t)));
+    }
+    L.push(P[n - 1]);
+    for (let r = 0; r < rounds; r++) L = L.map((q, i) => (i && i < L.length - 1 ? [0, 1].map((m) => (L[i - 1][m] + 2 * q[m] + L[i + 1][m]) / 4) : q));
+    return L.filter((q, i) => i % 2 === 0 || i === L.length - 1);
+}
+/** Straight between the points, each corner rounded over r px. */
+function roundedLine(P, r) {
+    const out = [P[0]];
+    for (let i = 1; i < P.length - 1; i++) {
+        const a = P[i - 1], b = P[i], c = P[i + 1], la = Math.hypot(a[0] - b[0], a[1] - b[1]), lc = Math.hypot(c[0] - b[0], c[1] - b[1]), q = Math.min(r[i] || 0, la / 2, lc / 2);
+        if (!q) { out.push(b); continue; }
+        const s = [b[0] + (a[0] - b[0]) * q / la, b[1] + (a[1] - b[1]) * q / la], e = [b[0] + (c[0] - b[0]) * q / lc, b[1] + (c[1] - b[1]) * q / lc];
+        for (let k = 0; k <= 8; k++) { const t = k / 8; out.push([0, 1].map((m) => s[m] * (1 - t) * (1 - t) + 2 * b[m] * t * (1 - t) + e[m] * t * t)); }
+    }
+    return out.concat([P[P.length - 1]]);
+}
+function faceOutline() {
+    const x0 = DEF.x + BG.dx - BG.w / 2, y0 = DEF.y + BG.dy - BG.h / 2;
+    return smoothLine(FACE_RING, 24).concat(roundedLine(FACE_SIDE, FACE_ROUND).slice(1, -1)).map((q) => [(q[0] - x0) / BG.w, (q[1] - y0) / BG.h]);
+}
+const CW = 525, CH = 520;           // the coat's picture: a pixel a cluster px (the numbers on it stay sharp)
+const BOX0 = { x: DEF.x + BG.dx - BG.w / 2, y: DEF.y + BG.dy - BG.h / 2 };       // the box at the default place
 const poly = (pts) => ({ poly: pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return pts.length < 2 || p[0] !== q[0] || p[1] !== q[1]; }) });
 const arc = (cx, cy, rx, ry, a0, a1, n) => {
     const out = [];
@@ -317,7 +353,10 @@ const SHAPES = {
     // and filled from their neighbours, kept off the 0 (x 1739 at most beside it). The lower left 2-12 px further
     // out from y 500 down (Dec 17, Aref's photo: BMW's gray face showed past the art there, a second edge; measured
     // against the widget's own cover and title in the photo; that edge is a soft fade on the bare-gauge photo)
-    bmw: poly([[0.009, 0.000], [0.025, 0.000], [0.041, 0.000], [0.057, 0.000], [0.073, 0.000], [0.089, 0.000], [0.105, 0.000], [0.121, 0.000], [0.137, 0.000], [0.153, 0.000], [0.168, 0.002], [0.183, 0.006], [0.199, 0.009], [0.216, 0.013], [0.234, 0.016], [0.251, 0.020], [0.269, 0.023], [0.287, 0.026], [0.304, 0.030], [0.322, 0.034], [0.337, 0.036], [0.353, 0.039], [0.369, 0.042], [0.385, 0.044], [0.400, 0.046], [0.416, 0.048], [0.433, 0.050], [0.449, 0.053], [0.465, 0.057], [0.481, 0.062], [0.496, 0.066], [0.512, 0.071], [0.527, 0.076], [0.543, 0.080], [0.560, 0.085], [0.576, 0.090], [0.590, 0.100], [0.604, 0.111], [0.618, 0.120], [0.632, 0.129], [0.646, 0.139], [0.659, 0.149], [0.672, 0.160], [0.684, 0.171], [0.698, 0.182], [0.713, 0.192], [0.728, 0.201], [0.744, 0.210], [0.760, 0.220], [0.769, 0.236], [0.778, 0.252], [0.789, 0.265], [0.802, 0.278], [0.816, 0.290], [0.830, 0.302], [0.843, 0.313], [0.855, 0.326], [0.863, 0.340], [0.871, 0.354], [0.880, 0.372], [0.889, 0.391], [0.888, 0.410], [0.888, 0.430], [0.887, 0.446], [0.887, 0.462], [0.885, 0.480], [0.885, 0.496], [0.889, 0.513], [0.892, 0.531], [0.895, 0.547], [0.900, 0.567], [0.904, 0.587], [0.896, 0.606], [0.887, 0.625], [0.880, 0.640], [0.873, 0.657], [0.865, 0.673], [0.856, 0.690], [0.847, 0.706], [0.839, 0.722], [0.830, 0.737], [0.820, 0.754], [0.811, 0.770], [0.800, 0.785], [0.790, 0.799], [0.780, 0.812], [0.770, 0.826], [0.761, 0.839], [0.751, 0.852], [0.741, 0.865], [0.730, 0.877], [0.719, 0.890], [0.709, 0.902], [0.698, 0.914], [0.687, 0.927], [0.674, 0.944], [0.663, 0.958], [0.637, 0.974], [0.270, 0.943], [0.288, 0.920], [0.302, 0.882], [0.330, 0.843], [0.355, 0.766], [0.375, 0.727], [0.395, 0.688], [0.416, 0.649], [0.427, 0.610], [0.438, 0.571], [0.449, 0.532], [0.454, 0.490], [0.452, 0.454], [0.435, 0.414], [0.418, 0.375], [0.391, 0.335], [0.364, 0.295], [0.337, 0.255], [0.310, 0.216], [0.283, 0.176], [0.256, 0.136], [0.230, 0.096], [0.209, 0.066], [0.182, 0.051], [0.119, 0.043], [0.086, 0.038], [0.036, 0.036], [0.008, 0.026]]),   // down to the gauge's rim, the lower left filled (Nov 19 photo)   // down to the gauge's rim, the lower left filled (Nov 19 photo)
+    // Dec 30 (Aref: edges visible, the left not straight, top and bottom not alike): that trace had a dent by the 0 and stopped
+    // short of the ring. Now a smooth curve through the ring's own line, measured on his photo of the bare gauge (Dec 20, set
+    // straight with the cluster's numbers and ring ends, within 3 px), and beside the map the face's own two straight lines (a mirrored lower one stuck out past the face: two edges)
+    bmw: poly(faceOutline()),
     full: { circle: 0.5 },                                       // the whole gauge face
     circle: { circle: 0.4 },
     half: poly(arc(0.42, 0.5, 0.5, 0.48, -Math.PI / 2, Math.PI / 2, 40)),   // a D: flat left, round right like the gauge
@@ -354,7 +393,7 @@ function dist0(s, u, v) {
  * look: { top, bottom, left, right: each side's fade width in box units, opacity 0..1 }: a side over a gauge can
  * fade out instead of moving the whole backdrop.
  */
-const DEF_LOOK = { top: 0.05, bottom: 0.25, left: 0.05, right: 0.05, opacity: 1, blur: 0, crop: 1, wax: 0, zoom: 'full', zoomAmt: '1.3', edges: 'custom' };
+const DEF_LOOK = { top: 0.05, bottom: 0.25, left: 0.05, right: 0.05, opacity: 1, blur: 0, crop: 1, wax: 0, zoom: 'full', zoomAmt: '1.3', edges: 'custom', nums: true };
 /**
  * The shape's alpha (0..255 per backdrop pixel), made once per shape and look, not per song. Each side has its
  * own edge: look.top / bottom / left / right are fade widths in box units (0.015 sharp .. 0.45 a long gradient).
@@ -374,10 +413,14 @@ function edgesOf(s) {
     return (s.edges = E);
 }
 // squared weights: smooth where an edge turns from one side to the next (no crease in a round fade)
-const widthFor = (nx, ny, L) => {
+const widthFor = (nx, ny, L, beside) => {
     if (L.ring !== undefined) { const t = Math.max(0, Math.min(1, (nx + 0.35) / 0.3)); return L.inner + (L.ring - L.inner) * t * t * (3 - 2 * t); }   // (bmwMasks: the side beside the map faces left)
     const r = Math.max(nx, 0), l = Math.max(-nx, 0), b = Math.max(ny, 0), t = Math.max(-ny, 0);
-    return (r * r * L.right + l * l * L.left + b * b * L.bottom + t * t * L.top) / Math.max(1e-6, r * r + l * l + b * b + t * t);
+    const w = (r * r * L.right + l * l * L.left + b * b * L.bottom + t * t * L.top) / Math.max(1e-6, r * r + l * l + b * b + t * t);
+    // (Dec 30) the bmw shape's two slanted lines beside the map are its left side: all left's width, however they lean,
+    // so both are as crisp as the left setting says (mixed in, a slant took the top's or bottom's fade: soft)
+    if (beside) { const q = Math.max(0, Math.min(1, (nx + 0.65) / 0.3)); return L.left + (w - L.left) * q * q * (3 - 2 * q); }
+    return w;
 };
 /**
  * Settings > Music backdrop zoom (Dec 17, Aref: the background cover looked zoomed in; show more of it, with no empty
@@ -445,7 +488,13 @@ const maskCache = new Map();
  * The shape's alpha over a layer of W x H showing geo's part of the box (the shape's own edges as set; a feathered
  * square's edges too). Worked out at up to 300 a side, scaled up smoothly; a few kept (sharp, fill, coat).
  */
+// Music backdrop edges > Like BMW's (Dec 30, Aref: exactly like BMW): the cover right up to the ring's line, a hair soft, BMW's numbers
+// drawn on it (waxCoat, digits.js). look.nums 'off' (engine off: BMW shows no numbers, only OFF at the bottom): clear of that; false (a drive
+// mode whose gauge isn't known): soft all round, no numbers of ours
+const BMW_EDGES = { top: 0.022, right: 0.022, bottom: 0.022, left: 0.015 }, OFF_EDGES = Object.assign({}, BMW_EDGES, { bottom: 0.2 }), SOFT_EDGES = { top: 0.12, right: 0.2, bottom: 0.14, left: 0.015 };
 function backdropMask(shape, L, geo, W, H, js) {
+    const face = L.edges === 'bmw' && (SHAPES[shape] || SHAPES.bmw) === SHAPES.bmw;
+    if (face) L = Object.assign({}, L, L.nums === false ? SOFT_EDGES : L.nums === 'off' ? OFF_EDGES : BMW_EDGES);
     geo = geo || geoFor(shape, L); W = W || BW; H = H || BH;
     const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0, zoom: 0, zoomAmt: 0 })) + JSON.stringify(geo) + W + 'x' + H + (js ? 'js' : '');
     if (maskCache.has(key)) return maskCache.get(key);
@@ -455,7 +504,7 @@ function backdropMask(shape, L, geo, W, H, js) {
         const s1 = SHAPES[shape] || SHAPES.bmw;
         if (!js && PX && PX.ready() && s1.poly) {
             const sf = s1 === SHAPES.bmw ? { x: 0, y: 0, s: 1 } : SAFE, E1 = edgesOf(s1), F = new Float32Array(E1.length * 6);
-            E1.forEach((e, i) => F.set([e.ax, e.ay, e.ex, e.ey, 1 / (e.ex * e.ex + e.ey * e.ey), Math.pow(sf.s / widthFor(e.nx, e.ny, L), 2)], i * 6));
+            E1.forEach((e, i) => F.set([e.ax, e.ay, e.ex, e.ey, 1 / (e.ex * e.ex + e.ey * e.ey), Math.pow(sf.s / widthFor(e.nx, e.ny, L, s1 === SHAPES.bmw), 2)], i * 6));
             const A = PX.mask(F, { W: W, H: H, mw: MW, mh: MH, geo: geo, safe: sf, opacity: L.opacity });
             if (A) return keep(A);
         }
@@ -479,7 +528,7 @@ function backdropMask(shape, L, geo, W, H, js) {
                 for (let i = 0; i < E.length; i++) {
                     const e = E[i], t = Math.max(0, Math.min(1, ((u - e.ax) * e.ex + (v - e.ay) * e.ey) / (e.ex * e.ex + e.ey * e.ey)));
                     const de = Math.hypot(u - e.ax - e.ex * t, v - e.ay - e.ey * t) * k;
-                    const q = de / widthFor(e.nx, e.ny, L);
+                    const q = de / widthFor(e.nx, e.ny, L, s0 === SHAPES.bmw);
                     if (q < a) a = q;
                 }
             }
@@ -536,19 +585,28 @@ function blurCover(px, n, r) {
  * so the cover reads as under a glossy coat. look.wax: its strength (0 none, 1 BMW-like). Made once per shape and look.
  */
 let waxKey = null, waxPx = null;
+// (his own edges too: however soft, a number is never dimmed)
+const hasNums = (shape, L) => shape === 'bmw' && L.nums === true;
 function waxCoat(shape, look) {
     const L = Object.assign({}, DEF_LOOK, look), key = shape + JSON.stringify(L);
     if (key === waxKey) return waxPx;
-    const A = backdropMask(shape, Object.assign({}, L, { opacity: 1 }), FULL_GEO, BW, BH), out = Buffer.alloc(BW * BH * 4), w = L.wax || 0;
-    for (let y = 0; y < BH; y++) {
-        const v = (y + 0.5) / BH;
+    const A = backdropMask(shape, Object.assign({}, L, { opacity: 1 }), FULL_GEO, CW, CH), out = Buffer.alloc(CW * CH * 4), w = L.wax || 0;
+    // Like BMW's: its numbers on the cover, where the cover hides them (full where it's a quarter there: the car's own take over without a seam)
+    const N = hasNums(shape, L) ? DIGITS.over(CW, CH, Math.round(BOX0.x), Math.round(BOX0.y), BG.w, BG.h) : null;
+    for (let y = 0; y < CH; y++) {
+        const v = (y + 0.5) / CH;
         // white over the top two thirds (a band brightest near the top), black over the bottom
         const sheen = 0.13 * (1 - v) + 0.07 * Math.exp(-Math.pow((v - 0.22) / 0.09, 2)), shade = 0.16 * Math.max(0, (v - 0.55) / 0.45);
         const white = sheen >= shade, a0 = white ? sheen - shade * 0.5 : shade - sheen * 0.5;
-        for (let x = 0; x < BW; x++) {
-            const i = y * BW + x, o = i * 4, a = Math.min(255, Math.round(255 * w * Math.max(0, a0) * A[i] / 240));
-            const c = white ? 246 : 0;
-            out[o] = c; out[o + 1] = c; out[o + 2] = white ? 250 : 0; out[o + 3] = a;
+        for (let x = 0; x < CW; x++) {
+            const i = y * CW + x, o = i * 4, m = Math.min(1, A[i] / 240);
+            if (!m) continue;
+            let a = Math.min(1, w * Math.max(0, a0) * m), c = white ? 246 : 0;
+            if (N && (N.num[i] || N.edge[i])) {
+                const e = 0.5 * N.edge[i] * m, n = N.num[i] * Math.min(1, 4 * m), a1 = e + a * (1 - e), c1 = a1 ? c * a * (1 - e) / a1 : 0, a2 = n + a1 * (1 - n);
+                c = a2 ? (238 * n + c1 * a1 * (1 - n)) / a2 : 0; a = a2;
+            }
+            out[o] = c; out[o + 1] = c; out[o + 2] = Math.min(255, c ? c + 3 : 0); out[o + 3] = Math.round(255 * a);
         }
     }
     waxKey = key; waxPx = out;
@@ -674,6 +732,8 @@ function soften(px, n, crop, r) {
 const FX_HEAD = 'precision mediump float;varying vec2 v_uv;uniform sampler2D u_art;uniform sampler2D u_mask;uniform float u_a;void main(){';
 const FX_OVER = FX_HEAD + 'gl_FragColor=vec4(texture2D(u_art,v_uv).rgb,texture2D(u_mask,v_uv).r*u_a);}';
 const FX_LIGHT = FX_HEAD + 'gl_FragColor=vec4(texture2D(u_art,v_uv).rgb*(texture2D(u_mask,v_uv).r*u_a),0.0);}';
+
+const FX_BLEND = false;
 
 class Slot {
     /** cr: the cluster renderer client (or null); fonts: { bold, med } atlas names; note(line): the app's log. */
@@ -810,7 +870,9 @@ class Slot {
     }
 
     /** Like BMW's edges (bmwMasks): the BMW shape, on a cluster tool that can blend. */
-    _fxOn() { return this.look.edges === 'bmw' && this.shape === 'bmw' && !!(this.cr && this.cr.effect && this.cr.renderState); }
+    // (Dec 30: off. On the car BMW's gauge is no picture ours can blend with: the 'max' layer never showed, and the art ended ~20 px short of the ring)
+    _fxOn() { return FX_BLEND && this._bmwOn() && !!(this.cr && this.cr.effect && this.cr.renderState); }
+    _bmwOn() { return this.look.edges === 'bmw' && this.shape === 'bmw'; }
     _fxLayers() {
         const b = this.boxRect(), key = [b.x, b.y, b.w, b.h].join();
         if (!this.fx) {
@@ -935,7 +997,7 @@ class Slot {
             this.bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH,
                 sampling: 'bilinear', fps: 10, visible: false });
             // the finish's coat over it (Settings > Music backdrop finish): shown and faded with it
-            this.wax = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: x.x, y: x.y, w: x.w, h: x.h, iw: BW, ih: BH,
+            this.wax = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: x.x, y: x.y, w: x.w, h: x.h, iw: CW, ih: CH,
                 sampling: 'bilinear', fps: 1, visible: false });
             this.waxSent = null;
             const k = this.barRect();
@@ -1023,7 +1085,7 @@ class Slot {
         try {
             const show = !!(want && c);
             if (show) {
-                if (c.music) { c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.bmw = this._fxOn(); c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
+                if (c.music) { c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.bmw = this._bmwOn(); c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
                 const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' || k === 'pos' ? undefined : v));
                 const now = Date.now();
                 if (key !== this.key && now - this.at >= MIN_MS) {
@@ -1036,7 +1098,7 @@ class Slot {
             const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
             if (this.bar && bm) {
                 const bk = Math.floor(bm.pos / 1000) + '/' + bm.dur + '/' + JSON.stringify(this.music);
-                if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends, light: this._fxOn() }), full); }
+                if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends, light: this._bmwOn() }), full); }
             }
             if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
             this._song(show && c.music ? c.music : null);
@@ -1067,7 +1129,7 @@ class Slot {
         this.cr.set(this.bg, o);
         if (this.fill) { if (geoFor(this.shape, this.look).fill) this.cr.set(this.fill, o); else this.cr.set(this.fill, { visible: false }); }
         if (!this.wax) return;
-        const on = (this.look.wax || 0) > 0 && this.shape !== 'off';
+        const on = this.shape !== 'off' && ((this.look.wax || 0) > 0 || hasNums(this.shape, this.look));
         if (on) {
             const k = this.shape + JSON.stringify(this.look);
             if (this.waxSent !== k) { this.cr.pixels(this.wax, null, waxCoat(this.shape, this.look)); this.waxSent = k; }
@@ -1086,4 +1148,4 @@ class Slot {
     }
 }
 
-module.exports = { Slot, bmwMasks, bmwArt, NUMBERS, coverPicture, maskJs: (a, b, c, d, e) => backdropMask(a, b, c, d, e, true), SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, geoFor, backdropMask, FULL_GEO, FW, FH, BG, gearText };
+module.exports = { Slot, faceOutline, bmwMasks, bmwArt, NUMBERS, coverPicture, maskJs: (a, b, c, d, e) => backdropMask(a, b, c, d, e, true), SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, geoFor, backdropMask, FULL_GEO, FW, FH, BG, gearText };

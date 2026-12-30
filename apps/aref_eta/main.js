@@ -214,7 +214,7 @@ mgu.run({
             const textOf = (v) => { const e = v && v.elements; return Array.isArray(e) && e.length ? e.map((x) => x && x.text).filter(Boolean).join(' ') || null : null; };
             const road = () => navStreet || textOf(val('carplay.currentRoad'));
             // the second slot: oil / gear / g / clock / music where BMW's widgets are, while the strip holds the panel
-            const car = new Car(ctx, ['temps', 'gear', 'accel', 'program', 'drivemode'], { demo: false });
+            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode'], { demo: false });
             const NP_IFACES = [   // (as Car Lyrics': only the fields the song, its time and play / pause come in)
                 { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', instances: ['CarPlayManagerInst1'] },
                 { iface: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', instances: ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'], only: true,
@@ -240,6 +240,22 @@ mgu.run({
                 }
                 return (lastCover = covers[e.ver]);
             };
+            /**
+             * What BMW shows on the right gauge now, for the numbers drawn on the cover (slot.js look.nums): true its numbers (engine
+             * running, Comfort), 'off' none (engine off in Park), false another gauge (a drive mode not traced). Kept as it was while
+             * another app has the cluster, so nothing is made again on the way back from Sport.
+             */
+            let gaugeNow = false, ran = false;
+            const gauge = () => {
+                const d = car.data(), rpm = d.rpm;
+                if (strip.foreign()) return gaugeNow;
+                if (rpm > 300) ran = true;                                           // (0 at a light, start-stop: the numbers stay)
+                else if (typeof rpm === 'number' && rpm < 50 && (!d.stage || d.stage === 'P')) ran = false;
+                const was = gaugeNow;
+                gaugeNow = !ran && typeof rpm === 'number' ? 'off' : ran && /^COMFORT/.test(String(strip.mode || '')) ? true : false;
+                if (was !== gaugeNow) note2('music widget: gauge ' + (gaugeNow === true ? 'with its numbers' : gaugeNow === 'off' ? 'off' : 'not known') + ' (' + (strip.mode || '?') + ', ' + rpm + ' rpm, ' + (d.stage || '?') + ')');
+                return gaugeNow;
+            };
             const slotTick = guard('slot', () => {
                 if (!strip.slot) return;
                 const kind = slotKind();
@@ -253,7 +269,7 @@ mgu.run({
                     crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9,
                     wax: ({ off: 0, light: 0.6, bmw: 1, strong: 1.6 })[ctx.settings.get('music_wax') || 'off'] || 0,
                     // Settings > Music backdrop zoom (Dec 17): as it was, 3 % out, or a blurred fill with the cover zoomed out
-                    edges: ctx.settings.get('music_edges') || 'bmw',
+                    edges: ctx.settings.get('music_edges') || 'bmw', nums: gauge(),
                     zoom: ctx.settings.get('music_zoom') || 'full', zoomAmt: ctx.settings.get('music_zoom_blur') || '1.3' });   // (Dec 15: BMW's glossy coat)   // the art's top-left 90 %: the explicit badge's corner off
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES);
@@ -291,6 +307,12 @@ mgu.run({
                     if (c.music.title !== skip.title) { skip.title = c.music.title; skip.covered = false; log.info('skip: title on the cluster ' + (Date.now() - skip.at) + ' ms after the change'); }
                 }   // off while another app draws on the cluster   // BMW's pop-ups and messages move only the ETA strip aside, not this (Nov 21)   // by itself, as BMW's own widget: not tied to the ETA or the map
             });
+            // once (Dec 30, Aref: exactly like BMW's): the cover fills the gauge's face up to the ring, no blurred fill. Changed in Settings after, it stays
+            if (!strip.cfg.bmwFace) {
+                strip.cfg.bmwFace = true; strip.save();
+                [['music_shape', 'bmw'], ['music_edges', 'bmw'], ['music_zoom', 'full']].forEach((x) => { if (ctx.settings.get(x[0]) !== x[1]) ctx.settings.set(x[0], x[1]); });
+                note2('music backdrop: as BMW\'s own, the whole face');
+            }
             setInterval(slotTick, 500);
             // (and when the cover comes in: artwork's ready callback, below)
             ui.onClick('BTN_TARGET', guard('target', () => {
@@ -364,9 +386,15 @@ mgu.run({
             const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
                 save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
             const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });
-            strip.onThemeSwitch = (coming) => { if (ctx.settings.get('mode_fade') === false) return; curtain.coming = coming; curtain.there = false;
-                // coming: until the theme's layers show; leaving: until the map is back, a short while when none is
-                curtain.draw(coming ? () => curtain.there : () => strip.mapReal === 'shown', coming ? 0 : 450); strip.fastUntil = Date.now() + 4000; };
+            // Going only (Dec 30, Aref: Sport is fine, back to Comfort got laggy, it was smoother before): on the way back the dark
+            // held everything 0.3-0.45 s and then took 0.34 s to clear, over a map, cover and names that were there already
+            strip.onThemeSwitch = (coming) => {
+                strip.fastUntil = Date.now() + 4000;
+                if (!coming) { curtain.there = true; curtain.lift(); return; }     // (still dark from a quick flip: clears now)
+                if (ctx.settings.get('mode_fade') === false) return;
+                curtain.there = false;
+                curtain.draw(() => curtain.there, 0);
+            };
             strip.onForeignShown = () => { curtain.there = true; };
             setInterval(guard('full map', () => { full.tick();
                 // the map gone while it was on the panel: the ETA learns it now, not while the slot was only lent
@@ -380,6 +408,15 @@ mgu.run({
             watchButton('de.bmw.body.Light', 'IndicatorSteeringColumn', (v) => buttons.onStalk(v));
             watchButton('de.bmw.infotainment.KombiIF', 'statusKombiSelection', (v) => buttons.onPage(v));
             watchButton('de.bmw.infotainment.controlelements.SteeringWheelPushButton', 'statusRotaryPress', (v) => buttons.onWheel(v));
+            // heated steering (Dec 30): the car's own signal comes ~0.1-0.3 s before the status read sees the pop-up; the strip steps aside on it
+            // (strip.earlyPopup: back by itself when no pop-up follows). Only `heating` changing counts; the first value is the state at start.
+            let swHeat = null;
+            watchButton('de.bmw.body.steeringwheelcomfort.SteeringWheelClimate', 'heatingState', (v) => {
+                const h = v && typeof v === 'object' ? !!v.heating : null;
+                if (h === null) return;
+                const was = swHeat; swHeat = h;
+                if (was !== null && was !== h) strip.earlyPopup();
+            });
             ctx.settings.onChange(guard('full map switch', () => { const on = ctx.settings.get('full_map_on') === true; if (on !== full.want && !full.set(on) && on) ctx.settings.set('full_map_on', false); }));
             const placed = () => say('Moved. Showing a preview on the cluster for 30 seconds.');
             // the button says what it will do, so an accidental press is easy to see and undo

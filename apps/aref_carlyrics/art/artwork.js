@@ -53,6 +53,8 @@ const STALE_SAME_MS = 6000;     // the last song's picture byte for byte: waited
 const CAR_POLL_MS = 50;         // (Dec 21: 100) how often the car's folder is looked at for this song's picture while it writes it
 const CAR_TRIES = 48;           // ... this many times (~2.4 s, as before)
 const CAR_FIRST_TRIES = 8;      // ~0.4 s (24 till Dec 22): how long the car's own picture is waited for before a kept cover not known to be this album's
+const LATE_MS = 4000;           // (Dec 30) a car picture written this long after its song began may be the next song's (its title not here yet) ...
+const LATE_WAIT_MS = 2500;      // ... so it isn't kept or shared until this long later, and only if the song is still the current one
 const SAME_LOOK = 9;            // two covers' 8 x 8 colours this close on average (of 255): the same picture (sameLook)
 // decoded covers: <hash>.<px>.rgba.z (zlib of the opts.px square RGBA), ours or the homelab's (made from its pack)
 
@@ -310,22 +312,12 @@ class Artwork {
         this.cache = new Map();      // key -> entry
         this.busy = new Set();
         this._trim();                // frees the quota an older version filled
-        // once (Dec 21): our covers kept as 'the car's own' before the same-bytes check (again Dec 22: and before files had owners) may hold the song before's picture,
-        // and Car Lyrics trusts that mark on every play; the marks go, so each is checked against the car once more
-        if (this.opts.dir && this.opts.trustReady) {
-            const fs = require('fs'), path = require('path'), flag = path.join(this.opts.dir, '.car-marks-v3');
-            if (!fs.existsSync(flag)) {
-                let n = 0;
-                this._ownList().forEach((x) => { n++; fs.unlink(path.join(this.opts.dir, x.n + '.car'), () => {}); });
-                fs.writeFile(flag, '', () => {});
-                if (n) this.log.info('artwork: our ' + n + ' kept covers checked against the car again (marks reset once)');
-            }
-        }
         this.want = { k: null, since: 0 };
         this.owner = new Map();
         this._dropOwnRaw();
         this.ver = 0;                // bumped whenever a cover becomes ready (the screen uploads it once)
         if (this.opts.dir) { try { require('fs').mkdirSync(this.opts.dir); } catch (e) { /* there */ } }
+        this._dropCarMarked();
         // (Dec 15) an app with quickOnly kept block-average (1/8 size) pixels as covers until now: those go, once
         if (this.opts.dir && this.opts.quickOnly) {
             const fs = require('fs'), path = require('path'), mark = path.join(this.opts.dir, '.kept-v2');
@@ -347,8 +339,18 @@ class Artwork {
         // offline, iTunes failed: once the car names its own cover file, try again at once
         const again = e && (e.state === 'error' || e.state === 'missing') && track.cover && e.cover0 !== track.cover;
         // (the car's name for this song's picture, as soon as it comes: _fromCar, already watching the folder, goes by it)
-        if (this.want.k === k && track.cover) this.want.cover = track.cover;
-        if (this.want.k === k || !this.want.k) this.askedAt = now;
+        // (Dec 30: want follows every get(), cached songs too. It was only set below, past the early return for a cached song,
+        // so after skipping back to one it still named the other song, and the next song's 'began' (from askedAt) was far
+        // too early: older files of the car passed as this song's. get() is only asked for the song playing now; next and
+        // previous go by prefetch(), which never looks at the car's folder)
+        if (!this.want.k) this.askedAt = now;
+        if (this.want.k !== k) {
+            // (the song began somewhere between the last time the one before was asked for and now)
+            this.want = { began: Math.max(this.askedAt || 0, now - 10000), k: k, cover: track.cover || null, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
+            this._lateSettle();         // a late car picture waiting for its song to stay: it didn't
+        }
+        this.askedAt = now;
+        if (track.cover) this.want.cover = track.cover;
         // whose picture each of the car's files is: the song its metadata named it for, last
         if (track.cover) { this.owner.delete(track.cover); this.owner.set(track.cover, { k: k, album: norm(track.album || ''), artist: norm(String(track.artist || '').split(/,|&/)[0]) }); if (this.owner.size > 40) this.owner.delete(this.owner.keys().next().value); }
         // the car rewrote its file after we read it (we caught the last song's picture): read it again
@@ -365,6 +367,9 @@ class Artwork {
         // iTunes' for this exact album, which is what CarPlay shows: decoding the car's file again was the stall on
         // every skip to a prepared song)
         const trusted = this.opts.trustReady && e && (e.fromCar || e.albumMatch);
+        // (Dec 30) Car Lyrics finds a kept cover in ~0.3 s, the widget only by title and artist, so it waited ~8 polls for the car:
+        // the trusted kept cover is put in the shared folder as the car-grade copy, once (also for a song prefetched, now current)
+        if (trusted && e.state === 'ready' && e.src === 'disk' && !e.sharedTried) { e.sharedTried = true; this._shareKept(track, this._file(k)); }
         if (e && e.state === 'ready' && e.src !== 'car' && e.carTried !== (track.cover || 'folder') && !this.busy.has(k + '#car') && !trusted) {
             e.carTried = track.cover || 'folder';
             this._carInto(k, track);
@@ -376,8 +381,6 @@ class Artwork {
             this._carInto(k, track);
         }
         if (e && !again && !(e.state === 'error' && now - e.at > RETRY_MS) && !(e.state === 'missing' && now - e.at > MISSING_MS)) return e;
-        // (the song began somewhere between the last time the one before was asked for and now)
-        if (this.want.k !== k) this.want = { began: Math.max(this.askedAt || 0, now - 10000), k: k, cover: track.cover || null, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
         // one lookup at a time, for the song that has stayed current: fast skips start nothing
         const settled = now - this.want.since >= SETTLE_MS || !!track.cover || (this.opts.dir && this._file(k) && require('fs').existsSync(this._file(k)));
         // the song that stays current may start beside one older lookup still on its way (at most two)
@@ -428,7 +431,8 @@ class Artwork {
         const f = this._file(k), done = () => this.busy.delete(k + '#car');
         this.busy.add(k + '#car');
         this._fromCar(track, f).then((v) => {
-            if (!v || v.skipped) return;
+            if (!v) return;
+            if (v.skipped) { const e0 = this.cache.get(k); if (e0) e0.carTried = null; return; }     // (the song went on: the car is looked at again when it's back)
             const e = this.cache.get(k);
             if (e && e.state === 'ready' && e.src !== 'car' && sameLook(e.look, v.look)) {
                 e.fromCar = true;
@@ -445,6 +449,7 @@ class Artwork {
         if (v.state === 'ready') v.ver = ++this.ver;
         if (v.artist === undefined) { const q = k.split('|'); v.artist = norm(String(q[1] || '')); v.album = q[2] || ''; }
         const was = this.cache.get(k);
+        if (v.late && was && was.state === 'ready') v.prev = was.late ? was.prev : was;    // (a late car picture undone: _lateSettle)
         if (was && was.checkedAt) v.checkedAt = was.checkedAt;      // (get(): the car's file looked at once a second, not at every new cover)
         this.cache.delete(k);
         this.cache.set(k, v);
@@ -454,7 +459,7 @@ class Artwork {
     /** The shared copy of track's picture: <hash>.car.jpg (the car's own) or <hash>.jpg (iTunes); null without opts.shared. */
     _sharedFile(track, car) {
         if (!this.opts.shared || !track || !track.title) return null;
-        const h = require('crypto').createHash('sha1').update('s1|' + norm(track.title) + '|' + norm(String(track.artist || '').split(/,|&/)[0])).digest('hex').slice(0, 16);
+        const h = require('crypto').createHash('sha1').update('s2|' + norm(track.title) + '|' + norm(String(track.artist || '').split(/,|&/)[0])).digest('hex').slice(0, 16);
         return require('path').join(this.opts.shared, h + (car ? '.car.jpg' : '.jpg'));
     }
     _sharedCar(track) { const f = this._sharedFile(track, true); try { return f && require('fs').statSync(f).size > 100 ? f : null; } catch (e) { return null; } }
@@ -479,6 +484,12 @@ class Artwork {
         const fs = require('fs'), tmp = out + '.' + process.pid + '.tmp';
         fs.copyFile(file, tmp, (e) => { if (e) return; fs.chmod(tmp, 0o644, () => fs.rename(tmp, out, () => this._shareTrim(out))); });
     }
+    /** Our kept cover (file f) as the shared car-grade copy, when there's none yet (async: stat, then copy). */
+    _shareKept(track, f) {
+        const out = this._sharedFile(track, true);
+        if (!out || !f) return;
+        require('fs').stat(out, (e, st) => { if (e || st.size <= 100) this._shareCopy(track, f); });
+    }
     _shareOut(track, buf, car) {
         const out = this._sharedFile(track, car);
         if (!out || !buf || !this._shareDir()) return;
@@ -500,13 +511,22 @@ class Artwork {
         // kept: this song's on this album first, then the homelab's by title and artist alone (Dec 22: the other way round
         // till now, so a cover known to be this album's was passed over for one that wasn't)
         const fAlt = this._file(norm(track.title) + '|' + norm(track.artist) + '|');
+        // (Dec 30) the other app already shared this song's car picture and ours isn't known to be right (no mark): that one, at once,
+        // before a kept cover is decoded for nothing (ETA Bar's widget: 1.1 s+, waiting ~8 polls for the car)
+        let carTried = false;
+        if (!ahead && f && this._sharedCar(track) && !fs.existsSync(f + '.car') && !fs.existsSync(f + '.album')) {
+            const car = await this._fromCar(track, f, CAR_FIRST_TRIES);
+            if (car && car.skipped) return null;
+            if (car) return car;
+            carTried = true;
+        }
         for (const g of f === fAlt ? [f] : [f, fAlt]) {
             const v = g && await this._kept(g);
             if (!v) continue;
             v.src = 'disk'; v.fromCar = g === f && fs.existsSync(f + '.car'); v.albumMatch = g === f && fs.existsSync(f + '.album');
             // not known to be this album's picture (Dec 21: it showed, then the car's replaced it, or it stayed on another
             // album's): the car gets a moment first, so the cover changes once, to the right one
-            if (!v.fromCar && !v.albumMatch && !ahead) {
+            if (!v.fromCar && !v.albumMatch && !ahead && !carTried) {
                 const car = await this._fromCar(track, f, CAR_FIRST_TRIES);
                 if (car && car.skipped) return null;
                 if (car) return car;
@@ -595,9 +615,13 @@ class Artwork {
         // the newest picture its media service wrote in its folder since this song started (below), so covers come
         // from the car offline too, as BMW's own widget shows them
         const named = !!(track.cover && /^\/tmp\/mediaramdisk/.test(track.cover) && /\.(jpe?g)$/i.test(track.cover));
-        if (!named && !fs.existsSync(CAR_DIR) && !this._sharedCar(track)) return null;
+        const carDir = this.opts.carDir || CAR_DIR;     // (opts.carDir: the tests' fake car folder)
+        if (!named && !fs.existsSync(carDir) && !this._sharedCar(track)) return null;
         const asked = Artwork.key(track);
-        track = named ? track : Object.assign({}, track, { cover: CAR_DIR + '__current__.jpg' });
+        // (Dec 30, car log 02:21: "Since U Been Gone" skipped to "Raindance", this loop went on for the old song, took the file the
+        // car had just written for Raindance, and kept and shared it as the old song's cover. Once the song isn't the current one, the loop stops)
+        const current = () => this.want.k === asked, gone = { skipped: true };
+        track = named ? track : Object.assign({}, track, { cover: carDir + '__current__.jpg' });
         // the car reuses a few file names (cover_..._3.jpg): right after a skip the name can still hold the last song's
         // picture. A file older than this song (its first request, less 1.5 s) isn't this song's: wait for the new one.
         // (Dec 7: within those 1.5 s a fast skip took the last song's file: refused below when that song had it)
@@ -611,6 +635,7 @@ class Artwork {
         const mine = (x) => !others(x.f) && (this.owner.has(x.f) ? fresh(x.t) : x.t >= Math.min(wanted.since, wanted.began || Infinity) - EARLY_MS);
         // checked every CAR_POLL_MS, 50 ms (was 300, then 100 till Dec 21: the cover showed up to that long after the car wrote it), still ~2.4 s in all
         for (let i = 0; i <= lastTry; i++) {
+            if (!current()) return gone;
             try {
                 // the car named it meanwhile (the name comes up to a second after the title)
                 if (!named && this.want && this.want.k === asked && /^\/tmp\/mediaramdisk/.test(this.want.cover || '')) track.cover = this.want.cover;
@@ -658,6 +683,7 @@ class Artwork {
                 // The same bytes as the last song's picture, on another album: not this song's. Waited on for STALE_SAME_MS
                 // (the car writes the new one); after that it's taken (one song under two names, Dec 20), but never kept or shared
                 const buf0 = viaShared ? null : await new Promise((ok) => fs.readFile(file, (e, b) => ok(e ? null : b)));
+                if (!current()) return gone;       // (skipped while the file was read)
                 const hash = buf0 ? require('crypto').createHash('md5').update(buf0).digest('hex') : null;
                 const albumNow = norm(track.album || ''), artistNow = norm(String(track.artist || '').split(/,|&/)[0]);
                 let provisional = false;
@@ -673,18 +699,33 @@ class Artwork {
                 }
                 const buf = buf0 || await new Promise((ok, no) => fs.readFile(file, (e, b) => (e ? no(e) : ok(b))));
                 if (buf.length > 100) {
-                    const v = await this.fromJpegLater(buf), other = this._shownBy(v.look, k0, albumNow, artistNow);
+                    const v = await this.fromJpegLater(buf);
+                    if (!current()) return gone;   // (skipped while it was decoded: nothing below is this song's)
+                    const other = this._shownBy(v.look, k0, albumNow, artistNow);
                     if (other && (other.artist !== artistNow || Date.now() - wanted.since < STALE_SAME_MS)) {
                         if (i === 0 || i === lastTry) this.log.info('artwork: the car\'s file holds the picture of another song: not taken');
                         throw Object.assign(new Error('stale'), { code: 'STALE' });
                     }
                     if (other) provisional = true;
-                    if (hash) this._carHash = { k: k0, h: hash, album: albumNow, artist: artistNow };
-                    if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: albumNow, artist: artistNow, at: Date.now() }; if (!provisional) this._shareCopy(track, file); }
+                    // taken: noted as this song's, kept on disk marked as the car's, shared. (Dec 30) A picture written late in the song
+                    // (more than LATE_MS after it began) may be the next song's, its title not here yet: that waits LATE_WAIT_MS, and
+                    // only if this song is still current then; if not, the picture leaves the cache again (_lateSettle)
+                    const take = () => {
+                        if (hash) this._carHash = { k: k0, h: hash, album: albumNow, artist: artistNow };
+                        if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: albumNow, artist: artistNow, at: Date.now() }; if (!provisional) this._shareCopy(track, file); }
+                        if (f && !provisional) this._save(f, buf, true);
+                    };
+                    const late = !viaShared && !provisional && mt - (wanted.began || wanted.since) > LATE_MS;
+                    if (late) {
+                        // (the same song's picture written again while the first waits: the first is dropped, not kept: it may be the next song's too)
+                        if (this._late && this._late.k === asked) { clearTimeout(this._late.timer); this._late = null; }
+                        this._lateSettle();
+                        v.late = true;
+                        this._late = { k: asked, v: v, take: take, timer: setTimeout(() => this._lateSettle(), LATE_WAIT_MS) };
+                    } else take();
                     // the app may show it natively (Cluster Render's jpeg op): the file is this song's
                     if (this.opts.onCarFile) { try { this.opts.onCarFile(track, file); } catch (e) { /* ours below */ } }
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime(); v.album = albumNow; v.artist = artistNow;
-                    if (f && !provisional) this._save(f, buf, true);
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
                 }
@@ -692,6 +733,43 @@ class Artwork {
             await new Promise((ok) => setTimeout(ok, CAR_POLL_MS));
         }
         return null;
+    }
+
+    /** The late car picture waiting (see _fromCar): kept and shared if its song is still current, else taken out of the cache again. */
+    _lateSettle() {
+        const L = this._late;
+        if (!L) return;
+        this._late = null; clearTimeout(L.timer);
+        const v = L.v, was = v.prev;
+        v.prev = null;
+        if (this.want.k === L.k) { v.late = false; L.take(); return; }
+        // not this song's after all: out of the cache, the entry it replaced back (if any)
+        if (this.cache.get(L.k) === v) { this.cache.delete(L.k); if (was) this.cache.set(L.k, was); }
+        this.log.info('artwork: a late picture of the car was the next song\'s: taken back' + (was ? ', the ' + was.src + ' cover is back' : ''));
+    }
+
+    /**
+     * Once (Dec 30, v4; Dec 21 and 22 did the marks only, and only for Car Lyrics): our own covers kept as the car's own ('.car'
+     * mark) may hold another song's picture (a skip: the lookup of the old song took the new song's file), and both apps trust
+     * the mark on every play. Those covers and their marks go, in both apps. The list is our own files only (.own.json:
+     * the homelab's never are in it), and each is checked to be ours (the file's owner) before it goes.
+     */
+    _dropCarMarked() {
+        if (!this.opts.dir) return;
+        const fs = require('fs'), path = require('path'), flag = path.join(this.opts.dir, '.car-marks-v4');
+        if (fs.existsSync(flag)) return;
+        // (on the spot, once, a short list: in the background the first song could still read a wrong cover before it went)
+        const me = process.getuid ? process.getuid() : null, gone = [];
+        this._ownList().map((x) => x.n).forEach((n) => {
+            const f = path.join(this.opts.dir, n);
+            if (!fs.existsSync(f + '.car')) return;                        // no mark: stays
+            try { if (me !== null && fs.statSync(f).uid !== me) return; } catch (e) { /* only the marks are left */ }      // another owner's: never ours to remove
+            [f, f + '.car', f + '.album'].forEach((x) => { try { fs.unlinkSync(x); } catch (e) { /* not there */ } });
+            gone.push(n);
+        });
+        if (gone.length) { this._own = this._ownList().filter((x) => gone.indexOf(x.n) < 0); this._ownDirty = true; this._trimAt = 0; this._trim(); }
+        fs.writeFile(flag, '', () => {});
+        if (gone.length) this.log.info('artwork: ' + gone.length + ' of our kept covers marked as the car\'s removed (checked again from the car, once)');
     }
 
     _save(f, buf, fromCar, albumMatch) {
