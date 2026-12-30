@@ -484,6 +484,7 @@
   "mguAppStartType": "autostart",
   "share": [
     "aref_carlyrics/net/http.js",
+    "aref_carlyrics/car/sounddelay.js",
     "aref_carlyrics/art/artwork.js",
     "aref_carlyrics/art/px.js",
     "aref_carlyrics/art/px_wasm.js",
