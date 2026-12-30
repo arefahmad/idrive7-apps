@@ -30,7 +30,7 @@ def current(p):
     return Image.open(p).convert('RGBA')
 
 
-def inset(src, size=108, rim=3):
+def inset(src, size=110, rim=2):
     """Option A: the same tile, smaller, in a transparent margin, with a light rim."""
     S = 4
     t = src.resize((size * S, size * S), Image.LANCZOS)
@@ -42,7 +42,7 @@ def inset(src, size=108, rim=3):
     inner = a.filter(ImageFilter.MinFilter(rim * S * 2 + 1))
     ring = ImageChops.subtract(a, inner)                  # rim band at the tile edge
     white = Image.new('RGBA', (n, n), (255, 255, 255, 255))
-    white.putalpha(ring.point(lambda v: int(v * .85)))
+    white.putalpha(ring.point(lambda v: int(v * .55)))
     out.alpha_composite(white)
     return out.resize((N, N), Image.LANCZOS)
 
