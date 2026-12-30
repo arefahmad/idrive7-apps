@@ -1169,6 +1169,8 @@ class Slot {
         if (!H || H.T !== T || !this.disp) return;
         if (this.flip) { H.T = setTimeout(() => { try { this._holdOut(H.T); } catch (e) { /* next */ } }, 200); if (H.T.unref) H.T.unref(); return; }
         if (!this.shown || this.faded || !this.up) { H.T = setTimeout(() => { try { this._holdOut(H.T); } catch (e) { /* next */ } }, 300); if (H.T.unref) H.T.unref(); return; }
+        // (this song's cover is being written right now, normally ~70 ms: one turn, to it, not one to the tile and another right after)
+        if (this.wait && this.sent && this.sent.title === H.title && Date.now() - this.wait.at < 500) { H.T = setTimeout(() => { try { this._holdOut(H.T); } catch (e) { /* next */ } }, 100); if (H.T.unref) H.T.unref(); return; }
         this.note('slot: no cover for ' + FLIP_HOLD_MS + ' ms: the card turns to the plain tile');
         this._turn(2, H.title, false);
     }

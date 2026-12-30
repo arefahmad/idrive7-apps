@@ -64,7 +64,9 @@ const gap = (a, b) => { let d = 0; for (let i = 0; i < 192; i++) d += Math.abs(a
         // cluster
         const cl = s.snaps.map((q) => {
             let X; try { X = JSON.parse(fs.readFileSync(D + '/' + q.name + '.cluster/index.json', 'utf8')); } catch (e) { return [q.ms, null]; }
-            const c = X.layers.filter((l) => l.z === 25 && l.rect.w > 100 && l.visible && l.writes)[0]; if (!c || c.opacity < 0.03) {
+            // (Dec 30: two cover layers and the plain tile's take turns, a waiting one is flat: the one that is seen)
+            const wide = (l) => (l.turn && l.turn.sx !== undefined ? l.turn.sx : 1);
+            const c = X.layers.filter((l) => (l.z === 25 || l.z === 26 || l.z === 28) && l.rect.w > 100 && l.visible && l.writes && l.opacity >= 0.03 && wide(l) > 0.02).sort((p, q) => q.opacity * wide(q) - p.opacity * wide(p))[0]; if (!c) {
                 // (versions before 1.40: a cover drawn by the app was part of the names' picture)
                 const p = X.layers.filter((l) => l.z === 23 && l.width === 420 && l.visible && l.writes)[0]; if (!p) return [q.ms, 'dark', 0];
                 return [q.ms, who(box(fs.readFileSync(D + '/' + q.name + '.cluster/' + p.file), 420, 125, 91, 170)), p.opacity];
@@ -72,7 +74,8 @@ const gap = (a, b) => { let d = 0; for (let i = 0; i < 192; i++) d += Math.abs(a
             const px = fs.readFileSync(D + '/' + q.name + '.cluster/' + c.file); return [q.ms, who(box(px, c.width, 0, 0, c.width)), c.opacity];
         });
         const cr = cl.filter((x) => x[1] === s.song && x[2] > 0.95), crAny = cl.filter((x) => x[1] === s.song);
-        cl.forEach((x) => { if (typeof x[1] === 'number' && x[1] >= 0 && x[1] !== s.song && x[2] > 0.6 && x[0] > 260) bad.push('cluster, shot ' + i + ' at ' + x[0] + ' ms: "' + J.songs[x[1]].title + '" (opacity ' + x[2].toFixed(2) + ') instead of "' + s.title + '"'); });
+        // (the last song's cover, with its own title, stays till the new one is there, at most ~1 s and the turn)
+        cl.forEach((x) => { if (typeof x[1] === 'number' && x[1] >= 0 && x[1] !== s.song && x[2] > 0.6 && x[0] > (x[1] === prev ? 1800 : 260)) bad.push('cluster, shot ' + i + ' at ' + x[0] + ' ms: "' + J.songs[x[1]].title + '" (opacity ' + x[2].toFixed(2) + ') instead of "' + s.title + '"'); });
         rows.push({ kind: s.kind, title: s.title, packed: s.packed, cover: s.delays.cover || 350, centre: firstRight, cluster: crAny.length ? crAny[0][0] : null, clusterFull: cr.length ? cr[0][0] : null });
         console.log((s.kind + '                ').slice(0, 22) + (s.packed ? 'known ' : 'new   ') + 'cover file at +' + String((s.delays.title || 90) + (s.delays.cover || 240)).padStart(4) + ' ms | centre right at ' + String(firstRight).padStart(5) + ' | cluster right at ' + String(crAny.length ? crAny[0][0] : null).padStart(5) + ', full ' + String(cr.length ? cr[0][0] : null).padStart(5) + ' | "' + s.title + '"');
     }
