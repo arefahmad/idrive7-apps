@@ -84,18 +84,59 @@ function split(P, n) {
 }
 // the outline of BMW's map between the gauges (cluster px, from Aref's photo), and the one at the rings; both the same number of points
 const pics = () => require('./fullpics');      // (made when the map first opens, not when the file loads)
+/** CSS's cubic-bezier(x1, y1, x2, y2) as a function of the time 0-1 (Dec 30, the renderer's easing of the window). */
+function bezier(x1, y1, x2, y2) {
+    const f = (a, b, c, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t * c;
+    return (x) => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (f(x1, x2, 1, m) < x) lo = m; else hi = m; }
+        return f(y1, y2, 1, (lo + hi) / 2);
+    };
+}
+// opening: a short ease in, a long settle; closing: the same turned, a little quicker
+const EASE_OPEN = bezier(0.5, 0, 0.1, 1), EASE_CLOSE = bezier(0.6, 0, 0.2, 1);
+/** How far open the window is (0-1) t ms into opening from `from`, or closing to 0 from `from` (a move turned round takes its share of the time). */
+const openAt = (t, from, ms) => { const d = ms * (1 - from); return from + (1 - from) * EASE_OPEN(d > 0 ? t / d : 1); };
+const closeAt = (t, from, ms) => { const d = ms * from; return from * (1 - EASE_CLOSE(d > 0 ? t / d : 1)); };
+/** The time (ms into a full opening / closing) the window is open by o: the inverse of the above, by halving. */
+function timeAt(o, opening) {
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2, v = opening ? EASE_OPEN(m) : 1 - EASE_CLOSE(m); if (opening ? v < o : v > o) lo = m; else hi = m; }
+    return (lo + hi) / 2 * (opening ? OPEN_MS : CLOSE_MS);
+}
+/** Signed distance of (x, y) from a closed outline, inside positive (as the renderer works it). */
+function outlineDist(P, x, y) {
+    let best = Infinity, inside = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const a = P[j], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l)) : 0;
+        const ex = x - a[0] - t * dx, ey = y - a[1] - t * dy;
+        best = Math.min(best, ex * ex + ey * ey);
+        if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) * dx / dy) inside = !inside;
+    }
+    return inside ? Math.sqrt(best) : -Math.sqrt(best);
+}
+/** How far open the window is (0-1) when its edge reaches (x, y): the edge is where the two distances, mixed by it, are 0. */
+function reach(x, y) {
+    // (the numbers lie on the ring: the edge counts as on one when it is the soft edge's width and a little short of it)
+    const dc = outlineDist(geo().CLOSED, x, y), dop = outlineDist(geo().OPEN, x, y) + SOFT + 4;
+    if (dc >= 0) return 0;
+    return dc / (dc - dop);
+}
+const WIDGET_LEAD_MS = 100, FADE_MS = 150, LEAD_MS = 60, SPEED_IN_MS = 300;       // a number fades in over FADE_MS, LEAD_MS before the edge is on it; the speed in the last SPEED_IN_MS
 let shapes = null;
 const geo = () => {
     if (!shapes) {
         const open = ringOutline();
-        shapes = { OPEN: open, CLOSED: split(mir([[700, 186], [640, 186], [590, 190], [520, 285], [434, 388], [455, 470], [478, 540], [495, 594], [700, 598]]), open.length) };
+        shapes = { OPEN: open, CLOSED: split(mir([[700, 200], [640, 200], [596, 206], [520, 285], [434, 388], [455, 470], [478, 540], [495, 594], [700, 598]]), open.length) };
     }
     return shapes;
 };
 // the part of the 1088 x 480 map used (its lower 416 rows), closed 1:1 where BMW's slot has it (416, 120); open at 1.5 x, 1632 x 624
 // (x 144-1776, y 0-624: the outline and its edge inside, the car's arrow, at map y 256-440, lands at y 288-564: the middle of it)
 const SRC = { x: 0, y: 64, w: 1088, h: 416 }, RECT = { x: 144, y: 0, w: 1632, h: 624 }, FROM = { x: 416, y: 184, w: 1088, h: 416 };
-const OPEN_MS = 720, CLOSE_MS = 600, ASIDE_MS = 320, SOFT = 8, PLACE_MAX_MS = 6000, GONE_MS = 1500, POLL_MS = 80, OPEN_POLL_MS = 300, NEAR_MS = 1800, SPEED_MS = 150, ASIDE_MIN_MS = 400;
+const OPEN_MS = 900, CLOSE_MS = 700, ASIDE_MS = 320, SOFT = 8, PLACE_MAX_MS = 6000, GONE_MS = 1500, POLL_MS = 80, OPEN_POLL_MS = 300, NEAR_MS = 1800, SPEED_MS = 150, ASIDE_MIN_MS = 400;
 const CLEAR_FS = '#version 100\nprecision mediump float;\nvoid main() { gl_FragColor = vec4(0.0); }';
 const BC = 0x40, TAP_MS = 700, DOUBLE_MS = 650, BOUNCE_MS = 30, GAP_MS = 50;
 
@@ -180,7 +221,7 @@ class FullMap {
      */
     constructor(o) {
         this.o = o; this.want = false; this.phase = 'off'; this.at = 0; this.ref = null; this.seen = 0; this.lost = 0; this.timer = null;
-        this.fails = 0; this.dress = null; this.sp = null; this.spShown = null; this.spTurn = 0; this.numTurn = 0;
+        this.fails = 0; this.dress = null; this.mo = { dir: -1, t0: 0, from: 0, ms: 0 }; this.widgetAt = null; this.sp = null; this.spShown = null; this.spTurn = 0; this.numTurn = 0;
         this.now = o.now || Date.now; this.later = o.later || setTimeout;
     }
     /** What the cluster tool lacks for this, in words ('' when nothing). */
@@ -195,8 +236,30 @@ class FullMap {
     hosting() { return this.phase !== 'off'; }
     /** Hosting, or just given back (the map's slot takes a moment to say it is shown again). */
     near() { return this.phase !== 'off' || (this.at && this.now() - this.at < NEAR_MS); }
-    /** The full view covers the widget's place: it steps aside, and is back as the map has nearly closed (not for a BMW pop-up: that is short). */
-    open() { return this.phase === 'open' || this.phase === 'aside' || (this.phase === 'closing' && this.now() - this.at < CLOSE_MS * 0.5); }
+    /**
+     * The full view covers the widget's place: the widget fades as the map's edge reaches it (a little ahead, its fade takes ~0.2 s), and is back as
+     * the edge on the way out has passed it (Dec 30). A BMW pop-up keeps it away.
+     */
+    open() {
+        if (this.phase === 'aside') return true;
+        const ow = this._widgetO();
+        if (this.phase === 'open') return this.uAt(this.now() + WIDGET_LEAD_MS) >= ow;
+        if (this.phase === 'closing') return this.uAt(this.now()) >= ow;
+        return false;
+    }
+    /** How long the widget has been away, ms, or -1 while it is not. */
+    away() {
+        if (!this.open()) { this.awayAt = 0; return -1; }
+        if (!this.awayAt) this.awayAt = this.now();
+        return this.now() - this.awayAt;
+    }
+    /** How far open the window is when its edge is on the widget (its centre at the default place). */
+    _widgetO() { if (this.widgetO === undefined) this.widgetO = reach(1531, 354); return this.widgetO; }
+    /** How far open it is now (0-1), as the display plays it. */
+    uAt(now) {
+        const m = this.mo, t = Math.max(0, now - m.t0);
+        return m.ms ? (m.dir > 0 ? openAt(t, m.from, m.ms) : closeAt(t, m.from, m.ms)) : 0;
+    }
     set(on) {
         if (on && !this.can()) { this.o.note('full map: the cluster tool can\'t do it yet, it lacks ' + this.lacks()); return false; }
         if (on !== this.want) { this.want = on; if (this.o.save) this.o.save(on); this.o.note('full map: ' + (on ? 'on' : 'off')); }
@@ -220,7 +283,7 @@ class FullMap {
         if (this.phase === 'off') return;
         this.o.note('full map: put away (' + why + ')');
         try { this.o.cr().unhost('map'); this.o.cr().set(this.ref, { visible: false }); } catch (e) { /* the client is gone: its host too */ }
-        this._numbers(false, 0);
+        this._hideAll();
         this._go('off');
     }
     /** What the cluster says of our host: live or waiting, and why (once each, for the log). */
@@ -259,7 +322,7 @@ class FullMap {
         } else if (this.phase === 'open') {
             if (!this.want) this._close();
             else if (this.lost && now - this.lost > GONE_MS) this.drop('the map stopped');
-            else if (pop) { this.o.note('full map: a BMW pop-up, the map steps aside'); this._host(false, ASIDE_MS); this._numbers(false, ASIDE_MS); this._go('aside'); }
+            else if (pop) { this.o.note('full map: a BMW pop-up, the map steps aside'); const u = this.uAt(now); this._host(false, ASIDE_MS); this._go('aside'); this._motion(-1, u, ASIDE_MS); }
         } else if (this.phase === 'aside') {
             // BMW's pop-up is in its own slot, which the closed map leaves free; the map spreads again once it is gone
             if (!this.want) this._close();
@@ -267,16 +330,23 @@ class FullMap {
             else if (!pop && now - this.at >= ASIDE_MIN_MS) { this._open(); }
         } else if (this.phase === 'closing') {
             if (this.want) this._open();
-            else if (now - this.at >= CLOSE_MS + 60) { cr.unhost('map'); cr.set(this.ref, { visible: false }); this._numbers(false, 0); this._go('off'); }
+            else if (now - this.at >= CLOSE_MS + 60) { cr.unhost('map'); cr.set(this.ref, { visible: false }); this._hideAll(); this._go('off'); }
         }
         if (this.phase !== 'off') { if (cr.status) cr.status(); this._poll(); }
     }
-    _open() { this._host(true, OPEN_MS); this._numbers(true, OPEN_MS); this._go('open'); this._speedLoop(); }
-    _close() { this._host(false, CLOSE_MS); this._numbers(false, CLOSE_MS); this._go('closing'); this.later(() => { if (this.o.changed) this.o.changed(this.phase); }, CLOSE_MS * 0.5 + 10); }
+    _open() { const u = this.uAt(this.now()); this._host(true, OPEN_MS); this._go('open'); this._motion(1, u, OPEN_MS); this._speedLoop(); this._wake(true); }
+    _close() { const u = this.uAt(this.now()); this._host(false, CLOSE_MS); this._go('closing'); this._motion(-1, u, CLOSE_MS); this._wake(false); }
+    /** The widget's fade is asked for at the right moment: Slot.fade is called by the app's tick, which is told when something changes. */
+    _wake(opening) {
+        const ch = () => { if (this.o.changed) this.o.changed(this.phase); }, ow = this._widgetO(), u = this.uAt(this.now());
+        const t = opening ? timeAt(ow, true) - (u > 0 ? timeAt(u, true) : 0) - WIDGET_LEAD_MS : timeAt(ow, false) - (u < 1 ? timeAt(u, false) : 0);
+        [Math.max(0, t) + 10, Math.max(0, t) + 330, (opening ? OPEN_MS : CLOSE_MS) + 80].forEach((ms) => this.later(ch, ms));
+    }
 
     /**
-     * BMW's numbers and the speed, made once as small pictures on effect layers (fullpics.js), hidden. Without the client's pieces
-     * for it (an older kit) the map opens without them.
+     * BMW's numbers and the speed: ONE picture (an asset) and a layer each that shows its part of it (fullpics.js), hidden. Each number comes in
+     * as the map's edge reaches it: its own start, from where it lies between the two outlines. Without the client's pieces for it
+     * (an older kit) the map opens without them.
      */
     _dress() {
         if (this.dress !== null) return;
@@ -284,42 +354,63 @@ class FullMap {
         this.dress = false;
         if (!cr || !cr.asset || !cr.effect || !cr.bind || !cr.pixels || !cr.animate || !cr.uniform) { this.o.note('full map: no numbers or speed on it (the kit\'s client lacks effects)'); return; }
         try {
-            const layers = [], mk = (it, fs, z) => {
-                const asset = cr.asset({ target: 'panel', format: 'rgba8', w: it.w, h: it.h, sampling: 'bilinear' });
-                const ref = cr.effect({ target: 'panel', klass: 'content', z: z, x: it.x, y: it.y, w: it.w, h: it.h, fs: fs, visible: false });
-                cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_a', [0]); cr.pixels(asset, null, it.rgba);
-                return ref;
+            const P = pics(), at = P.build(TOP + 2), layers = [];
+            if (!at) return;
+            const asset = cr.asset({ target: 'panel', format: 'rgba8', w: at.w, h: at.h, sampling: 'bilinear' });
+            const mk = (r, fs, z, u, p, name) => {
+                const ref = cr.effect({ target: 'panel', klass: 'content', z: z, x: r.x, y: r.y, w: r.w, h: r.h, fs: fs, visible: false });
+                cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_r', u); cr.uniform(ref, 'u_p', p); cr.uniform(ref, 'u_o', [0]);
+                const L = { ref: ref, anim: 0, name: name }; layers.push(L); return L;
             };
-            pics().numberItems(TOP + 2).forEach((it, i) => { const L = { ref: mk(it, pics().NUM_FS, 40 + i), anim: 0, name: it.name }; layers.push(L); if (it.name === 'OFF') this.offLayer = L; });
-            const sp = pics().speedAtlas();
-            if (sp) {
-                const r = sp.rect, asset = cr.asset({ target: 'panel', format: 'rgba8', w: sp.w, h: sp.h, sampling: 'bilinear' });
-                const ref = cr.effect({ target: 'panel', klass: 'content', z: 60, x: r.x, y: r.y, w: r.w, h: r.h, fs: pics().SPEED_FS, visible: false });
-                cr.bind(ref, 'u_pic', asset); cr.uniform(ref, 'u_a', [0]); cr.uniform(ref, 'u_s', [0, 0, 0, 0]); cr.uniform(ref, 'u_t', [sp.trim]); cr.pixels(asset, null, sp.rgba);
-                layers.push({ ref: ref, anim: 0, name: 'speed' }); this.speedRef = ref;
-                const un = pics().speedUnit(sp);
-                if (un) layers.push({ ref: mk(un, pics().NUM_FS, 61), anim: 0, name: 'unit' });
-            }
-            this.dress = layers; this.shownNums = false;
+            let lastT = 0;
+            at.items.forEach((it, i) => {
+                // when the edge is on it (open by `o` of the way), and the fade around that
+                const o = reach(it.x + it.w / 2, it.y + it.h / 2), t = Math.max(0, Math.min(OPEN_MS - FADE_MS, timeAt(o, true) - LEAD_MS));
+                lastT = Math.max(lastT, t);
+                const L = mk(it, P.NUM_FS, 40 + i, it.u, [EASE_OPEN(t / OPEN_MS), EASE_OPEN((t + FADE_MS) / OPEN_MS), 0, 0], it.name);
+                L.o = o; if (it.name === 'OFF') this.offLayer = L;
+            });
+            // the speed last: after the last number has started, and over the end of the move
+            const ts = Math.min(OPEN_MS - 150, Math.max(OPEN_MS - SPEED_IN_MS, lastT + 40)), sp = at.speed, ps = [EASE_OPEN(ts / OPEN_MS), EASE_OPEN(Math.min(OPEN_MS, ts + SPEED_IN_MS - 40) / OPEN_MS), sp.slide, sp.slide];
+            const S = mk(sp.rect, P.SPEED_FS, 60, sp.u, ps, 'speed'); this.speedRef = S.ref;
+            cr.uniform(S.ref, 'u_s', [0, 0, 0, 0]); cr.uniform(S.ref, 'u_t', [sp.trim]);
+            if (at.unit) mk(at.unit.rect, P.NUM_FS, 61, at.unit.u, [ps[0], ps[1], at.unit.slide, at.unit.slide], 'unit');
+            cr.pixels(asset, null, at.rgba);
+            this.dress = layers; this.atlas = { w: at.w, h: at.h }; this.shownNums = false;
         } catch (e) { this.dress = false; this.o.note('full map: numbers and speed: ' + e.message); }
     }
-    /** The numbers and the speed in (the last part of the opening) or out (the first part of the closing, at once for ms 0). */
-    _numbers(on, ms) {
+    /**
+     * The window's own move, sent to the numbers' layers as keys of u_o every 1/60 s of it, once: they come in as it opens and go as it closes,
+     * each when the edge is on it (the display plays the keys by itself; nothing is sent per frame). dir 1 opening, -1 closing, from how open it was.
+     */
+    _motion(dir, from, ms) {
         const cr = this.o.cr(), turn = ++this.numTurn;
+        this.mo = { dir: dir, t0: this.now(), from: from, ms: ms };
         if (!this.dress || !cr) return;
-        if (on === !!this.shownNums && ms) return;
-        this.shownNums = on;
+        const d = dir > 0 ? ms * (1 - from) : ms * from, keys = [];
+        for (let t = 0, last = -1; ; t += 1000 / 60) {
+            const tt = Math.min(d, Math.round(t));
+            if (tt !== last) { keys.push(tt + ':' + (Math.round((dir > 0 ? openAt(tt, from, ms) : closeAt(tt, from, ms)) * 100000) / 100000)); last = tt; }
+            if (t >= d) break;
+        }
+        if (keys.length < 2) keys.push((d + 1) + ':' + (dir > 0 ? 1 : 0));
+        this.shownNums = true;
         this.dress.forEach((L) => {
             try {
-                if (on && (L !== this.offLayer || this._engineOff())) cr.set(L.ref, { visible: true });
-                if (!ms) { if (L.anim) cr.stop(L.ref, L.anim); L.anim = 0; cr.uniform(L.ref, 'u_a', [0]); cr.set(L.ref, { visible: false }); return; }
-                const keys = on ? '0:0 ' + Math.round(ms * 0.55) + ':0 ' + ms + ':1' : '0:1 ' + Math.round(ms * 0.4) + ':0';
-                L.anim = cr.animate(L.ref, { anim: L.anim, property: 'uniform', name: 'u_a', interp: 'ease_in_out', keys: keys }) || L.anim;
+                if (L !== this.offLayer || this._engineOff()) cr.set(L.ref, { visible: true });
+                L.anim = cr.animate(L.ref, { anim: L.anim, property: 'uniform', name: 'u_o', interp: 'linear', keys: keys.join(' ') }) || L.anim;
             } catch (e) { /* the client is gone */ }
         });
-        this.offOn = on && this._engineOff();
-        if (on) this._speed(true);
-        else if (ms) this.later(() => { if (turn === this.numTurn && !this.shownNums) this.dress.forEach((L) => { try { cr.set(L.ref, { visible: false }); } catch (e) { /* gone */ } }); }, ms + 40);
+        this.offOn = this._engineOff();
+        if (dir > 0) this._speed(true);
+        else this.later(() => { if (turn === this.numTurn && this.mo.dir < 0) { this.shownNums = false; this.dress.forEach((L) => { try { cr.set(L.ref, { visible: false }); } catch (e) { /* gone */ } }); } }, d + 60);
+    }
+    /** All of it hidden at once (Sport, a map that stopped, a client gone). */
+    _hideAll() {
+        const cr = this.o.cr(); ++this.numTurn;
+        this.mo = { dir: -1, t0: this.now(), from: 0, ms: 0 }; this.shownNums = false;
+        if (!this.dress || !cr) return;
+        this.dress.forEach((L) => { try { if (L.anim) cr.stop(L.ref, L.anim); L.anim = 0; cr.uniform(L.ref, 'u_o', [0]); cr.set(L.ref, { visible: false }); } catch (e) { /* gone */ } });
     }
     /** The car's speed on the readout: mph, smoothed, changed only when the whole number is clear of the last (no flicker at .5). */
     _speed(force) {
@@ -342,8 +433,7 @@ class FullMap {
         const need = this._engineOff();
         if (need === this.offOn) return;
         this.offOn = need;
-        if (L.anim) { cr.stop(L.ref, L.anim); L.anim = 0; }
-        cr.uniform(L.ref, 'u_a', [need ? 1 : 0]); cr.set(L.ref, { visible: need });
+        cr.set(L.ref, { visible: need });
     }
     _speedLoop() {
         const turn = ++this.spTurn, run = () => {
@@ -404,6 +494,6 @@ class Curtain {
     }
 }
 
-module.exports = { FullMap, DoublePress, Buttons, LEARN_MS, Curtain, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, ASIDE_MS, SOFT, TOP, BOTTOM, SIGN, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
+module.exports = { FullMap, DoublePress, Buttons, LEARN_MS, Curtain, reach, timeAt, openAt, closeAt, EASE_OPEN, EASE_CLOSE, FADE_MS, LEAD_MS, SPEED_IN_MS, outlineDist, RECT, FROM, SRC, OPEN_MS, CLOSE_MS, ASIDE_MS, SOFT, TOP, BOTTOM, SIGN, HOLD_MAX_MS, OUT_MS, CURTAIN_FS, CLEAR_FS };
 Object.defineProperty(module.exports, 'OPEN', { enumerable: true, get: () => geo().OPEN });
 Object.defineProperty(module.exports, 'CLOSED', { enumerable: true, get: () => geo().CLOSED });

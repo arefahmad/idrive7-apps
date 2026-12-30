@@ -2,7 +2,9 @@
 /**
  * fullpics.js - what ETA Bar draws itself over the full map (Dec 30, Aref: "full screen, from end to end"): the map covers BMW's gauges
  * up to the rings, so BMW's numbers on both rings are drawn again (digits.js), and the speed is a large digital readout, since the
- * needles are hidden. All of it is made once, as small pictures; the speed changes with one uniform (4 numbers), never a picture.
+ * needles are hidden. All of it is ONE atlas picture (one asset: the renderer lets a client have 16, and ETA Bar's other parts use 5) that
+ * a layer each samples a part of; the speed changes with one uniform (4 numbers), never a picture. (Dec 30: it was an asset a number, and
+ * the renderer refused them: 'too many assets'.)
  */
 const D = require('./digits');
 const { Canvas } = require('./kit/canvas');
@@ -75,6 +77,40 @@ function speedUnit(speed) {
     return { name: 'speed unit', x: Math.round(SPEED_AT.x - w / 2), y: speed.rect.y + speed.rect.h - SPEED_PAD - 6, w: w, h: h, rgba: Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) };
 }
 
+const SLIDE = 8;                // the speed rises this far (px) as it comes in
+const ATLAS_W = 1024;
+
+/**
+ * Everything in one picture: the speed's digits in a row, then each number and label packed in rows. Returns
+ * { w, h, rgba, items: [{ name, x, y, w, h (the layer's rect on the cluster), u: [x, y, w, h] its part of the atlas, 0..1 }],
+ *   speed: { rect, u (the digits' row), trim, slide }, unit: { rect, u } }.
+ */
+function build(minBottom) {
+    const items = numberItems(minBottom), sp = speedAtlas();
+    if (!sp) return null;
+    const un = speedUnit(sp);
+    const sl = SLIDE, spRect = { x: sp.rect.x, y: sp.rect.y - sl, w: sp.rect.w, h: sp.rect.h + 2 * sl };
+    const tiles = [{ name: '#speed', w: sp.w, h: sp.h, rgba: sp.rgba }];
+    if (un) tiles.push({ name: '#unit', w: un.w, h: un.h, rgba: un.rgba });
+    items.forEach((it) => tiles.push({ name: it.name, w: it.w, h: it.h, rgba: it.rgba, it: it }));
+    // shelves, the tallest first, a pixel of nothing between (the picture is sampled smoothly)
+    const order = tiles.slice().sort((a, b) => b.h - a.h || b.w - a.w);
+    let x = 0, y = 0, rowH = 0;
+    order.forEach((t) => {
+        if (x + t.w > ATLAS_W) { x = 0; y += rowH + 1; rowH = 0; }
+        t.ax = x; t.ay = y; x += t.w + 1; rowH = Math.max(rowH, t.h);
+    });
+    const H = y + rowH, rgba = Buffer.alloc(ATLAS_W * H * 4);
+    tiles.forEach((t) => { for (let r = 0; r < t.h; r++) t.rgba.copy(rgba, ((t.ay + r) * ATLAS_W + t.ax) * 4, r * t.w * 4, (r + 1) * t.w * 4); });
+    const u = (t) => [t.ax / ATLAS_W, t.ay / H, t.w / ATLAS_W, t.h / H];
+    const by = {}; tiles.forEach((t) => { by[t.name] = t; });
+    const out = { w: ATLAS_W, h: H, rgba: rgba, items: [], speed: { rect: spRect, u: u(by['#speed']), trim: sp.trim, slide: sl / spRect.h }, unit: null };
+    // (the unit's layer has the same room to rise in)
+    if (un) { const r = { x: un.x, y: un.y - sl, w: un.w, h: un.h + 2 * sl }; out.unit = { rect: r, u: u(by['#unit']), slide: sl / r.h }; out.unitTile = un; }
+    items.forEach((it) => out.items.push({ name: it.name, x: it.x, y: it.y, w: it.w, h: it.h, u: u(by[it.name]) }));
+    return out;
+}
+
 /** The speed's 4 numbers for the layer's u_s: how many digits, then each (the shader centres them). */
 function speedUniform(mph) {
     if (mph === null || mph === undefined || !isFinite(mph) || mph < 0) return [0, 0, 0, 0];
@@ -82,12 +118,21 @@ function speedUniform(mph) {
     return [d.length, d[0], d[1] || 0, d[2] || 0];
 }
 
-// both effects take a straight-alpha picture; the speed's shader picks the digits of u_s from the atlas, centred
-const NUM_FS = 'precision mediump float;varying vec2 v_uv;uniform sampler2D u_pic;uniform float u_a;void main(){vec4 c=texture2D(u_pic,v_uv);gl_FragColor=vec4(c.rgb,c.a*u_a);}';
-const SPEED_FS = 'precision mediump float;varying vec2 v_uv;uniform sampler2D u_pic;uniform vec4 u_s;uniform float u_t;uniform float u_a;void main(){'
-    + 'float n=u_s.x;float x=v_uv.x*3.0-(3.0-n)*0.5;float i=floor(x);'
-    + 'if(n<0.5||x<0.0||i>=n){gl_FragColor=vec4(0.0);return;}'
+// The layers sample their part of the atlas (u_r) and show it by u_o, how far open the map is (0-1, animated by the client with the keys of
+// the window's own curve): from u_p.x to u_p.y (the map's edge reaching the number, ~150 ms of it) it fades in; u_p.z (px / layer height)
+// is how far below its place it starts and rises from, u_p.w the room above and below its picture in the layer for that. highp: the last numbers come in over 0.002 of it.
+const NUM_FS = 'precision highp float;varying vec2 v_uv;uniform sampler2D u_pic;uniform vec4 u_r;uniform vec4 u_p;uniform float u_o;void main(){'
+    + 'float a=clamp((u_o-u_p.x)/(u_p.y-u_p.x),0.0,1.0);a=a*a*(3.0-2.0*a);vec2 q=vec2(v_uv.x,v_uv.y-(1.0-a)*u_p.z);'
+    + 'float yy=(q.y-u_p.w)/(1.0-2.0*u_p.w);'
+    + 'if(a<=0.0||yy<0.0||yy>1.0){gl_FragColor=vec4(0.0);return;}'
+    + 'vec4 c=texture2D(u_pic,u_r.xy+vec2(q.x,yy)*u_r.zw);gl_FragColor=vec4(c.rgb,c.a*a);}';
+// the speed: the same, picking the digits of u_s from the atlas row, centred
+const SPEED_FS = 'precision highp float;varying vec2 v_uv;uniform sampler2D u_pic;uniform vec4 u_r;uniform vec4 u_p;uniform vec4 u_s;uniform float u_t;uniform float u_o;void main(){'
+    + 'float a=clamp((u_o-u_p.x)/(u_p.y-u_p.x),0.0,1.0);a=a*a*(3.0-2.0*a);vec2 q=vec2(v_uv.x,v_uv.y-(1.0-a)*u_p.z);'
+    + 'float yy=(q.y-u_p.w)/(1.0-2.0*u_p.w);'
+    + 'float n=u_s.x;float x=q.x*3.0-(3.0-n)*0.5;float i=floor(x);'
+    + 'if(a<=0.0||n<0.5||x<0.0||i>=n||yy<0.0||yy>1.0){gl_FragColor=vec4(0.0);return;}'
     + 'float d=i<0.5?u_s.y:(i<1.5?u_s.z:u_s.w);'
-    + 'vec4 c=texture2D(u_pic,vec2((d+u_t+fract(x)*(1.0-2.0*u_t))/10.0,v_uv.y));gl_FragColor=vec4(c.rgb,c.a*u_a);}';
+    + 'vec4 c=texture2D(u_pic,u_r.xy+vec2((d+u_t+fract(x)*(1.0-2.0*u_t))/10.0*u_r.z,yy*u_r.w));gl_FragColor=vec4(c.rgb,c.a*a);}';
 
-module.exports = { numberItems, speedAtlas, speedUnit, speedUniform, NUM_FS, SPEED_FS, SPEED_AT, MARGIN };
+module.exports = { numberItems, speedAtlas, speedUnit, speedUniform, build, NUM_FS, SPEED_FS, SPEED_AT, MARGIN, SLIDE };
