@@ -25,7 +25,7 @@ It redraws the instrument cluster with a full theme (GT3, M, M view, Vector, Spo
 
 ## Why: what the logs of real switches showed (Dec 30)
 
-Comfort to Sport: ETA Bar stepped aside 0.1-0.7 s after the car's signal (up to 1.8 s on a busy hub), a dark fade came and went before the theme was complete, and the theme took 0.4-1.1 s to build and 1.3 s (first time) to open its four connections, its layers appearing one after another. Sport to Comfort: the theme's layers went in 3-70 ms, BMW's own layout showed alone for 130-240 ms, then ETA Bar's music widget came in pieces, the map 0.31-0.80 s after the signal and the strip 0.5-1.3 s. Details are in the commit message.
+Comfort to Sport: ETA Bar hid its layers 0.1-0.65 s after the car's signal (1.8-2 s on two busy ones), a dark fade came and went before the theme was complete, and the theme took 0.4-1.1 s to build and 1.3 s (first time) to open its four connections, its layers appearing one after another. Sport to Comfort: the theme's layers went in 3-70 ms, BMW's own layout showed alone for 50-245 ms, then ETA Bar's music widget came in pieces, the map 0.31-0.55 s after the signal and the strip 0.5-1.3 s. Details are in the commit message.
 
 ## Files
 
