@@ -362,7 +362,13 @@ mgu.run({
             // the renderer's whole status every 0.7 s only while it can matter for the HUD map: the map is on the HUD, or the
             // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
             strip.wantsStatus = () => !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
-            const mapTick = () => mapHud.tick(!!strip.foreignOn && Date.now() - (strip.foreignReadAt || 0) < 10000, strip.mode, strip.cfg.themeModes);
+            let themeLink = null;                                   // Sport Themes' handover (eta/handover.js), made below
+            const mapTick = () => {
+                // (Dec 30) with Sport Themes up: the map goes to the HUD when the theme covers the cluster and comes back the moment it
+                // says it is leaving, at once both ways (the mode known to have a theme decides, as in maphud.js)
+                if (themeLink && themeLink.active()) { const c = themeLink.covering(); mapHud.tick(c, strip.mode || 'handover', { [strip.mode || 'handover']: c }); return; }
+                mapHud.tick(!!strip.foreignOn && Date.now() - (strip.foreignReadAt || 0) < 10000, strip.mode, strip.cfg.themeModes);
+            };
             setInterval(guard('maphud', mapTick), 1000);
             // the song and the ETA on the HUD while the map is there (hudcard.js; Aref, Dec 4): shown once the renderer
             // says the map's layer is shown on the HUD, hidden the moment the map is sent back
@@ -404,7 +410,8 @@ mgu.run({
             // back: the card goes at once
             mapHud.onSent = (toHud) => { strip.fastUntil = Date.now() + 4000; if (!toHud) { strip.mapOnHud = false; if (hudCard) hudCard.hide(); } };
             // the drive mode: the first hint that a cluster theme is about to come or go (strip.modeChanged)
-            setInterval(guard('mode', () => { const m = car.data().driveMode; if (m !== strip.mode) { strip.modeChanged(m); mapTick(); } }), 200);
+            // (Dec 30: every 50 ms, not 200: the drive mode reached ETA Bar up to 0.2 s after the car said it, and the theme app at once)
+            setInterval(guard('mode', () => { const m = car.data().driveMode; if (m !== strip.mode && !(themeLink && themeLink.active() && !m)) { strip.modeChanged(m); mapTick(); } }), 50);
             // the full map: BC twice (fullmap.js), and a dark cross-fade when another app's cluster comes or goes (Sport)
             const FM = require('./fullmap');
             const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
@@ -424,6 +431,29 @@ mgu.run({
                 curtain.draw(() => curtain.there, 0);
             };
             strip.onForeignShown = () => { curtain.there = true; };
+            // Sport Themes (aref_themes) and ETA Bar switch as one motion (eta/handover.js): while its app is there, the theme
+            // says when it covers the cluster, and no dark fade, learned drive mode or wait on the renderer's status is used. An
+            // unknown drive mode (SIGNAL_UNBEFUELLT, INITIALISIERUNG at start and switch-off) changes nothing then: it used to
+            // step ETA Bar aside for 2.5 s and show BMW's own layout (Dec 30 logs: "COMFORT -> ?: waiting 2.5 s").
+            {
+                const HO = require('./handover');
+                const foreign0 = strip.foreign.bind(strip), modeChanged0 = strip.modeChanged.bind(strip);
+                themeLink = new HO.ThemeHandover({ link: new HO.Link('eta'), note: note2, yielding: () => strip.yielding(),
+                    changed: guard('handover', () => { strip._changed(); mapTick(); }),
+                    // (Dec 30) for the theme app's warm copy: whether our layers hold the panel, and whether something is moving (a switch, a pop-up)
+                    holds: () => !!(strip.shown || (strip.slot && strip.slot.shown) || (strip.design && strip.design.shown) || (strip.fullMap && strip.fullMap.near())),
+                    busy: () => Date.now() < (strip.fastUntil || 0) || Date.now() < (strip.hideUntil || 0),
+                    // the strip and the widget stay written behind the theme and show again at once; the map is asked for in parallel (mapTick on
+                    // "leaving") and, if late, comes in by itself: the theme does not wait for either (Dec 30: it waited ~1.2 s for the map)
+                    ready: (r) => r.elapsed >= HO.READY_MIN_MS });
+                strip.foreign = () => (themeLink.active() && strip.yielding() ? themeLink.covering() : foreign0());
+                strip.modeChanged = (m) => {
+                    if (!themeLink.active()) return modeChanged0(m);
+                    if (!m) return;                                  // (an unknown drive mode: nothing changes)
+                    strip.mode = m; strip.modeAt = Date.now(); strip.fastUntil = Date.now() + 2000;
+                };
+                setInterval(guard('handover', () => themeLink.tick()), 40);
+            }
             setInterval(guard('full map', () => { full.tick();
                 // the map gone while it was on the panel: the ETA learns it now, not while the slot was only lent
                 if (!full.near() && strip.mapReal && strip.mapReal !== strip.map.state) strip.map = { state: strip.mapReal, at: Date.now() };
