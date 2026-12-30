@@ -74,7 +74,7 @@ function cluster(o) {
         set: (id, q) => { const l = L[id]; if (!l) return; if (l.f) { if (q.visible !== undefined) l.f.vis = q.visible; return; } if (q.opacity !== undefined) l.op = q.opacity; if (q.visible !== undefined) l.vis = q.visible; if (l.z) cr.sets.push([l.z, q.opacity, q.visible]); } };
     sl = new S.Slot(cr, {}, o.note || (() => {}));
     sl.fonts = { bold: 'bold', med: 'medium' };
-    sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, { zoom: 'blur', zoomAmt: '1.15' })); sl.setMusic({ size: 170 }); sl.create();
+    sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, { zoom: 'blur', zoomAmt: '1.15' })); sl.setMusic({ size: 170 }); sl.create(); S.waxCoat('bmw', sl.look);     // (made ahead, as wantLook does)
     return { cr, sl, at: (z) => { const k = Object.keys(L).map((i) => L[i]).filter((l) => l.z === z); return k[k.length - 1] || {}; } };
 }
 const art = (v) => { const px = Buffer.alloc(300 * 300 * 4, 255); for (let i = 0; i < px.length; i += 4) px[i] = v; return { px: px, n: 300 }; };
@@ -134,16 +134,21 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         while (!seen(at(25)) && Date.now() - t0 < 4000) await wait(5);
         ok(Date.now() - t0 < 800, 'no write counts at all: shown after a short wait', (Date.now() - t0) + ' ms');
     }
+    const look0 = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o);
     {   // Like BMW's (Dec 30): the cover unbroken to the ring, BMW's numbers drawn on it, whatever the fades; none with the engine off
         const at = (A, X, Y) => A[(Y - 94) * 525 + X - 1269], look = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o), W = (o) => S.waxCoat('bmw', look(o)), M = (o) => S.backdropMask('bmw', Object.assign({ top: 0.05, bottom: 0.05, left: 0.015, right: 0.05 }, look(o)), S.FULL_GEO, 525, 520);
         const A = M({ nums: true });
-        ok(at(A, 1676, 256) > 230 && at(A, 1586, 178) > 230 && at(A, 1740, 370) > 200, 'like BMW: no hole round the 20, the 40, the 0', [at(A, 1676, 256), at(A, 1586, 178), at(A, 1740, 370)].join(' '));
+        ok(at(A, 1676, 256) > 230 && at(A, 1586, 178) > 230 && at(A, 1722, 370) > 200, 'like BMW: no hole round the 20, the 40, the 0', [at(A, 1676, 256), at(A, 1586, 178), at(A, 1722, 370)].join(' '));
         ok(at(A, 1775, 345) === 0 && at(A, 1630, 160) === 0 && at(A, 1400, 300) === 0, 'like BMW: nothing past the ring or over the map');
         const D = require(path.join(R, 'apps/aref_eta/eta/digits.js')).numbers(), px = (P, X, Y) => { const o = ((Y - 94) * 525 + X - 1269) * 4; return [P[o], P[o + 3]]; };
         // a number as it's seen on a black cover: BMW's own under the cover's fade, ours on it
         const seen2 = (P, A1) => { const v = []; D.forEach((n) => { for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) { const X = n.x + x, Y = n.y + y; if (n.a[y * n.w + x] < 15 || X < 1271 || Y < 96) continue; const m = Math.min(1, at(A1, X, Y) / 240), q = px(P, X, Y), a = q[1] / 255; v.push(238 * (1 - m) * (1 - a) + q[0] * a); } }); v.sort((x, y) => x - y); return [Math.round(v[Math.floor(v.length / 100)]), v.length]; };
         const on = seen2(W({ nums: true }), A); ok(on[1] > 1500 && on[0] > 190, 'like BMW: every number whole on the cover', 'darkest ' + on[0] + ' of 238');
         [0.05, 0.12, 0.25, 0.45].forEach((f) => { const o = { edges: 'custom', top: f, bottom: f, right: f, left: 0.015, nums: true }, q = seen2(W(o), M(o)); ok(q[0] > 190, 'his own edges, fade ' + f + ': the numbers do not fade', 'darkest ' + q[0] + ' of 238'); });
+        {   // the inside of the 0 is one dark, not half cover (Dec 30): ours over the cover's half
+            const P = W({ nums: true }), q = px(P, 1753, 350), m = at(A, 1753, 350) / 240, left = 200 * m * (1 - q[1] / 255) + 60 * (1 - m) * (1 - q[1] / 255);
+            ok(left < 100, 'like BMW: the inside of the 0 is dark on a bright cover', Math.round(left) + ' of 200');
+        }
         const sum = (P) => { let t = 0; for (let i = 3; i < P.length; i += 4) t += P[i]; return t; };
         ok(sum(W({ nums: 'off' })) === 0 && sum(W({ nums: false })) === 0, 'engine off, or another gauge: no number of ours');
         ok(at(M({ nums: 'off' }), 1545, 590) < 40 && at(M({ nums: 'off' }), 1700, 330) > 230, 'engine off: clear of OFF, the ring as before');
@@ -151,6 +156,17 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'like BMW: the car\'s own file, drawn by the cluster tool'); await wait(700);
         ok(layer(22).vis && layer(22).op === 1 && layer(21).op === 1, 'like BMW: numbers up with the cover');
         sl.update(false, song('One')); ok(!layer(22).vis && !layer(21).vis, 'like BMW: off the cluster, gone with it');
+    }
+    {   // the coat with the numbers is made in small steps, and the look changes only once it's there (Dec 30)
+        const { cr, sl, at: layer } = cluster({}); const two = look0({ nums: true, wax: 0.61 }), was = sl.look; sl.waiting = true; let done = 0; sl.onLook = () => done++;
+        let last = Date.now(), gap = 0; const tick = setInterval(() => { gap = Math.max(gap, Date.now() - last); last = Date.now(); }, 1);
+        const t0 = Date.now(); sl.wantLook(two); sl.update(true, song('One', art(60)));
+        ok(sl.look === was && !layer(25).now && cr.own === 0, 'a new look: nothing sent before its numbers are made');
+        while (!done && Date.now() - t0 < 5000) { sl.wantLook(two); await wait(3); } clearInterval(tick);
+        ok(done === 1 && sl.look.wax === 0.61, 'a new look: shown once made', (Date.now() - t0) + ' ms, the longest hold ' + gap + ' ms');
+        ok(gap < 60, 'a new look: nothing held up meanwhile', gap + ' ms');
+        sl.update(true, song('One', art(60))); await wait(500); ok(seen(layer(25)) === 'px60' && layer(22).vis, 'a new look: then the cover, with its numbers');
+        const eng = look0({ nums: 'off', wax: 0.61 }); sl.wantLook(eng); sl.wantLook(two); await wait(400); ok(sl.look.nums === true && done === 1, 'changed back meanwhile: nothing happens');
     }
     {   // the fill stays hidden in the other modes, fades with the sharp one in this
         const { cr, sl } = cluster({}); sl.update(true, song('One', art(30))); cr.sets.length = 0; sl._bgSet({ opacity: 0.45 });

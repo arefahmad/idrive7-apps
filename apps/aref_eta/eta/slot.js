@@ -488,10 +488,10 @@ const maskCache = new Map();
  * The shape's alpha over a layer of W x H showing geo's part of the box (the shape's own edges as set; a feathered
  * square's edges too). Worked out at up to 300 a side, scaled up smoothly; a few kept (sharp, fill, coat).
  */
-// Music backdrop edges > Like BMW's (Dec 30, Aref: exactly like BMW): the cover right up to the ring's line, a hair soft, BMW's numbers
+// Music backdrop edges > Like BMW's (Dec 30, Aref: exactly like BMW): the cover up to the ring's line, its last ~20-35 px fading so BMW's orange glow by the needle shows, BMW's numbers
 // drawn on it (waxCoat, digits.js). look.nums 'off' (engine off: BMW shows no numbers, only OFF at the bottom): clear of that; false (a drive
 // mode whose gauge isn't known): soft all round, no numbers of ours
-const BMW_EDGES = { top: 0.022, right: 0.022, bottom: 0.022, left: 0.015 }, OFF_EDGES = Object.assign({}, BMW_EDGES, { bottom: 0.2 }), SOFT_EDGES = { top: 0.12, right: 0.2, bottom: 0.14, left: 0.015 };
+const BMW_EDGES = { top: 0.04, right: 0.065, bottom: 0.05, left: 0.015 }, OFF_EDGES = Object.assign({}, BMW_EDGES, { bottom: 0.2 }), SOFT_EDGES = { top: 0.12, right: 0.2, bottom: 0.14, left: 0.015 };
 function backdropMask(shape, L, geo, W, H, js) {
     const face = L.edges === 'bmw' && (SHAPES[shape] || SHAPES.bmw) === SHAPES.bmw;
     if (face) L = Object.assign({}, L, L.nums === false ? SOFT_EDGES : L.nums === 'off' ? OFF_EDGES : BMW_EDGES);
@@ -584,34 +584,47 @@ function blurCover(px, n, r) {
  * can't be baked in): a milky sheen at the top with a soft highlight band, deepening to a little shade at the bottom,
  * so the cover reads as under a glossy coat. look.wax: its strength (0 none, 1 BMW-like). Made once per shape and look.
  */
-let waxKey = null, waxPx = null;
 // (his own edges too: however soft, a number is never dimmed)
 const hasNums = (shape, L) => shape === 'bmw' && L.nums === true;
-function waxCoat(shape, look) {
-    const L = Object.assign({}, DEF_LOOK, look), key = shape + JSON.stringify(L);
-    if (key === waxKey) return waxPx;
-    const A = backdropMask(shape, Object.assign({}, L, { opacity: 1 }), FULL_GEO, CW, CH), out = Buffer.alloc(CW * CH * 4), w = L.wax || 0;
+const COAT_MS = 8;             // the coat made this long at a time, with as long a rest
+const INSIDE = 0.72;           // how dark the insides of BMW's numbers are (Dec 30, Aref: the 0 was half cover, half BMW's dark)
+const coats = new Map();       // the last few made (numbers on, engine off): 1.1 MB each
+const coatKey = (shape, look) => shape + JSON.stringify(Object.assign({}, DEF_LOOK, look));
+/** The coat's picture, made in small steps (Dec 30: ~0.2 s in one go on the homelab, ten times that on the car's busy thread). Yields between them. */
+function* coatSteps(shape, look) {
+    const L = Object.assign({}, DEF_LOOK, look), key = coatKey(shape, look);
+    if (coats.has(key)) return coats.get(key);
+    // (the art's own mask, scaled up: made anyway)
+    const A = backdropMask(shape, L.opacity === 1 ? L : Object.assign({}, L, { opacity: 1 }), FULL_GEO, BW, BH), out = Buffer.alloc(CW * CH * 4), w = L.wax || 0;
+    yield;
     // Like BMW's: its numbers on the cover, where the cover hides them (full where it's a quarter there: the car's own take over without a seam)
-    const N = hasNums(shape, L) ? DIGITS.over(CW, CH, Math.round(BOX0.x), Math.round(BOX0.y), BG.w, BG.h) : null;
+    const N = hasNums(shape, L) ? yield* DIGITS.over(CW, CH, Math.round(BOX0.x), Math.round(BOX0.y), BG.w, BG.h) : null;
     for (let y = 0; y < CH; y++) {
-        const v = (y + 0.5) / CH;
+        if (y % 8 === 0) yield;
+        const v = (y + 0.5) / CH, fy = Math.min(BH - 1.001, Math.max(0, v * BH - 0.5)), y0 = fy | 0, wy = fy - y0;
         // white over the top two thirds (a band brightest near the top), black over the bottom
         const sheen = 0.13 * (1 - v) + 0.07 * Math.exp(-Math.pow((v - 0.22) / 0.09, 2)), shade = 0.16 * Math.max(0, (v - 0.55) / 0.45);
-        const white = sheen >= shade, a0 = white ? sheen - shade * 0.5 : shade - sheen * 0.5;
+        const white = sheen >= shade, wa = w * Math.max(0, white ? sheen - shade * 0.5 : shade - sheen * 0.5);
         for (let x = 0; x < CW; x++) {
-            const i = y * CW + x, o = i * 4, m = Math.min(1, A[i] / 240);
+            const i = y * CW + x, num = N ? N.num[i] : 0, edge = N ? Math.max(0.5 * N.edge[i], INSIDE * N.dark[i]) : 0;
+            if (!wa && !num && !edge) continue;
+            const fx = Math.min(BW - 1.001, Math.max(0, (x + 0.5) / CW * BW - 0.5)), x0 = fx | 0, wx = fx - x0, k = y0 * BW + x0;
+            const m = Math.min(1, ((A[k] * (1 - wx) + A[k + 1] * wx) * (1 - wy) + (A[k + BW] * (1 - wx) + A[k + BW + 1] * wx) * wy) / 240);
             if (!m) continue;
-            let a = Math.min(1, w * Math.max(0, a0) * m), c = white ? 246 : 0;
-            if (N && (N.num[i] || N.edge[i])) {
-                const e = 0.5 * N.edge[i] * m, n = N.num[i] * Math.min(1, 4 * m), a1 = e + a * (1 - e), c1 = a1 ? c * a * (1 - e) / a1 : 0, a2 = n + a1 * (1 - n);
+            let a = Math.min(1, wa * m), c = white ? 246 : 0;
+            if (num || edge) {
+                const e = edge * m, n = num * Math.min(1, 4 * m), a1 = e + a * (1 - e), c1 = a1 ? c * a * (1 - e) / a1 : 0, a2 = n + a1 * (1 - n);
                 c = a2 ? (238 * n + c1 * a1 * (1 - n)) / a2 : 0; a = a2;
             }
+            const o = i * 4;
             out[o] = c; out[o + 1] = c; out[o + 2] = Math.min(255, c ? c + 3 : 0); out[o + 3] = Math.round(255 * a);
         }
     }
-    waxKey = key; waxPx = out;
+    coats.set(key, out); if (coats.size > 3) coats.delete(coats.keys().next().value);
     return out;
 }
+/** The coat's picture now, all at once. */
+function waxCoat(shape, look) { const g = coatSteps(shape, look); for (;;) { const s = g.next(); if (s.done) return s.value; } }
 
 /**
  * The backdrop picture for a layer: the cover dimmed, under the shape's alpha. opt: { geo (which part of the box the
@@ -756,6 +769,24 @@ class Slot {
         }
     }
 
+    /**
+     * The look to show, once its coat (with BMW's numbers) is made: in steps, a few ms at a time, so nothing stops for it (Dec 30). Till
+     * then the look stays as it was; before the very first one, no cover is sent (it would show without the numbers it hides).
+     */
+    wantLook(look) {
+        const l = Object.assign({}, DEF_LOOK, look), key = coatKey(this.shape, l), set = () => { this.making = null; this.waiting = false; this.setLook(l); };
+        if (!this.waiting && JSON.stringify(l) === JSON.stringify(this.look)) { this.making = null; return; }
+        if (this.shape === 'off' || !(l.wax > 0 || hasNums(this.shape, l)) || coats.has(key)) { set(); return; }
+        if (this.making === key) return;
+        this.making = key;
+        const g = coatSteps(this.shape, l), step = () => {
+            if (this.making !== key) return;                 // another look meanwhile
+            try { for (const t = Date.now(); Date.now() - t < COAT_MS;) if (g.next().done) { set(); if (this.onLook) this.onLook(); return; } } catch (e) { this.note('slot: ' + e.message); set(); return; }
+            const T = setTimeout(step, COAT_MS); if (T.unref) T.unref();
+        };
+        step();
+    }
+
     /** Settings > Music backdrop: redrawn at the next update. */
     setShape(name) {
         if (SHAPE_NAMES.indexOf(name) < 0) name = 'bmw';
@@ -855,7 +886,7 @@ class Slot {
      */
     showCarCover(title, file) {
         // (nothing sent while the widget is off the cluster: a layer up, even at opacity 0, would take the panel)
-        if (!this.ref || !this.shown || !this.cr.jpegs || this.nativeOff || this.nativeBad === title || String(file).indexOf(CAR_COVERS) !== 0) return false;
+        if (!this.ref || !this.shown || this.waiting || !this.cr.jpegs || this.nativeOff || this.nativeBad === title || String(file).indexOf(CAR_COVERS) !== 0) return false;
         if (this._fxOn() || (this.shape !== 'off' && !this.cr.jpegBackdrops)) return false;     // (the tool writes a file into an image layer only, not a shader's picture)
         if (this.sent && this.sent.title === title && this.sent.px) return true;       // ours is up already: no second change
         try { return this._send(title, { file: file }); } catch (e) { this.note('slot: ' + e.message); return false; }
@@ -1101,7 +1132,7 @@ class Slot {
                 if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends, light: this._bmwOn() }), full); }
             }
             if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
-            this._song(show && c.music ? c.music : null);
+            if (!this.waiting) this._song(show && c.music ? c.music : null);
         } catch (e) { this.note('slot: ' + e.message); }
     }
 
