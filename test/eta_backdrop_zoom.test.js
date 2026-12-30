@@ -66,16 +66,18 @@ modes.forEach(([zoom, amt]) => {
 const wait = (ms) => new Promise((ok2) => setTimeout(ok2, ms));
 function cluster(o) {
     const L = {}; let n = 1, sl = null;
-    const cr = { renderState: !!o.fx, fx: [], effect: (q) => { const id = n++; L[id] = { f: { a: 0, vis: !!q.visible } }; cr.fx.push(L[id].f); return id; }, bind() {}, uniform: (id, k, v) => { if (k === 'u_a') L[id].f.a = v[0]; }, jpegs: true, jpegBackdrops: true, L: L, sets: [], artWrites: 0, native: 0, own: 0, status() { if (o.counts !== false && sl) { const w = {}; Object.keys(L).forEach((id) => { if (L[id].z && (L[id].z !== 20)) w[L[id].z] = L[id].writes; }); if (o.fx) w.art = cr.artWrites; sl.writes(w); } },
+    const cr = { renderState: !!o.fx, fx: [], effect: (q) => { const id = n++; L[id] = { f: { a: 0, vis: !!q.visible } }; cr.fx.push(L[id].f); return id; }, bind() {}, uniform: (id, k, v) => { if (k === 'u_a') L[id].f.a = v[0]; }, jpegs: true, jpegBackdrops: true, L: L, sets: [], artWrites: 0, native: 0, own: 0, status() { if (o.counts !== false && sl) { const w = {}, nth = {}; Object.keys(L).forEach((id) => { const z = L[id].z; if (!z) return; nth[z] = nth[z] === undefined ? 0 : nth[z] + 1; if (z !== 20) { w[z] = L[id].writes; w[z + '#' + nth[z]] = L[id].writes; } }); if (o.fx) w.art = cr.artWrites; sl.writes(w); } },
         image: (q) => { const id = n++; L[id] = { z: q.z, writes: 0, op: 1, vis: !!q.visible, now: null }; return id; }, asset: (q) => { const id = n++; L[id] = { writes: 0, art: q.format === 'rgba8' }; return id; }, drop: (id) => delete L[id],
         put(id, what) { const l = L[id]; const go = () => { if (l.q !== what) return; if (!l.vis) { setTimeout(go, 10); return; } l.now = what; l.writes++; }; l.q = what; setTimeout(go, o.ms || 60); return true; },
-        pixels: (id, rects, px) => (L[id] && L[id].art ? (setTimeout(() => cr.artWrites++, 80), true) : L[id] && L[id].z === 25 ? (cr.own++, cr.put(id, 'px' + px[0])) : L[id] && L[id].z === 21 ? cr.put(id, 'px' + Math.round(px[(200 * S.BW + 200) * 4] / 0.6)) : true),
+        pixels: (id, rects, px) => (L[id] && L[id].art ? (setTimeout(() => cr.artWrites++, 80), true) : L[id] && (L[id].z === 25 || L[id].z === 26) ? (cr.own++, cr.put(id, 'px' + px[0])) : L[id] && L[id].z === 21 ? cr.put(id, 'px' + Math.round(px[(200 * S.BW + 200) * 4] / 0.6)) : true),
         jpeg: (id, file) => { cr.native++; return cr.put(id, file); },
         set: (id, q) => { const l = L[id]; if (!l) return; if (l.f) { if (q.visible !== undefined) l.f.vis = q.visible; return; } if (q.opacity !== undefined) l.op = q.opacity; if (q.visible !== undefined) l.vis = q.visible; if (l.z) cr.sets.push([l.z, q.opacity, q.visible]); } };
     sl = new S.Slot(cr, {}, o.note || (() => {}));
     sl.fonts = { bold: 'bold', med: 'medium' };
     sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, { zoom: 'blur', zoomAmt: '1.15' })); sl.setMusic({ size: 170 }); sl.create(); S.waxCoat('bmw', sl.look);     // (made ahead, as wantLook does)
-    return { cr, sl, at: (z) => { const k = Object.keys(L).map((i) => L[i]).filter((l) => l.z === z); return k[k.length - 1] || {}; } };
+    // (Dec 30: a cover and a backdrop each in two layers: the one shown, else the last made)
+    const group = { 25: [25, 26, 28], 21: [21] }, pick = (z) => { const g = group[z] || [z], k = Object.keys(L).map((i) => L[i]).filter((l) => g.indexOf(l.z) >= 0), up = k.filter((l) => l.vis && l.op > 0); return up[up.length - 1] || k[k.length - 1] || {}; };
+    return { cr, sl, at: pick };
 }
 const art = (v) => { const px = Buffer.alloc(300 * 300 * 4, 255); for (let i = 0; i < px.length; i += 4) px[i] = v; return { px: px, n: 300 }; };
 const song = (t, bg) => ({ music: { title: t, artist: 'A', cover: null, pos: null, dur: null, bg: bg || null } });
@@ -113,10 +115,16 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         ok(seen(at(25)) === 'px9' && /^px[89]$/.test(seen(at(21))), '... ours instead', seen(at(25)) + ' ' + seen(at(21)));
         ok(sl.showCarCover('Two', COV + 'b.jpg') === true, '... the next song natively again');
     }
-    {   // fast skips and slow writes: whatever is visible always belongs to the song named, and cover and backdrop match
-        const { sl, at } = cluster({ ms: 150 }); let wrong = 0, split = 0, shown = 0, name = null, step = 0;
-        const watch = setInterval(() => { const c = seen(at(25)), b = seen(at(21)); if (c || b) shown++; if (c && b && Math.abs(c.slice(2) - b.slice(2)) > 1) split++; if (c && c !== 'px' + (name * 10) && at(25).op > 0.71) wrong++; }, 4);
-        for (const [t, ms] of [[1, 700], [2, 120], [3, 60], [4, 200], [5, 90], [6, 900], [5, 700]]) { name = t; sl.update(true, song('S' + t)); await wait(30); const a = art(t * 10); sl.update(true, song('S' + t, a)); await wait(ms); step++; }
+    {   // fast skips and slow writes: whatever is visible always belongs to the song on display (or the one turning in), and cover and backdrop match
+        // (Dec 30: the last song stays up until the next one's cover is written, so "the song named" lags by a turn)
+        const { cr, sl, at } = cluster({ ms: 150 }); let wrong = 0, split = 0, shown = 0, step = 0;
+        const covers = () => Object.keys(cr.L).map((i) => cr.L[i]).filter((l) => (l.z === 25 || l.z === 26) && l.vis && l.op > 0.02 && l.now);
+        const watch = setInterval(() => {
+            const d = sl.disp && sl.disp.title, f = sl.flip && sl.flip.title, ok2 = (n) => n === 'px' + (Number((d || 'S0').slice(1)) * 10) || (f && n === 'px' + (Number(f.slice(1)) * 10));
+            const k = covers(); if (k.length) shown++; k.forEach((l) => { if (!ok2(l.now)) wrong++; });
+            const c = seen(at(25)), b = seen(at(21)); if (c && b && k.length === 1 && Math.abs(c.slice(2) - b.slice(2)) > 1) split++;
+        }, 4);
+        for (const [t, ms] of [[1, 700], [2, 120], [3, 60], [4, 200], [5, 90], [6, 900], [5, 1200]]) { sl.update(true, song('S' + t)); await wait(30); const a = art(t * 10); sl.update(true, song('S' + t, a)); await wait(ms); step++; }
         clearInterval(watch);
         ok(wrong === 0 && split === 0 && shown > 20, 'fast skips: never another song\'s cover, never two pictures at once', 'wrong ' + wrong + ', apart ' + split + ', looks ' + shown);
         ok(seen(at(25)) === 'px50', 'going back to a song shows its cover', seen(at(25)));

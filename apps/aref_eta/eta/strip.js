@@ -309,10 +309,13 @@ class Strip {
         if (this.fullMap) this.fullMap.status(text);
         // how many writes of each of our panel image layers have landed (by z: the music backdrop is z 21), so a new
         // picture shows only once it's on the cluster (Slot: no last song's backdrop for half a second)
-        const lw = {}, lines = text.split('\n');
+        const lw = {}, lines = text.split('\n'), nth = {};
         for (let i = 0; i < lines.length - 1; i++) {
             const m = /^layer \d+ image of aref_eta on panel, \w+ z (-?\d+)/.exec(lines[i]), w = m && /^\s+(\d+) writes,/.exec(lines[i + 1]);
-            if (w) lw[m[1]] = Number(w[1]);
+            // (Dec 30: the music widget's two covers' backdrops share z 21; the status lists a client's layers in the order it made them, so each
+            // is also counted as 'z#n', its place among the layers of that z: Slot._send waits on those)
+            const n = m ? (nth[m[1]] = (nth[m[1]] === undefined ? 0 : nth[m[1]] + 1)) : 0;
+            if (w) { lw[m[1]] = Number(w[1]); lw[m[1] + '#' + n] = Number(w[1]); }
             const a = /^asset \d+ rgba8 416x416 of aref_eta on panel: (\d+) writes,/.exec(lines[i]);      // (slot.js: the art)
             if (a) lw.art = Number(a[1]);
         }

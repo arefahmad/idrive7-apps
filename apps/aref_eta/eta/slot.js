@@ -32,6 +32,17 @@ const FADE_STEPS = [0.03, 0.1, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9, 0.97, 1], FADE_
 // a new song's pictures are shown once the cluster has written them (its count of each layer's writes, asked for every
 // WAIT_POLL_MS), else after WAIT_MS (WAIT_BLIND_MS where no count has ever come)
 const WAIT_POLL_MS = 70, WAIT_MS = 2000, WAIT_BLIND_MS = 450;
+// Dec 30 (Aref: "no blank cover for any seconds ... the music widget doesn't spin"): a skip keeps the last song's cover, backdrop,
+// title and artist up until the new cover is written, then everything changes together in a card turn like Car Lyrics' (Next
+// and Previous the other way). The cluster plays it itself from `animate` keys (nothing sent per frame); no cover within
+// FLIP_HOLD_MS: the card turns to the plain music tile with the new title, and turns again when the cover comes
+const FLIP_MS = 600, SWAP_MS = 260, XFADE_MS = 420, FLIP_HOLD_MS = 1000, FLIP_LAG_MS = 25;   // (LAG: the cluster starts the keys a moment after we send them)
+const FLIP_LIFT = 0.06, FLIP_SHADE = 0.45, FLAT = 0.002, RAMP_STEP_MS = 40;   // the card smaller mid-turn, darker as it turns; FLAT: under half a px wide, nothing is drawn
+const Z_COVER = [25, 26], Z_TILE = 28, Z_SHADE = 27;      // a cover layer for each of the two backdrops, the plain tile's, and the shade over the card
+const TILE_R = 14;                                        // the plain tile's corners (noCover)
+const SHADE_FS = 'precision mediump float;varying vec2 v_uv;uniform float u_a;uniform float u_s;uniform float u_r;uniform float u_n;void main(){'
+    + 'vec2 q=abs(v_uv-0.5)-(0.5-u_r);float m=clamp(0.5-(length(max(q,0.0))-u_r)*u_n,0.0,1.0);'
+    + 'float g=clamp(0.5+u_s*(v_uv.x-0.5),0.0,1.0);gl_FragColor=vec4(0.0,0.0,0.0,u_a*m*(0.45+0.55*g));}';
 const CAR_COVERS = '/tmp/mediaramdisk_hu/covers/';    // the only folder the cluster tool reads a cover from (its jpeg op)
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
@@ -210,7 +221,8 @@ function draw(c, fonts) {
             softGlow(cv, SW / 2, cy, rx, ry, 0.66);
         }
         // (Dec 22) the cover is always a layer of its own over this tile (Slot._send), so this picture is drawn once a song
-        noCover(cv, x0, y0, n);
+        // (Dec 30) with a card on the cluster (a song on display) the tile is a card of its own, so a skip's turn never shows this one behind it
+        if (m.tile !== false) noCover(cv, x0, y0, n);
         const C = { align: 'center' };
         cv.text(fit(m.title, 30, SW - 20, B), SW / 2, y0 + n + 42, 30, WHITE, Object.assign({}, B, C));
         cv.text(fit(m.artist, 24, SW - 20, M), SW / 2, y0 + n + 76, 24, m.bmw ? SOFT_WHITE : GRAY, Object.assign({}, M, { align: 'center' }));
@@ -746,6 +758,39 @@ const FX_LIGHT = FX_HEAD + 'gl_FragColor=vec4(texture2D(u_art,v_uv).rgb*(texture
 
 const FX_BLEND = false;
 
+const flipEase = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };   // (Car Lyrics' easeInOut)
+const rampEase = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+/**
+ * A card turning on its vertical middle, as `animate` scale keys: its width follows |cos| of its angle (0..180 degrees, eased as Car
+ * Lyrics' flip) and a little lift (smaller mid-turn). side 'old': the front half, then flat; 'new': flat, then the back half; else the
+ * whole turn. Linear keys on purpose: a cluster tool without eased curves plays them the same.
+ */
+function turnKeys(ms, side) {
+    const N = 32, out = [];
+    for (let i = 0; i <= N; i++) {
+        const u = i / N, th = Math.PI * flipEase(u), w = Math.abs(Math.cos(th)), sy = 1 - FLIP_LIFT * Math.sin(th);
+        const sx = side === 'old' ? (u <= 0.5 ? w : 0) : side === 'new' ? (u >= 0.5 ? w : 0) : w;
+        out.push(Math.round(ms * u) + ':' + Math.max(FLAT, sx).toFixed(4) + ',' + sy.toFixed(4) + ',1');
+    }
+    return out.join(' ');
+}
+/** The shade's strength through the turn: darkest edge-on. */
+function shadeKeys(ms) {
+    const N = 16, out = [];
+    for (let i = 0; i <= N; i++) out.push(Math.round(ms * i / N) + ':' + (FLIP_SHADE * Math.sin(Math.PI * flipEase(i / N))).toFixed(4));
+    return out.join(' ');
+}
+let tileCache = null;
+/** The plain music tile as a cover-sized picture (a layer of its own, so it can turn like a cover). */
+function tilePicture(n) {
+    if (tileCache && tileCache.n === n) return tileCache.px;
+    const cv = new Canvas(n, n);
+    cv.clear([0, 0, 0, 0]); noCover(cv, 0, 0, n);
+    const px = Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
+    tileCache = { n: n, px: px };
+    return px;
+}
+
 class Slot {
     /** cr: the cluster renderer client (or null); fonts: { bold, med } atlas names; note(line): the app's log. */
     constructor(cr, fonts, note, place, fit) {
@@ -755,6 +800,9 @@ class Slot {
         this.ref = null; this.key = null; this.shown = false; this.at = 0; this.pixels = null;
         this.bg = null; this.sent = null; this.wait = null; this.up = false; this.timers = []; this.bar = null; this.barKey = null; this.barShown = false;
         this.music = { size: 140, bar: 180, thick: 3, time: 'right', back: false, textBack: false }; this.shape = 'bmw'; this.look = Object.assign({}, DEF_LOOK);
+        // (Dec 30) the song on display: disp { title, face (0 / 1: a cover with its backdrop, 2: the plain tile), settled, dir }; sent goes to
+        // the other face tp, hidden at opacity 0 till written; hold: a skip waiting for its cover; flip: a turn (or a short crossfade) running
+        this.pairs = [null, null]; this.tileRef = null; this.shadeRef = null; this.disp = null; this.hold = null; this.flip = null; this.tp = 0; this.lastC = null; this.lastWant = false;
     }
 
     /** Settings > backdrop softness, opacity and fade: redrawn at the next update. */
@@ -855,25 +903,50 @@ class Slot {
         return { x: r.x + Math.round(x0 * k), y: r.y + Math.round(y0 * k), w: Math.round(fn * k), h: Math.round(fn * k) };
     }
 
-    /** The cover's layer and its frame's, made on first use (again for another size). */
+    /** The cover layers (one for each backdrop pair), the frame, the plain tile and the turn's shade: made on first use (again for another size). */
     _coverLayers() {
         const n = this.music.size || 140;
         if (this.coverRef && this.coverN === n) return;
-        [this.coverRef, this.frameRef].forEach((x) => { if (x) { try { this.cr.drop(x); } catch (e) { /* gone */ } } });
+        this._reset();                                     // (new layers: what was on display is gone with them)
+        [this.pairs[0] && this.pairs[0].cover, this.pairs[1] && this.pairs[1].cover, this.frameRef, this.tileRef, this.shadeRef].forEach((x) => { if (x) { try { this.cr.drop(x); } catch (e) { /* gone */ } } });
         const r = this.coverRect(n), fr = this.frameRect(n), fn = n + 2 * FRAME_M;
-        this.coverRef = this.cr.image({ target: 'panel', klass: 'content', z: 25, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n,
-            sampling: 'bilinear', fps: 10, visible: false });
+        this.coverN = n; this.sent = null; this.tileLit = false;
+        this.coverRef = this._mkCover(0, r, n);
+        if (this.pairs[0]) this.pairs[0].cover = this.coverRef;
         // BMW's look (Dec 20, Aref's photos of both widgets): a nearly square cover on a thin light frame with a soft
         // shadow, so it stands off the backdrop. Sent once, shown and faded with the cover
         this.frameRef = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: fr.x, y: fr.y, w: fr.w, h: fr.h, iw: fn, ih: fn,
             sampling: 'bilinear', fps: 1, visible: false });
-        this.coverN = n; this.sent = null;
+        if (this.pairs[1]) this.pairs[1].cover = this._mkCover(1, r, n);
+        // the plain tile, written once: a skip with no cover in time turns to it
+        this.tileRef = this.cr.image({ target: 'panel', klass: 'content', z: Z_TILE, x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n, sampling: 'bilinear', fps: 1, visible: false });
+        this.cr.pixels(this.tileRef, null, tilePicture(n));
+        // the turn's shade: black over the card, darker edge-on and on the side turning away (a layer that draws, no picture)
+        this.shadeRef = null;
+        if (this.cr.effect && this.cr.animate) {
+            this.shadeRef = this.cr.effect({ target: 'panel', klass: 'content', z: Z_SHADE, x: r.x, y: r.y, w: r.w, h: r.h, fs: SHADE_FS, visible: false });
+            if (this.shadeRef) { this.cr.uniform(this.shadeRef, 'u_a', [0]); this.cr.uniform(this.shadeRef, 'u_s', [1]); this.cr.uniform(this.shadeRef, 'u_r', [COVER_R / n]); this.cr.uniform(this.shadeRef, 'u_n', [r.w]); }
+        }
         const cv = new Canvas(fn, fn);
         cv.clear([0, 0, 0, 0]);
         softPatch(cv, FRAME_M, FRAME_M, FRAME_M + n, FRAME_M + n, 18, 0.5);
         cv.roundRect(FRAME_M - COVER_FRAME, FRAME_M - COVER_FRAME, n + 2 * COVER_FRAME, n + 2 * COVER_FRAME, COVER_R + COVER_FRAME, [205, 205, 210, 150]);
         this.cr.pixels(this.frameRef, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
     }
+    _mkCover(i, r, n) {
+        return this.cr.image({ target: 'panel', klass: 'content', z: Z_COVER[i], x: r.x, y: r.y, w: r.w, h: r.h, iw: n, ih: n, sampling: 'bilinear', fps: 10, visible: false });
+    }
+    /** The second backdrop pair (cover, fill, sharp backdrop), made at the first skip: ~1 MB of pictures the cluster holds (twice that in its memory). */
+    _pair(i) {
+        if (this.pairs[i]) return this.pairs[i];
+        this._coverLayers();
+        const b = this.bgRect(), x = this.boxRect(), r = this.coverRect(this.coverN);
+        const fill = this.cr.image({ target: 'panel', klass: 'content', z: 20, x: x.x, y: x.y, w: x.w, h: x.h, iw: FW, ih: FH, sampling: 'bilinear', fps: 10, visible: false });
+        const bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH, sampling: 'bilinear', fps: 10, visible: false });
+        return (this.pairs[i] = { fill: fill, bg: bg, cover: this._mkCover(i, r, this.coverN) });
+    }
+    /** The cover layer of a face (0, 1: with its backdrop; 2: the plain tile). */
+    _cv(f) { return f === 2 ? this.tileRef : this.pairs[f] && this.pairs[f].cover; }
 
     /**
      * The song's cover and backdrop from the car's own file, decoded by the cluster tool (its jpeg op, as BMW's widget
@@ -895,7 +968,12 @@ class Slot {
         if (all) this.nativeOff = true;
         if (!this.sent || !this.sent.file) return;
         this.nativeBad = this.sent.title;
-        this._dark(); this.sent = null; this.wait = null;
+        if (this.flip) this._finish();
+        const D = this.disp;
+        if (D && D.face === this.tp && D.title === this.sent.title) {      // the one on display: nothing valid on it now
+            this._still(); this.up = false; this._forget(); this._songSet({ opacity: 0, visible: true }, [this.tp]);
+        } else this._darkFace(this.tp);                                    // a skip's cover still being written: the last song stays up
+        this.sent = null; this.wait = null;
     }
 
     /** Like BMW's edges (bmwMasks): the BMW shape, on a cluster tool that can blend. */
@@ -935,20 +1013,24 @@ class Slot {
         const fx = this._fxOn() && !src.file;
         this._coverLayers();
         if (fx) this._fxLayers();
-        this._dark();
-        const L = this.look, k = L.crop || 1, bd = this.shape !== 'off' && !!this.bg, geo = bd ? geoFor(this.shape, L) : null;
-        const need = bd ? [fx ? 'art' : '21', '25'] : ['25'], W = this.writesNow || {}, from = {};
+        // (Dec 30) the new pictures go to the face that is not on display (the other cover and backdrop), dark; what is on display stays up
+        const D = this.disp, tp = D && D.face < 2 ? 1 - D.face : this.tp, P = tp ? this._pair(1) : this.pairs[0];
+        this.tp = tp;
+        if (D) this._darkFace(tp); else { this._still(); this.up = false; this._songSet({ opacity: 0, visible: true }, [tp]); }
+        const L = this.look, k = L.crop || 1, bd = this.shape !== 'off' && !!P.bg, geo = bd ? geoFor(this.shape, L) : null;
+        // (the cluster's status counts writes by z, and by the nth layer of that z: the two backdrops share z 21, see strip.js)
+        const need = bd ? [fx ? 'art' : '21#' + tp, Z_COVER[tp] + '#0'] : [Z_COVER[tp] + '#0'], W = this.writesNow || {}, from = {};
         need.forEach((z) => { from[z] = W[z] || 0; });
         if (src.file) {
             if (bd && !this._masks(geo)) return false;
-            if (bd && geo.fill && this.fill && this.fillMaskRef) this.cr.jpeg(this.fill, src.file, { crop: k, blur: FILL_BLUR, dim: FILL_DIM, mask: this.fillMaskRef });
-            if (bd && !this.cr.jpeg(this.bg, src.file, { crop: k, blur: Math.round((L.blur || 0) / k), dim: 0.6, mask: this.maskRef })) return false;
-            if (!this.cr.jpeg(this.coverRef, src.file, { crop: k, radius: COVER_R })) return false;
+            if (bd && geo.fill && P.fill && this.fillMaskRef) this.cr.jpeg(P.fill, src.file, { crop: k, blur: FILL_BLUR, dim: FILL_DIM, mask: this.fillMaskRef });
+            if (bd && !this.cr.jpeg(P.bg, src.file, { crop: k, blur: Math.round((L.blur || 0) / k), dim: 0.6, mask: this.maskRef })) return false;
+            if (!this.cr.jpeg(P.cover, src.file, { crop: k, radius: COVER_R })) return false;
         } else {
-            this.cr.pixels(this.coverRef, null, coverPicture(src.px, src.n, this.coverN, k));
+            this.cr.pixels(P.cover, null, coverPicture(src.px, src.n, this.coverN, k));
             if (fx) this.cr.pixels(this.fx.art, null, bmwArt(src.px, src.n, L));
-            else if (bd && geo.fill && this.fill) this.cr.pixels(this.fill, null, drawBackdrop(src.px, src.n, this.shape, L, { geo: FULL_GEO, w: FW, h: FH, dim: FILL_DIM, blur: FILL_BLUR }));
-            if (bd && !fx) this.cr.pixels(this.bg, null, drawBackdrop(src.px, src.n, this.shape, L));
+            else if (bd && geo.fill && P.fill) this.cr.pixels(P.fill, null, drawBackdrop(src.px, src.n, this.shape, L, { geo: FULL_GEO, w: FW, h: FH, dim: FILL_DIM, blur: FILL_BLUR }));
+            if (bd && !fx) this.cr.pixels(P.bg, null, drawBackdrop(src.px, src.n, this.shape, L));
         }
         this.sent = { title: title, file: src.file || null, px: src.px || null, n: src.n || 0, look: this._lookKey() };
         this.wait = { need: need, from: from, at: Date.now() };
@@ -979,7 +1061,7 @@ class Slot {
     /** The cluster's counts of our layers' writes, from its status (strip.js). */
     writes(lw) { this.writesNow = lw; if (Object.keys(lw).length) this.countsCome = true; if (this.wait) this._check(); }
 
-    /** Written (or waited long enough): cover, frame and backdrop fade in as one. */
+    /** Written (or waited long enough): the new cover, frame and backdrop come up as one (_arrive). */
     _check() {
         const w = this.wait;
         if (!w) { clearInterval(this.waitT); return; }
@@ -987,15 +1069,37 @@ class Slot {
         // (a count under the last one: the cluster tool started again, counting from 0)
         const done = w.need.every((z) => now[z] !== undefined && (now[z] > w.from[z] || (now[z] < w.from[z] && now[z] > 0)));
         if (!done && ms < (this.countsCome ? WAIT_MS : WAIT_BLIND_MS)) return;
+        if (this.flip) return;                         // (a turn runs: this one's comes right after it, see _turnEnd)
         clearInterval(this.waitT); this.wait = null;
         this.note('slot: cover on the cluster ' + ms + ' ms after it was sent' + (done ? '' : ' (no write count seen)'));
-        if (this.shown && !this.faded) this._in();
+        if (this.shown && !this.faded) this._arrive();
     }
 
-    /** Every song layer set as one: the cover, its frame and the backdrop. */
-    _songSet(o) {
-        if (this.coverRef) { this.cr.set(this.coverRef, o); this.cr.set(this.frameRef, o); }
-        if (this.bg) this._bgSet(this.shape === 'off' ? { visible: false } : o);
+    /**
+     * The song's pictures are written. Nothing up: they fade in. Another song on display: the card turns to them (Next and Previous
+     * the other way); the plain tile on display for this song: it turns to the cover; the same song's picture again (another look, the
+     * car's file for ours): a short crossfade.
+     */
+    _arrive() {
+        const S = this.sent, D = this.disp;
+        if (!S || this.wait || this.flip) return;
+        if (!D || !this.up || this._fxOn()) { this._in(); return; }
+        if (D.title !== S.title || D.face === 2) this._turn(this.tp, S.title, false);
+        else this._turn(this.tp, S.title, true);
+    }
+
+    /** The layers of the faces now live (a face: 0 / 1 a cover with its backdrop, 2 the plain tile). */
+    _faces() { return this.flip ? [this.flip.from, this.flip.to] : this.disp ? [this.disp.face] : [this.tp]; }
+    /** The cover, its frame, the backdrop and its coat set as one, for these faces (the ones live by default). */
+    _songSet(o, faces) {
+        (faces || this._faces()).forEach((f, i, a) => {
+            if (a.indexOf(f) !== i) return;
+            const cv = this._cv(f);
+            if (cv) this.cr.set(cv, o);
+            if (f === 2) return;
+            if (this.frameRef) this.cr.set(this.frameRef, o);
+            if (this.bg) this._bgSet(o, f);
+        });
     }
     _steps(list, ms) {
         this._still();
@@ -1003,10 +1107,165 @@ class Slot {
         list.slice(1).forEach((o, i) => this.timers.push(setTimeout(() => { try { this._songSet({ opacity: o }); } catch (e) { /* gone */ } }, ms * (i + 1))));
     }
     _still() { (this.timers || []).forEach(clearTimeout); this.timers = []; }
-    /** At opacity 0 at once, still up: the cluster writes the next pictures into them. */
-    _dark() { this._still(); this.up = false; this._songSet({ opacity: 0, visible: true }); }
-    _in() { this.up = true; this._songSet({ visible: true, opacity: 0 }); this._steps(FADE_STEPS, FADE_STEP_MS); if (this.onIn) this.onIn(this.sent && this.sent.title); }
-    _out() { if (!this.up) return; this.up = false; this._steps(FADE_OUT, FADE_STEP_MS); }
+    /** One face's pictures at opacity 0 at once, still up: the cluster writes the next ones into them. */
+    _darkFace(f) {
+        const cv = this._cv(f), P = f < 2 ? this.pairs[f] : null;
+        if (cv) this.cr.set(cv, { opacity: 0, visible: true });
+        if (P && this.bg) this._backSet(P, { opacity: 0, visible: true });
+    }
+    /** Every picture hidden (off the cluster). */
+    _hideAll() {
+        [0, 1, 2].forEach((f) => { const cv = this._cv(f); if (cv) this.cr.set(cv, { visible: false, opacity: 0 }); });
+        if (this.frameRef) this.cr.set(this.frameRef, { visible: false, opacity: 0 });
+        if (this.bg) [0, 1].forEach((f) => { if (this.pairs[f]) this._backSet(this.pairs[f], { visible: false, opacity: 0 }); });
+        this._coatSet({ visible: false, opacity: 0 });
+        this.tileLit = false;
+    }
+    /** The song on display (or the one just sent) fades in; no card turns for a first song. */
+    _in() {
+        const S = this.sent;
+        if (S && !this.wait && (!this.disp || this.disp.title !== S.title)) {
+            // (Dec 30: a different song than the one held up, nothing turning: the new one fades in, the old one's face goes dark)
+            const old = this.disp ? this.disp.face : -1;
+            this._unhold(); this.disp = { title: S.title, face: this.tp, settled: false, dir: 1 };
+            if (old >= 0 && old !== this.tp) this._darkFace(old);
+        }
+        if (!this.disp) return;
+        this.up = true; this._songSet({ visible: true, opacity: 0 }); this._steps(FADE_STEPS, FADE_STEP_MS);
+        const D = this.disp;
+        this.timers.push(setTimeout(() => { if (this.disp === D) D.settled = true; }, FADE_STEPS.length * FADE_STEP_MS + 60));
+        if (this.onIn) this.onIn(D.title);
+    }
+    _forget() { this._unhold(); this.disp = null; }
+
+    /** A skip: the last song's pictures, names and bar stay up until the cover is written (or FLIP_HOLD_MS passes: the plain tile). */
+    _holdStart(m) {
+        this._unhold();
+        const T = setTimeout(() => { try { this._holdOut(T); } catch (e) { this.note('slot: ' + e.message); } }, FLIP_HOLD_MS);
+        if (T.unref) T.unref();
+        this.hold = { title: m.title, dir: m.dir === -1 ? -1 : 1, T: T };
+    }
+    _unhold() { if (this.hold) { clearTimeout(this.hold.T); this.hold = null; } }
+    _holdOut(T) {
+        const H = this.hold;
+        if (!H || H.T !== T || !this.disp) return;
+        if (this.flip) { H.T = setTimeout(() => { try { this._holdOut(H.T); } catch (e) { /* next */ } }, 200); if (H.T.unref) H.T.unref(); return; }
+        if (!this.shown || this.faded || !this.up) { H.T = setTimeout(() => { try { this._holdOut(H.T); } catch (e) { /* next */ } }, 300); if (H.T.unref) H.T.unref(); return; }
+        this.note('slot: no cover for ' + FLIP_HOLD_MS + ' ms: the card turns to the plain tile');
+        this._turn(2, H.title, false);
+    }
+    _dir(title) {
+        const D = this.disp, M = this.lastM, d = this.hold && this.hold.title === title ? this.hold.dir : D && D.title === title && D.dir ? D.dir : M && M.title === title ? M.dir : 1;
+        return d === -1 ? -1 : 1;
+    }
+    /** The music (with its names) of title as last handed in, for the turn's middle. */
+    _frozen(title) {
+        const c = this.lastC;
+        return c && c.music && c.music.title === title ? { music: Object.assign({}, c.music) } : null;
+    }
+    /** The names and bar to draw now, or null: they wait for the turn's middle (a turn's own song after it). */
+    _ccFor(c) {
+        if (this.flip) return !this.flip.mid ? null : this.flip.c || (c.music && c.music.title === this.flip.title ? c : null);
+        return this.hold ? null : c;
+    }
+
+    /**
+     * The card turns from the face on display to face `to` (title: the song it shows). The cluster plays the keys itself: the old
+     * cover and its frame narrow to nothing about their middle, then the new ones widen out, a shade darkening the turning face; the
+     * backdrop crossfades meanwhile, the coat (BMW's numbers) stays on top of both. At the middle the names and bar change. swap: the
+     * same song's picture again, a crossfade only. No `animate` (an older cluster tool): the covers crossfade too. Never a gap: the
+     * old face stays up until the end, and a face is only ever put away once the next one is whole.
+     */
+    _turn(to, title, swap) {
+        const cr = this.cr, D = this.disp, from = D.face, ms = swap ? SWAP_MS : typeof cr.animate === 'function' ? FLIP_MS : XFADE_MS, dir = this._dir(title);
+        const F = this.flip = { from: from, to: to, title: title, dir: dir, ms: ms, swap: !!swap, mid: !!swap, c: swap ? null : this._frozen(title), timers: [], anims: [], at: Date.now() };
+        this._still(); this.up = true; this._unhold();
+        const later = (t, fn) => { const T = setTimeout(() => { try { fn(); } catch (e) { this.note('slot: ' + e.message); } }, t); if (T.unref) T.unref(); F.timers.push(T); };
+        const jobs = [], back = this.shape !== 'off' && !!this.bg, cvFrom = this._cv(from), cvTo = this._cv(to);
+        const an = (ref, o) => { const id = cr.animate(ref, o); if (id) F.anims.push([ref, id]); return id; };
+        const real = (f) => f < 2;
+        // the new face: up, but flat (nothing drawn) until the middle
+        let turning = !swap && typeof cr.animate === 'function';
+        if (from !== to) cr.set(cvTo, turning ? { visible: true, opacity: 1, sx: FLAT, sy: 1 } : { visible: true });
+        if (turning && !an(cvFrom, { property: 'scale', keys: turnKeys(ms, from === to ? 'all' : 'old') })) {
+            turning = false; if (from !== to) cr.set(cvTo, { sx: 1, sy: 1, opacity: 0 });
+        }
+        if (turning) {
+            if (from !== to) an(cvTo, { property: 'scale', keys: turnKeys(ms, 'new') });
+            if (this.frameRef) { an(this.frameRef, { property: 'scale', keys: turnKeys(ms, 'all') }); }
+            if (this.shadeRef) {
+                // the side turning away is darker: the right one for Next (as Car Lyrics' flip), the left for Previous; the other way round on the back
+                cr.uniform(this.shadeRef, 'u_a', [0]); cr.uniform(this.shadeRef, 'u_s', [dir]); cr.uniform(this.shadeRef, 'u_r', [(real(from) ? COVER_R : TILE_R) / this.coverN]);
+                cr.set(this.shadeRef, { visible: true });
+                an(this.shadeRef, { property: 'uniform', name: 'u_a', keys: shadeKeys(ms) });
+                an(this.shadeRef, { property: 'uniform', name: 'u_s', interp: 'step', keys: '0:' + dir + ' ' + Math.round(ms / 2) + ':' + (-dir) });
+                an(this.shadeRef, { property: 'uniform', name: 'u_r', interp: 'step', keys: '0:' + ((real(from) ? COVER_R : TILE_R) / this.coverN) + ' ' + Math.round(ms / 2) + ':' + ((real(to) ? COVER_R : TILE_R) / this.coverN) });
+            }
+        } else if (from !== to) {
+            // no turn: the covers crossfade (the newer layer is on top: it fades in; else it is put up at once and the old one fades away)
+            if (to > from) { cr.set(cvTo, { visible: true, opacity: 0 }); jobs.push({ f: (o) => cr.set(cvTo, { opacity: o }), a: 0, b: 1 }); }
+            else { cr.set(cvTo, { visible: true, opacity: 1 }); jobs.push({ f: (o) => cr.set(cvFrom, { opacity: o }), a: 1, b: 0 }); }
+        }
+        // the frame: gone with a cover that turns to the plain tile, back with the cover that turns from it
+        if (this.frameRef && real(from) !== real(to)) {
+            if (real(to)) { cr.set(this.frameRef, { visible: true, opacity: 0 }); jobs.push({ f: (o) => cr.set(this.frameRef, { opacity: o }), a: 0, b: 1, t0: 0.5, t1: 1 }); }
+            else jobs.push({ f: (o) => cr.set(this.frameRef, { opacity: o }), a: 1, b: 0, t0: 0, t1: 0.5 });
+        }
+        // the backdrop
+        if (back) {
+            const bk = (f) => (o) => this._backSet(this.pairs[f], { opacity: o });
+            if (real(from) && real(to) && from !== to) {
+                if (to > from) { this._backSet(this.pairs[to], { visible: true, opacity: 0 }); jobs.push({ f: bk(to), a: 0, b: 1 }); }
+                else { this._backSet(this.pairs[to], { visible: true, opacity: 1 }); jobs.push({ f: bk(from), a: 1, b: 0 }); }
+            } else if (real(to) && !real(from)) {
+                this._backSet(this.pairs[to], { visible: true, opacity: 0 }); this._coatSet({ visible: true, opacity: 0 });
+                jobs.push({ f: bk(to), a: 0, b: 1 }); jobs.push({ f: (o) => this._coatSet({ opacity: o }), a: 0, b: 1 });
+            } else if (real(from) && !real(to)) {
+                jobs.push({ f: bk(from), a: 1, b: 0 }); jobs.push({ f: (o) => this._coatSet({ opacity: o }), a: 1, b: 0 });
+            }
+        }
+        jobs.forEach((j) => {
+            const t0 = (j.t0 || 0) * ms, t1 = (j.t1 === undefined ? 1 : j.t1) * ms, k = Math.max(2, Math.round((t1 - t0) / RAMP_STEP_MS));
+            for (let i = 1; i <= k; i++) { const o = j.a + (j.b - j.a) * rampEase(i / k); later(t0 + (t1 - t0) * i / k, () => j.f(o)); }
+        });
+        if (this.onIn) this.onIn(title);
+        if (!swap) later(ms / 2 + FLIP_LAG_MS, () => this._mid());
+        later(ms + FLIP_LAG_MS + 60, () => this._turnEnd());
+    }
+    /** The turn's middle: the card is edge-on, the names and bar change. */
+    _mid() {
+        const F = this.flip;
+        if (!F || F.mid) return;
+        F.mid = true;
+        this.at = 0; this.barKey = null;
+        if (this.lastC) this.update(this.lastWant, this.lastC);
+    }
+    /** The turn is over (or ended early): the new face whole, the old one dark, the layers' keys stopped. */
+    _turnEnd() {
+        const F = this.flip, cr = this.cr;
+        if (!F || F.ending) return;
+        F.ending = true;
+        F.timers.forEach(clearTimeout);
+        if (!F.mid) { F.mid = true; this.at = 0; this.barKey = null; if (this.lastC) this.update(this.lastWant, this.lastC); }   // (ended early: the names now)
+        F.anims.forEach((a) => { try { cr.stop(a[0], a[1]); } catch (e) { /* gone */ } });
+        const real = (f) => f < 2, both = (r) => { if (r) cr.set(r, { sx: 1, sy: 1 }); };
+        [this._cv(F.from), this._cv(F.to), this.frameRef].forEach(both);
+        if (this.shadeRef) cr.set(this.shadeRef, { visible: false });
+        if (F.from !== F.to) this._darkFace(F.from);
+        const cvTo = this._cv(F.to);
+        cr.set(cvTo, { visible: true, opacity: 1 });
+        if (this.frameRef) cr.set(this.frameRef, { visible: real(F.to), opacity: real(F.to) ? 1 : 0 });
+        if (this.bg) { if (real(F.to)) this._backSet(this.pairs[F.to], { visible: true, opacity: 1 }); this._coatSet(real(F.to) ? { visible: true, opacity: 1 } : { opacity: 0 }); }
+        this.flip = null;
+        this.disp = { title: F.title, face: F.to, settled: true, dir: F.dir };
+        this.up = true;
+        this.tp = F.to < 2 ? F.to : this.tp;
+        if (this.lastC) this.update(this.lastWant, this.lastC);       // (the names of whatever came meanwhile: its own turn is next)
+    }
+    /** A turn over at once (the full map opens, a size changes, off the cluster): its end state, now. */
+    _finish() { if (this.flip) this._turnEnd(); }
+    /** What was on display and pending is let go (layers made again). */
+    _reset() { this._finish(); this._unhold(); this.disp = null; this.wait = null; this.sent = null; }
 
     rect() {
         const s = this.place.scale, w = Math.round(SW * s), h = Math.round(SH * s);
@@ -1029,6 +1288,7 @@ class Slot {
             this.wax = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: x.x, y: x.y, w: x.w, h: x.h, iw: CW, ih: CH,
                 sampling: 'bilinear', fps: 1, visible: false });
             this.waxSent = null;
+            this.pairs[0] = { fill: this.fill, bg: this.bg, cover: null };
             const k = this.barRect();
             this.bar = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: k.x, y: k.y, w: k.w, h: k.h, iw: BAR_W, ih: BAR_H,
                 sampling: 'bilinear', fps: 2, visible: false });
@@ -1066,22 +1326,34 @@ class Slot {
 
     /**
      * The song's cover and backdrop kept to m (content()'s music, m.bg: { px, n } our decode of its cover, or null while it
-     * loads). Another song: the last one's fade out as one at once, never under this one's names.
+     * loads). Another song: the last one's cover, backdrop, names and bar stay up while this one's are made, then they turn
+     * (_turn); never a blank between (Dec 30: the last song's faded out at once and the plain tile showed till the new cover came).
      */
     _song(m) {
-        const S = this.sent;
         if (!m) {
             // off the cluster (another app's panel, no song): kept, for when this song is back
+            if (this.flip) this._finish();
+            if (this.hold) this._forget();                                  // (a skip waiting: the old song would come back under the new one's names)
             if (this.wait) { this.wait = null; this.sent = null; }          // not written yet: sent again then
-            if (this.up || this.lit) { this._still(); this.up = false; this.lit = false; this._songSet({ visible: false, opacity: 0 }); }
+            if (this.up || this.lit) { this._still(); this.up = false; this.lit = false; this._hideAll(); }
             return;
         }
+        if (this.flip) return;                                              // a turn runs: the next song starts when it ends (_turnEnd)
+        if (this.tileRef && !this.tileLit) { this.tileLit = true; this.cr.set(this.tileRef, { visible: true, opacity: 0 }); }   // (up and dark, so the cluster writes the tile before a turn needs it)
         this.lit = true;
-        if (S && S.title !== m.title) { this._out(); this.sent = null; this.wait = null; this.nativeBad = null; }
+        const S = this.sent;
+        if (S && S.title !== m.title) { this.sent = null; this.wait = null; this.nativeBad = null; }
         const now = this.sent, look = this._lookKey();
         if (now && now.look !== look) this._send(now.title, now.file ? { file: now.file } : { px: now.px, n: now.n });    // another shape or look
         else if (m.bg && !(now && (now.file || now.px === m.bg.px))) this._send(m.title, m.bg);                           // (or the car's picture replaced iTunes')
-        else if (now && !this.wait && !this.up && !this.faded) this._in();
+        else if (now && !this.wait && !this.up && !this.faded) this._arrive();
+    }
+    /** A song other than the one on display: its names wait (and it holds, see _holdStart); back to the one on display: no hold. */
+    _watch(m) {
+        const D = this.disp;
+        if (this.flip) return;
+        if (D && D.title !== m.title) { if (!this.hold || this.hold.title !== m.title) this._holdStart(m); }
+        else this._unhold();
     }
 
     /** The names' picture: whole the first time, then only the rows that changed (a new song: ~150 KB instead of 700). */
@@ -1110,33 +1382,46 @@ class Slot {
             const k = (i + 1) / n, a = out ? 1 - k : k;
             try { [this.ref, this.bar].forEach((r) => { if (r) this.cr.set(r, { opacity: a }); }); } catch (e) { /* next */ }
         }, i * 28));
-        if (!this.sent || this.wait) return;                    // (no cover up: _check or _song shows it once not faded)
-        if (!out) this._in();
-        else if (this.up) { this.up = false; this._steps(Array.from({ length: n }, (x, i) => 1 - (i + 1) / n), 28); }
+        if (this.flip) this._finish();                          // (Dec 30: a turn running as the map opens ends at once, then fades out as one)
+        if (out) { if (this.up) { this.up = false; this._steps(Array.from({ length: n }, (x, i) => 1 - (i + 1) / n), 28); } }
+        else if (this.disp || (this.sent && !this.wait)) this._in();     // (no cover up: _check or _song shows it once not faded)
+    }
+
+    /** The names picture's and the bar's own words for the settings and the song on display. */
+    _decorate(m) {
+        const D = this.disp;
+        m.size = this.music.size; m.back = !!this.music.textBack; m.barBack = !!this.music.back; m.bmw = this._bmwOn(); m.barW = this.music.bar; m.barTime = this.music.time;
+        m.tile = !(D && D.settled);                       // (a card of its own shows the tile once a song is on display: Slot._turn)
     }
 
     update(want, c) {
         if (!this.ref) return;
         try {
-            const show = !!(want && c);
-            if (show) {
-                if (c.music) { c.music.size = this.music.size; c.music.back = !!this.music.textBack; c.music.barBack = !!this.music.back; c.music.bmw = this._bmwOn(); c.music.barW = this.music.bar; c.music.barTime = this.music.time; }
-                const key = JSON.stringify(c, (k, v) => (k === 'cover' || k === 'bg' || k === 'pos' ? undefined : v));
+            this.lastWant = want; this.lastC = c;
+            const show = !!(want && c), mus = show && c.music ? c.music : null;
+            if (mus && !this.waiting) this._watch(mus);
+            // (Dec 30) names and bar wait for the turn's middle: cc is what to draw, or null
+            const cc = show ? this._ccFor(c) : null;
+            if (show && cc) {
+                if (cc.music) this._decorate(cc.music);
+                const key = JSON.stringify(cc, (k, v) => (k === 'cover' || k === 'bg' || k === 'pos' || k === 'dir' ? undefined : v));
                 const now = Date.now();
                 if (key !== this.key && now - this.at >= MIN_MS) {
                     this.key = key; this.at = now;
-                    this._sendPicture(draw(c, this.fonts));
+                    this._sendPicture(draw(cc, this.fonts));
                 }
             }
             if (show !== this.shown) { this.shown = show; this.cr.set(this.ref, { visible: show }); this.note('slot: ' + (show ? 'show' : 'hide')); }
             // the progress bar: its own small picture, at most once a second
-            const bm = show && c && c.music && c.music.dur && c.music.pos !== null ? c.music : null;
-            if (this.bar && bm) {
-                const bk = Math.floor(bm.pos / 1000) + '/' + bm.dur + '/' + JSON.stringify(this.music);
-                if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends, light: this._bmwOn() }), full); }
+            if (!(show && !cc)) {
+                const bm = show && cc && cc.music && cc.music.dur && cc.music.pos !== null ? cc.music : null;
+                if (this.bar && bm) {
+                    const bk = Math.floor(bm.pos / 1000) + '/' + bm.dur + '/' + JSON.stringify(this.music);
+                    if (bk !== this.barKey) { const full = !this.barKey; this.barKey = bk; this._sendBar(drawBar(bm, this.fonts, { w: this.music.bar, h: this.music.thick, time: this.music.time, ends: this.music.ends, light: this._bmwOn() }), full); }
+                }
+                if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
             }
-            if (this.bar && !!bm !== this.barShown) { this.barShown = !!bm; this.cr.set(this.bar, { visible: !!bm }); }
-            if (!this.waiting) this._song(show && c.music ? c.music : null);
+            if (!this.waiting) this._song(mus);
         } catch (e) { this.note('slot: ' + e.message); }
     }
 
@@ -1146,14 +1431,17 @@ class Slot {
         try {
             if (this.fx) this._fxLayers();
             const b = this.bgRect(), x = this.boxRect();
-            this.cr.set(this.bg, { x: b.x, y: b.y, w: b.w, h: b.h });
-            if (this.fill) this.cr.set(this.fill, { x: x.x, y: x.y, w: x.w, h: x.h });
+            this.pairs.forEach((P) => {
+                if (!P) return;
+                this.cr.set(P.bg, { x: b.x, y: b.y, w: b.w, h: b.h });
+                if (P.fill) this.cr.set(P.fill, { x: x.x, y: x.y, w: x.w, h: x.h });
+                if (P.fill && (this._fxOn() || !geoFor(this.shape, this.look).fill)) this.cr.set(P.fill, { visible: false });
+            });
             if (this.wax) this.cr.set(this.wax, { x: x.x, y: x.y, w: x.w, h: x.h });
-            if (this.fill && (this._fxOn() || !geoFor(this.shape, this.look).fill)) this.cr.set(this.fill, { visible: false });
         } catch (e) { /* next */ }
     }
-    /** The backdrop's layer (its fill, and the finish's coat on it, when there are) set as one. */
-    _bgSet(o) {
+    /** The backdrop's layers (its fill when there is one) of face f, with the coat, set as one. */
+    _bgSet(o, f) {
         const fx = this._fxOn();
         if (this.fx) this.fx.refs.forEach((x) => {
             if (o.opacity !== undefined) this.cr.uniform(x, 'u_a', [o.opacity]);
@@ -1161,9 +1449,18 @@ class Slot {
         });
         if (fx) { if (this.plain !== false) { this.plain = false; [this.bg, this.fill, this.wax].forEach((x) => { if (x) this.cr.set(x, { visible: false }); }); this.waxSent = null; } return; }
         this.plain = true;
-        this.cr.set(this.bg, o);
-        if (this.fill) { if (geoFor(this.shape, this.look).fill) this.cr.set(this.fill, o); else this.cr.set(this.fill, { visible: false }); }
-        if (!this.wax) return;
+        this._backSet(this.pairs[f || 0], o);
+        this._coatSet(o);
+    }
+    /** One pair's sharp backdrop and its fill (the fill only in the zoom modes that have one). */
+    _backSet(P, o) {
+        if (!P) return;
+        this.cr.set(P.bg, this.shape === 'off' ? { visible: false } : o);
+        if (P.fill) { if (geoFor(this.shape, this.look).fill) this.cr.set(P.fill, o); else this.cr.set(P.fill, { visible: false }); }
+    }
+    /** The finish's coat (BMW's numbers, the glossy sheen): one layer over whichever backdrop is up, so a turn never doubles or flickers it. */
+    _coatSet(o) {
+        if (!this.wax || this._fxOn()) return;
         const on = this.shape !== 'off' && ((this.look.wax || 0) > 0 || hasNums(this.shape, this.look));
         if (on) {
             const k = this.shape + JSON.stringify(this.look);
@@ -1178,7 +1475,8 @@ class Slot {
         if (this.ref) { try { const r = this.rect(); this.cr.set(this.ref, { x: r.x, y: r.y, w: r.w, h: r.h }); } catch (e) { /* next */ } }
         if (this.bar) { try { const k = this.barRect(); this.cr.set(this.bar, { x: k.x, y: k.y, w: k.w, h: k.h }); } catch (e) { /* next */ } }
         this._bgPlace();
-        if (this.coverRef) { try { const c = this.coverRect(this.coverN); this.cr.set(this.coverRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
+        const cr = this.coverN ? this.coverRect(this.coverN) : null;
+        if (cr) [this.pairs[0] && this.pairs[0].cover, this.pairs[1] && this.pairs[1].cover, this.tileRef, this.shadeRef].forEach((x) => { if (x) { try { this.cr.set(x, { x: cr.x, y: cr.y, w: cr.w, h: cr.h }); } catch (e) { /* next */ } } });
         if (this.frameRef) { try { const c = this.frameRect(this.coverN); this.cr.set(this.frameRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
     }
 }
