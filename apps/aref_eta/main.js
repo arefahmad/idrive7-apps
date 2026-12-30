@@ -417,10 +417,19 @@ mgu.run({
                 if (!full.near() && strip.mapReal && strip.mapReal !== strip.map.state) strip.map = { state: strip.mapReal, at: Date.now() };
             }), 500);
             const buttons = new FM.Buttons({ note: note2, told: (text) => { try { say(text); } catch (e) { /* the page isn't up */ } },
-                learned: () => strip.cfg.mapButton || null, save: (b) => { strip.cfg.mapButton = b; strip.save(); },
+                learned: () => strip.cfg.mapButton || null, save: (b) => { strip.cfg.mapButton = b; strip.save(); setTimeout(() => learnDone(), 0); },
                 flip: guard('flip', (how) => { note2('pressed twice: ' + how); if (ctx.settings.get('full_map') !== false || full.want) full.toggle(); }) });
             // Settings > Pick the full map button: on for LEARN_MS, then off by itself
-            const learnButton = guard('learn', () => { if (ctx.settings.get('full_map_learn') !== true) return; ctx.settings.set('full_map_learn', false); buttons.learn(); });
+            let learnOff = null;
+            const learnDone = () => { clearTimeout(learnOff); learnOff = null; if (ctx.settings.get('full_map_learn') === true) ctx.settings.set('full_map_learn', false); };
+            const learnButton = guard('learn', () => {
+                // (Dec 30, Aref: "I can't even turn it on": it went off in the same moment, before the row could show it. On till a button is picked, or 20 s)
+                if (ctx.settings.get('full_map_learn') !== true) { if (learnOff) { clearTimeout(learnOff); learnOff = null; buttons.stopLearning(); } return; }
+                if (learnOff) return;
+                learnOff = setTimeout(guard('learn end', () => { learnOff = null; if (buttons.learning()) buttons.stopLearning(); learnDone(); }), FM.LEARN_MS);
+                buttons.learn();
+            });
+            if (ctx.settings.get('full_map_learn') === true) ctx.settings.set('full_map_learn', false);      // (left on by a restart)
             ctx.settings.onChange(learnButton);
             full.want = ctx.settings.get('full_map_on') === true;       // as it was left
             const watchButton = (iface, field, fn) => ctx.signals.watch(iface, '1', { [field]: guard(field, fn) }, log).then(

@@ -150,7 +150,7 @@ function softGlow(cv, cx, cy, rx, ry, maxA) {
 }
 
 const SOFT_WHITE = [208, 209, 215, 255];      // the artist and the time over the light shade (GRAY was faint on a bright cover)
-const NIGHT = [6, 8, 16, 255], SHADE = 0.5, GLOW_R = 3, GLOW_A = 0.6;
+const NIGHT = [6, 8, 16, 255], SHADE = 0, GLOW_R = 3, GLOW_A = 0.85;      // (Dec 30, Aref: on a white cover the wide shade, 0.5, made the middle darker than the edges: only the letters' own shadow now, a little stronger)
 /** A soft shadow under text: what paint(canvas, top) writes, blurred and laid under it, in the strip y0 .. y0 + h. */
 function textGlow(cv, paint, y0, h) {
     const q = new Canvas(cv.w, h); q.clear([0, 0, 0, 0]); paint(q, y0);
@@ -204,7 +204,7 @@ function draw(c, fonts) {
             // light, wide one in the cluster's own night blue, darkest behind the names and gone long before the picture's
             // edges; the letters themselves are kept readable by a small soft shadow of their own (textGlow)
             const A = SHADE, L = x0 + 34, R = x0 + n - 34, T = y0 + n * 0.45, Bt = y0 + n + 62, ease = (t) => (t >= 1 ? 0 : 1 - t * t * t * (t * (6 * t - 15) + 10));
-            for (let y = 0; y < SH; y++) {
+            if (A > 0) for (let y = 0; y < SH; y++) {
                 const dy = y < T ? (T - y) / T : y > Bt ? (y - Bt) / (SH - Bt) : 0;
                 for (let x = 0; x < SW; x++) {
                     const dx = x < L ? (L - x) / L : x > R ? (x - R) / (SW - R) : 0, a = A * ease(Math.sqrt(dx * dx + dy * dy));
@@ -288,7 +288,11 @@ function drawBar(m, fonts, st) {
     }
     if (st.time === 'above' && bladeTop !== null) cv.text(tt, bx + bw, bladeTop - 3, 18, WHITE, Object.assign({ align: 'right' }, M));
     else if (st.time === 'above') cv.text(tt, bx + bw, BAR_Y - 12, 20, WHITE, Object.assign({ align: 'right' }, M));
-    else cv.text(tt, bx + bw + 10, BAR_Y + 6, 18, st.light ? SOFT_WHITE : GRAY, M);
+    else {
+        // (Dec 30: no wide shade under it any more: a thin dark rim keeps it readable on a white cover)
+        if (st.light) [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1]].forEach((d) => cv.text(tt, bx + bw + 10 + d[0], BAR_Y + 6 + d[1], 18, [6, 8, 16, 90], M));
+        cv.text(tt, bx + bw + 10, BAR_Y + 6, 18, st.light ? WHITE : GRAY, M);
+    }
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
 
@@ -308,7 +312,7 @@ const BG = { dx: 66, dy: 14, w: 525, h: 520 };
 // BMW's own gauge face, clockwise, in cluster px at the default place (his photos of Dec 30, measured from our own drawing in them): the ring's thin line from the top left, then its side
 // beside the map from the bottom corner up, 2 px past it so no sliver of BMW's face shows there (two straight lines, round where they meet) to the thin band under the 100
 const FACE_RING = [[1300, 92.7], [1332, 95.2], [1395.1, 103.6], [1425, 108], [1450, 112], [1490.2, 118], [1532.2, 128.6], [1552.4, 134], [1580.7, 145.7], [1606.1, 160.3], [1636.5, 182.1], [1656.4, 198.8], [1676.9, 216.5], [1697, 236], [1719, 258.1], [1738.4, 279.2], [1753.2, 301.3], [1761.8, 319.9], [1765.7, 341.7], [1765, 362.5], [1759.9, 383.1], [1748.1, 411.4], [1734.6, 438.3], [1718.4, 466.8], [1692.1, 509.4], [1672, 537.4], [1647.9, 565.8], [1629.2, 583.8], [1610, 594], [1579.8, 601], [1530, 603.5], [1424, 604]];
-const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1252, 110], [1242, 90], [1300, 92]], FACE_ROUND = [0, 60, 60, 26, 0, 0];
+const FACE_SIDE = [[1424, 604], [1514, 369], [1519, 331], [1364, 122], [1252, 110], [1242, 90], [1300, 92]], FACE_ROUND = [0, 60, 60, 110, 0, 0];     // (Dec 30: 26 at the top read as a bend)
 /** A line through the points made smooth (Catmull-Rom, then evened out); its ends stay. */
 function smoothLine(P, rounds) {
     const n = P.length, at = (i) => P[Math.max(0, Math.min(n - 1, i))];
@@ -424,6 +428,19 @@ function edgesOf(s) {
     return (s.edges = E);
 }
 // squared weights: smooth where an edge turns from one side to the next (no crease in a round fade)
+/**
+ * An edge's fade. The thin band of the bmw shape under the 100 (cluster y < 130, left of x 1480) is ~20 px high: with the top's fade and the
+ * bottom's (a slant facing down) it was never full, a gray wisp on a white cover (Dec 30, his photo). Its underside is crisp, its top nearly.
+ */
+const edgeWidth = (e, L, beside) => {
+    const w = widthFor(e.nx, e.ny, L, beside);
+    if (!beside || L.edges !== 'bmw') return w;
+    const x = BOX0.x + (e.ax + e.ex / 2) * BG.w, y = BOX0.y + (e.ay + e.ey / 2) * BG.h;
+    if (y > 160 || x > 1480) return w;
+    if (e.ny > 0) return Math.min(w, L.left);
+    const t = Math.max(0, Math.min(1, (x - 1340) / 140));
+    return L.left + (w - L.left) * t * t * (3 - 2 * t);
+};
 const widthFor = (nx, ny, L, beside) => {
     if (L.ring !== undefined) { const t = Math.max(0, Math.min(1, (nx + 0.35) / 0.3)); return L.inner + (L.ring - L.inner) * t * t * (3 - 2 * t); }   // (bmwMasks: the side beside the map faces left)
     const r = Math.max(nx, 0), l = Math.max(-nx, 0), b = Math.max(ny, 0), t = Math.max(-ny, 0);
@@ -515,7 +532,7 @@ function backdropMask(shape, L, geo, W, H, js) {
         const s1 = SHAPES[shape] || SHAPES.bmw;
         if (!js && PX && PX.ready() && s1.poly) {
             const sf = s1 === SHAPES.bmw ? { x: 0, y: 0, s: 1 } : SAFE, E1 = edgesOf(s1), F = new Float32Array(E1.length * 6);
-            E1.forEach((e, i) => F.set([e.ax, e.ay, e.ex, e.ey, 1 / (e.ex * e.ex + e.ey * e.ey), Math.pow(sf.s / widthFor(e.nx, e.ny, L, s1 === SHAPES.bmw), 2)], i * 6));
+            E1.forEach((e, i) => F.set([e.ax, e.ay, e.ex, e.ey, 1 / (e.ex * e.ex + e.ey * e.ey), Math.pow(sf.s / edgeWidth(e, L, s1 === SHAPES.bmw), 2)], i * 6));
             const A = PX.mask(F, { W: W, H: H, mw: MW, mh: MH, geo: geo, safe: sf, opacity: L.opacity });
             if (A) return keep(A);
         }
@@ -539,7 +556,7 @@ function backdropMask(shape, L, geo, W, H, js) {
                 for (let i = 0; i < E.length; i++) {
                     const e = E[i], t = Math.max(0, Math.min(1, ((u - e.ax) * e.ex + (v - e.ay) * e.ey) / (e.ex * e.ex + e.ey * e.ey)));
                     const de = Math.hypot(u - e.ax - e.ex * t, v - e.ay - e.ey * t) * k;
-                    const q = de / widthFor(e.nx, e.ny, L, s0 === SHAPES.bmw);
+                    const q = de / edgeWidth(e, L, s0 === SHAPES.bmw);
                     if (q < a) a = q;
                 }
             }
@@ -771,7 +788,7 @@ function turnKeys(ms, side) {
     for (let i = 0; i <= N; i++) {
         const u = i / N, th = Math.PI * flipEase(u), w = Math.abs(Math.cos(th)), sy = 1 - FLIP_LIFT * Math.sin(th);
         const sx = side === 'old' ? (u <= 0.5 ? w : 0) : side === 'new' ? (u >= 0.5 ? w : 0) : w;
-        out.push(Math.round(ms * u) + ':' + Math.max(FLAT, sx).toFixed(4) + ',' + sy.toFixed(4) + ',1');
+        out.push(Math.round(ms * u) + ':' + Math.max(FLAT, sx).toFixed(4) + ',' + (sx <= FLAT ? FLAT : sy).toFixed(4) + ',1');      // (flat both ways: a full-height one could show as a 1 px line)
     }
     return out.join(' ');
 }
@@ -1187,7 +1204,7 @@ class Slot {
         const real = (f) => f < 2;
         // the new face: up, but flat (nothing drawn) until the middle
         let turning = !swap && typeof cr.animate === 'function';
-        if (from !== to) cr.set(cvTo, turning ? { visible: true, opacity: 1, sx: FLAT, sy: 1 } : { visible: true });
+        if (from !== to) cr.set(cvTo, turning ? { visible: true, opacity: 1, sx: FLAT, sy: FLAT } : { visible: true });
         if (turning && !an(cvFrom, { property: 'scale', keys: turnKeys(ms, from === to ? 'all' : 'old') })) {
             turning = false; if (from !== to) cr.set(cvTo, { sx: 1, sy: 1, opacity: 0 });
         }

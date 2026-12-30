@@ -47,7 +47,7 @@ modes.forEach(([zoom, amt]) => {
     let dent = 0; for (let i = 1; i < P.length - 1; i++) { const a = P[i - 1], b = P[i], c = P[i + 1]; if (b[0] > 1560 && (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -0.5) dent++; }
     ok(dent === 0, 'bmw shape: no dent along the ring');
     const line = (x0, y0, x1, y1) => { let m = 0; for (let t = 0; t <= 1; t += 0.05) m = Math.max(m, near(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)); return m; };
-    ok(line(1430, 588, 1484, 447) < 1 && line(1379, 142, 1478, 275) < 1, 'bmw shape: both lines beside the map are straight');
+    ok(line(1430, 588, 1484, 447) < 1 && line(1402, 173, 1478, 275) < 1, 'bmw shape: both lines beside the map are straight');
     const A = S.backdropMask('bmw', { top: 0.12, bottom: 0.12, left: 0.015, right: 0.25, opacity: 1, edges: 'custom' }, S.FULL_GEO, 525, 520);
     let step = 0; for (let y = 1; y < 520; y++) for (let x = 300; x < 525; x++) { const o = y * 525 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - 525])); }
     ok(step <= 9, 'his fades: no visible step anywhere toward the ring', step + ' of 255 at most');

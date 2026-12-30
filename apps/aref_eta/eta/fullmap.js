@@ -61,6 +61,7 @@ class Buttons {
     _note(k, v) { const n = this.noted[k] = this.noted[k] || { last: undefined, n: 0 }; if (v === n.last || n.n >= 30) return; n.last = v; n.n++; this.o.note('button ' + k + ': ' + v); }
     learning() { return this.now() < this.until; }
     learn() { this.seen = {}; this.until = this.now() + LEARN_MS; this.o.note('full map button: waiting for a double press'); if (this.o.told) this.o.told('Press the button you want twice.'); }
+    stopLearning() { this.until = 0; this.seen = null; }
     onStalk(v) {
         const raw = v && typeof v === 'object' ? v.operationColumnStalks : v;
         this._note('stalk', say(raw)); this.stalk.feed(raw, this.now());
