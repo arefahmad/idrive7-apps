@@ -42,6 +42,9 @@ const GUIDANCE = ['1000200', '1000201', '1000210', '1000211', '1000300', '100030
 const CLEAR_MS = 1500, MODE_GRACE_MS = 2500, FAST_MS = 4000, FAST_POLL_MS = 250, STATUS_STALE_MS = 10000;
 const GUIDE_GAP_MS = 15000;          // BMW's guidance spot cleared longer than this: not a notice
 const POPUP_POLL_MS = 700, POPUP_HOLD_MS = 1300, POPUP_MAX_MS = 60000, TOGGLE_HOLD_MS = 3000;   // a safety net: something up longer isn't a pop-up
+// (Dec 30, Aref: heated steering, the ETA left and came back slowly) the car's own heated-steering signal steps the strip aside
+// before the next status read; no pop-up in the slots within EARLY_MS: it comes back (earlyPopup)
+const EARLY_MS = 700;
 const DESIGN = require('./design');
 const SLOT = require('./slot');
 const IW = LOOK.IW, IH = LOOK.IH;         // the image; the rect on the cluster scales it (bilinear)
@@ -157,6 +160,8 @@ class Strip {
                     if (state !== this.map.state) this.note('cluster: map ' + state + (holder ? ' by ' + holder : ''));
                     this.map = { state: state, at: Date.now() };
                     if (state === 'shown' && this.pending) this.update(this.pending.route, this.pending.arrival);
+                    // (Dec 30: with no map a moment ago nothing was pending, and the ETA came on the next 1 s tick: up to 0.7 s after the map)
+                    else if (state === 'shown' && !this.shown) this._changed();
                     return;
                 }
                 if (name !== 'panel') return;
@@ -355,13 +360,50 @@ class Strip {
         if (pop) {
             if (!(now < (this.hideUntil || 0)) && pop !== 'guidance gone') this.note('BMW pop-up in slot ' + pop + ': the ETA steps aside');
             // a toggle pop-up (0x200: heated steering and such) is in the slot ~0.5 s but on the cluster ~3 s
-            const wasHidden = now < (this.hideUntil || 0);
-            this.hideFor(/^0x200 /.test(pop) ? TOGGLE_HOLD_MS : POPUP_HOLD_MS);
+            const wasHidden = now < (this.hideUntil || 0), toggle = /^0x200 /.test(pop);
+            if (this.earlyAt) { this.note('BMW pop-up ' + (now - this.earlyAt) + ' ms after the heated-steering signal'); this.earlyAt = 0; }
+            this.popKind = toggle ? 'toggle' : pop === 'guidance gone' ? 'guide' : 'slot';
+            this.popHide(toggle ? TOGGLE_HOLD_MS : POPUP_HOLD_MS);
+            // (Dec 30) while BMW's guidance spot is gone the status is read every 250 ms, so its return is seen at once
+            if (this.popKind === 'guide') this.fastUntil = Math.max(this.fastUntil || 0, now + 1000);
             if (!wasHidden) this._changed();       // out now, not at the next second's route update
+        } else if (this.popKind === 'guide') {
+            // (Dec 30) the guidance spot is back: the notice is over, the ETA comes back now, not after the 1.3 s hold and the next 1 s tick
+            this.popKind = null;
+            if ((this.hideUntil || 0) <= (this.popUntil || 0)) this.hideUntil = 0;     // (a Check Control message's own hide stays)
+            this.popUntil = 0;
+            this._changed();
         }
     }
 
-    hideFor(ms) { this.hideUntil = Math.max(this.hideUntil || 0, Date.now() + ms); }   // the longer of two hides wins
+    hideFor(ms) {
+        this.hideUntil = Math.max(this.hideUntil || 0, Date.now() + ms);   // the longer of two hides wins
+        // (Dec 30) back when it ends, not at the next 1 s route tick
+        clearTimeout(this.hideTimer);
+        this.hideTimer = setTimeout(() => {
+            this.hideTimer = null;
+            if (this.earlyAt && Date.now() >= (this.hideUntil || 0)) { this.note('no BMW pop-up after the heated-steering signal: the ETA is back'); this.earlyAt = 0; }
+            this._changed();
+        }, Math.max(0, this.hideUntil - Date.now()) + 20);
+        if (this.hideTimer.unref) this.hideTimer.unref();
+    }
+    /** A BMW pop-up hides the ETA for ms; popUntil tells the way back (a short fade) from a Check Control message's (the spring). */
+    popHide(ms) { this.popUntil = Math.max(this.popUntil || 0, Date.now() + ms); this.hideFor(ms); }
+    /**
+     * The car's heated-steering signal (SteeringWheelClimate.heatingState changed): the pop-up is coming, and this arrives
+     * ~0.1-0.3 s before the status read sees it (Dec 21 and 30 logs). Out in one step now; if no pop-up shows in the slots
+     * within EARLY_MS (a signal at engine start, say) it comes back by itself. Never written to the car.
+     */
+    earlyPopup() {
+        const now = Date.now();
+        if (!this.shown && now >= (this.hideUntil || 0)) return;       // nothing of ours on the cluster: nothing to step aside
+        const wasHidden = now < (this.hideUntil || 0);
+        if (!wasHidden) { this.earlyAt = now; this.note('heated-steering signal: the ETA steps aside'); }
+        if (!this.popKind) this.popKind = 'early';
+        this.popHide(EARLY_MS);
+        this.fastUntil = Math.max(this.fastUntil || 0, now + EARLY_MS + 1000);     // the slots read every 250 ms, to see the pop-up (or none)
+        if (!wasHidden) this._changed();
+    }
     /** Apple or BMW type, for the ETA and the second slot (the same fonts object, changed in place). */
     setFont(name) {
         if (name === 'bmw' && this.families && !this.families.bmw && this.fontSrc) {
@@ -472,7 +514,10 @@ class Strip {
             if (want !== this.shown) {
                 this.shown = want;
                 // a BMW notice: out at once (the spring-out takes ~0.35 s, the notice's own animation about as long)
-                if (want) this.springIn(); else if (Date.now() < (this.hideUntil || 0)) this.quickOut(); else this.springOut();
+                // (Dec 30) back from a BMW pop-up: a short fade, not the 0.56 s spring
+                if (want) { if (this.outBy === 'pop') this.fadeIn(); else this.springIn(); this.outBy = null; }
+                else if (Date.now() < (this.hideUntil || 0)) { this.quickOut(); this.outBy = Date.now() < (this.popUntil || 0) ? 'pop' : null; }
+                else { this.springOut(); this.outBy = null; }
                 this.note('cluster: ' + (want ? 'show ' + p.map((q) => q.v + (q.u ? ' ' + q.u : '')).join(' · ') : 'hide'));
             }
         } catch (e) { this.state.reason = 'draw: ' + e.message; }
@@ -514,6 +559,18 @@ class Strip {
             // squeezed until a BMW pop-up hid and showed it again: the cluster takes the panel back a moment after
             // the app starts, and the spring could stall on its first, 30 %-wide key)
             [650, 4000, 12000].forEach((ms) => this._springAt(ms, () => this._settle()));
+        } catch (e) { this.cr.set(this.ref, { visible: true, opacity: 1 }); }
+    }
+    /** Back after a BMW pop-up: in 150 ms at full size (opacity steps), no spring. */
+    fadeIn() {
+        this._springStop();
+        try {
+            this._blurNow();
+            this._springAnim('scale', '0:1,1,1 40:1,1,1');
+            this.cr.set(this.ref, { opacity: 0, visible: true });
+            if (this.blurRef) this.cr.set(this.blurRef, { opacity: 0, visible: false });
+            [[0, 0.3], [50, 0.65], [100, 0.9], [150, 1]].forEach((x) => this._op(x[0], x[1], null));
+            [400, 3000].forEach((ms) => this._springAt(ms, () => this._settle()));      // (as springIn: the end state, set outright)
         } catch (e) { this.cr.set(this.ref, { visible: true, opacity: 1 }); }
     }
     /** The strip at full size and opacity, no spring running (its end state, set outright). */

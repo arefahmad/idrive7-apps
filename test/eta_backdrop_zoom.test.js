@@ -32,10 +32,27 @@ modes.forEach(([zoom, amt]) => {
 // 'whole': the cover's square lies inside the face (its corners and edges)
 {
     const g = S.geoFor('bmw', { zoom: 'blur', zoomAmt: 'whole' }), src = require('fs').readFileSync(path.join(R, 'apps/aref_eta/eta/slot.js'), 'utf8');
-    const P = JSON.parse(src.match(/bmw: poly\((\[\[.*?\]\])\)/s)[1]);
+    const P = S.faceOutline();
     const inside = (u, v) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[j], b = P[i]; if ((b[1] > v) !== (a[1] > v) && u < (a[0] - b[0]) * (v - b[1]) / (a[1] - b[1]) + b[0]) c = !c; } return c; };
     let out = 0; for (let t = 0; t <= 1; t += 0.05) [[g.u0 + g.su * t, g.v0], [g.u0 + g.su * t, g.v0 + g.sv], [g.u0, g.v0 + g.sv * t], [g.u0 + g.su, g.v0 + g.sv * t]].forEach((p) => { if (!inside(p[0], p[1])) out++; });
     ok(out === 0, 'whole: the entire cover sits inside the face', Math.round(g.sv * 520) + ' px square, ' + out + ' edge points outside');
+}
+// the shape is BMW's own gauge face (Dec 30, Aref: edges visible, the left not straight): on the ring's thin line as measured on
+// his bare-gauge photo, no dent anywhere, and two straight lines beside the map
+{
+    const P = S.faceOutline().map((q) => [1269 + q[0] * 525, 94 + q[1] * 520]);
+    const near = (x, y) => Math.min.apply(null, P.map((q, i) => { const r = P[(i + 1) % P.length], ex = r[0] - q[0], ey = r[1] - q[1], t = Math.max(0, Math.min(1, ((x - q[0]) * ex + (y - q[1]) * ey) / (ex * ex + ey * ey || 1))); return Math.hypot(x - q[0] - ex * t, y - q[1] - ey * t); }));
+    const ring = [[1425, 108], [1532, 129.5], [1605, 162], [1675, 218.5], [1736, 281], [1761.5, 342], [1744, 410], [1690, 512], [1647, 565], [1580, 602.5]].map((q) => near(q[0], q[1]));
+    ok(Math.max.apply(null, ring) < 3, 'bmw shape: on the ring\'s own line', Math.max.apply(null, ring).toFixed(1) + ' px at most');
+    let dent = 0; for (let i = 1; i < P.length - 1; i++) { const a = P[i - 1], b = P[i], c = P[i + 1]; if (b[0] > 1560 && (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -0.5) dent++; }
+    ok(dent === 0, 'bmw shape: no dent along the ring');
+    const line = (x0, y0, x1, y1) => { let m = 0; for (let t = 0; t <= 1; t += 0.05) m = Math.max(m, near(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)); return m; };
+    ok(line(1430, 588, 1484, 447) < 1 && line(1379, 142, 1478, 275) < 1, 'bmw shape: both lines beside the map are straight');
+    const A = S.backdropMask('bmw', { top: 0.12, bottom: 0.12, left: 0.015, right: 0.25, opacity: 1, edges: 'custom' }, S.FULL_GEO, 525, 520);
+    let step = 0; for (let y = 1; y < 520; y++) for (let x = 300; x < 525; x++) { const o = y * 525 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - 525])); }
+    ok(step <= 9, 'his fades: no visible step anywhere toward the ring', step + ' of 255 at most');
+    const mean = S.NUMBERS.slice(3, 6).map((n) => { let t = 0, k = 0; for (let y = n[1]; y < n[3]; y++) for (let x = n[0]; x < n[2]; x++) { t += (A[(y - 94) * 525 + x - 1269] || 0); k++; } return Math.round(t / k); });
+    ok(Math.max.apply(null, mean) <= 20, 'his fades: the 40, 20 and 0 stay readable', mean.join(' '));
 }
 // the 0 and the battery icon stay clear in every mode (sharp and fill)
 modes.forEach(([zoom, amt]) => {
@@ -117,18 +134,23 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         while (!seen(at(25)) && Date.now() - t0 < 4000) await wait(5);
         ok(Date.now() - t0 < 800, 'no write counts at all: shown after a short wait', (Date.now() - t0) + ' ms');
     }
-    {   // Like BMW's edges: the numbers are never covered, the art reaches the ring, and it's still one fade
-        const box = { x: 1268, y: 94, w: 525, h: 520 }, M = S.bmwMasks(box), at = (A, X, Y) => A[Math.floor((Y - box.y) / box.h * 416) * 416 + Math.floor((X - box.x) / box.w * 416)] || 0;
-        let worst = 0; S.NUMBERS.forEach((n) => { for (let X = Math.max(n[0], box.x); X < Math.min(n[2], box.x + box.w); X += 2) for (let Y = Math.max(n[1], box.y); Y < Math.min(n[3], box.y + box.h); Y += 2) worst = Math.max(worst, at(M.over, X, Y)); });
-        ok(worst === 0, 'BMW edges: nothing laid over a number', 'most ' + worst);
-        ok(at(M.over, 1600, 330) > 230 && at(M.light, 1700, 330) > 200 && at(M.light, 1450, 560) > 150, 'BMW edges: the art is full inside, near the ring and in the bottom left corner', [at(M.over, 1600, 330), at(M.light, 1700, 330), at(M.light, 1450, 560)].join(' '));
-        ok(at(M.light, 1290, 300) === 0 && at(M.light, 1780, 340) === 0, 'BMW edges: nothing over the map or past the ring');
-        const { cr, sl, at: layer } = cluster({ fx: true }); sl.setLook({ edges: 'bmw', zoom: 'blur', zoomAmt: '1.15', wax: 1 }); sl.update(true, song('One'));
-        ok(sl.showCarCover('One', COV + 'a.jpg') === false, 'BMW edges: our own decode (a file cannot go into a shader picture)');
-        const t0 = Date.now(); sl.update(true, song('One', art(50))); while (!seen(layer(25)) && Date.now() - t0 < 3000) await wait(5);
-        ok(Date.now() - t0 < 900, 'BMW edges: shown once the art is written', (Date.now() - t0) + ' ms'); await wait(400);
-        ok(cr.fx.every((f) => f.a === 1 && f.vis) && layer(25).op === 1 && !layer(21).vis, 'BMW edges: art and cover full together, the old layers off');
-        sl.update(false, song('One')); ok(cr.fx.every((f) => !f.vis), 'BMW edges: off the cluster, hidden');
+    {   // Like BMW's (Dec 30): the cover unbroken to the ring, BMW's numbers drawn on it, whatever the fades; none with the engine off
+        const at = (A, X, Y) => A[(Y - 94) * 525 + X - 1269], look = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o), W = (o) => S.waxCoat('bmw', look(o)), M = (o) => S.backdropMask('bmw', Object.assign({ top: 0.05, bottom: 0.05, left: 0.015, right: 0.05 }, look(o)), S.FULL_GEO, 525, 520);
+        const A = M({ nums: true });
+        ok(at(A, 1676, 256) > 230 && at(A, 1586, 178) > 230 && at(A, 1740, 370) > 200, 'like BMW: no hole round the 20, the 40, the 0', [at(A, 1676, 256), at(A, 1586, 178), at(A, 1740, 370)].join(' '));
+        ok(at(A, 1775, 345) === 0 && at(A, 1630, 160) === 0 && at(A, 1400, 300) === 0, 'like BMW: nothing past the ring or over the map');
+        const D = require(path.join(R, 'apps/aref_eta/eta/digits.js')).numbers(), px = (P, X, Y) => { const o = ((Y - 94) * 525 + X - 1269) * 4; return [P[o], P[o + 3]]; };
+        // a number as it's seen on a black cover: BMW's own under the cover's fade, ours on it
+        const seen2 = (P, A1) => { const v = []; D.forEach((n) => { for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) { const X = n.x + x, Y = n.y + y; if (n.a[y * n.w + x] < 15 || X < 1271 || Y < 96) continue; const m = Math.min(1, at(A1, X, Y) / 240), q = px(P, X, Y), a = q[1] / 255; v.push(238 * (1 - m) * (1 - a) + q[0] * a); } }); v.sort((x, y) => x - y); return [Math.round(v[Math.floor(v.length / 100)]), v.length]; };
+        const on = seen2(W({ nums: true }), A); ok(on[1] > 1500 && on[0] > 190, 'like BMW: every number whole on the cover', 'darkest ' + on[0] + ' of 238');
+        [0.05, 0.12, 0.25, 0.45].forEach((f) => { const o = { edges: 'custom', top: f, bottom: f, right: f, left: 0.015, nums: true }, q = seen2(W(o), M(o)); ok(q[0] > 190, 'his own edges, fade ' + f + ': the numbers do not fade', 'darkest ' + q[0] + ' of 238'); });
+        const sum = (P) => { let t = 0; for (let i = 3; i < P.length; i += 4) t += P[i]; return t; };
+        ok(sum(W({ nums: 'off' })) === 0 && sum(W({ nums: false })) === 0, 'engine off, or another gauge: no number of ours');
+        ok(at(M({ nums: 'off' }), 1545, 590) < 40 && at(M({ nums: 'off' }), 1700, 330) > 230, 'engine off: clear of OFF, the ring as before');
+        const { sl, at: layer } = cluster({ fx: true }); sl.setLook(look({ nums: true })); sl.update(true, song('One'));
+        ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'like BMW: the car\'s own file, drawn by the cluster tool'); await wait(700);
+        ok(layer(22).vis && layer(22).op === 1 && layer(21).op === 1, 'like BMW: numbers up with the cover');
+        sl.update(false, song('One')); ok(!layer(22).vis && !layer(21).vis, 'like BMW: off the cluster, gone with it');
     }
     {   // the fill stays hidden in the other modes, fades with the sharp one in this
         const { cr, sl } = cluster({}); sl.update(true, song('One', art(30))); cr.sets.length = 0; sl._bgSet({ opacity: 0.45 });
