@@ -96,6 +96,8 @@ class Music {
         c.at = at; c.playing = playing; c.last = t.position;
     }
 
+    /** The song's time as it is heard: ahead of the phone's by as much sooner as the car plays the sound (Dec 30, sounddelay.js). */
+    _soundAt(t) { if (!this.early) { try { this.early = require('./sounddelay').soundDelay(); } catch (e) { this.early = () => 0; } } return this._clockAt(t) + this.early(); }
     _clockAt(t) { const c = this.clk; return c.pos + (c.playing ? Math.min(t - c.at, HOLD_MS) : 0); }
 
     /** the song's beat map from the data folder (the homelab copies new ones in: looked for again each minute) */
@@ -157,7 +159,7 @@ class Music {
             if (Date.now() - (this.loadedAt || 0) > 60000) this._load();
             return pal ? { k: 1, hue: 0, pal: pal } : null;          // (album colours even before the beat map)
         }
-        const pos = this._clockAt(t), b = this.map.beats;
+        const pos = this._soundAt(t), b = this.map.beats;
         if (this.flowLike()) {
             const v = this.flowAt(pos, 60000 / this.map.bpm);
             if (!v) return pal ? { k: 1, hue: 0, pal: pal } : null;
@@ -198,7 +200,7 @@ class Music {
             return out;
         }
         if (this.flowLike()) return this._flow(from, to, writeMs);
-        const p0 = this._clockAt(from), off = from - p0;          // song ms -> epoch: + off
+        const p0 = this._soundAt(from), off = from - p0;          // song ms -> epoch: + off
         const b = this.map.beats, out = [], period = 60000 / this.map.bpm;
         const both = period >= 4 * writeMs;
         const parked = this.moving() === false && this.settings.get('music') === 'flash';
@@ -228,7 +230,7 @@ class Music {
      */
     _flow(from, to, writeMs) {
         const W = Math.max(150, writeMs), out = [], step = W, mode = this.mode(), pal = this.pal();
-        const p0 = this._clockAt(from), off = from - p0, period = 60000 / this.map.bpm;
+        const p0 = this._soundAt(from), off = from - p0, period = 60000 / this.map.bpm;
         let t = Math.ceil(from / step) * step;
         for (; t <= to; t += step) {
             const slot = Math.round(t / step), bus = slot % 2;

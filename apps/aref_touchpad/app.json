@@ -1,7 +1,7 @@
 {
   "id": "aref_touchpad",
   "title": "Touchpad",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "aref",
   "loggingId": "OART",
   "description": "A test, only in P: whether swipes on top of the iDrive knob can scroll CarPlay. Runs inside Car Hub.",

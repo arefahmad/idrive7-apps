@@ -2,7 +2,7 @@
   "id": "aref_eta",
   "title": "ETA Bar",
   "description": "Apple Maps' arrival time, time left and distance on the instrument cluster while Apple Maps guides on CarPlay. Two presets: the bottom strip's blank space (black, smoked, outline or plain), or an island at the top that pops out of the driver attention camera like iPhone's Dynamic Island, once or every 10 s to 5 min. Updates with every route change. Starts with the car. Needs the Cluster renderer tool from the Store.",
-  "version": "1.44.0",
+  "version": "1.44.2",
   "vendor": "aref",
   "loggingId": "OAR7",
   "mguAppStartType": "autostart",
@@ -95,14 +95,21 @@
       "operationSteerWheelFC": "rs",
       "statusSearchSwitch1": "rs",
       "statusSpecialFunctionButton": "rs",
-      "statusSpecialFunctionButton2": "rs"
+      "statusSpecialFunctionButton2": "rs",
+      "statusTelephoneButton": "rs",
+      "statusPTTButton1": "rs"
     },
     "de.bmw.infotainment.controlelements.CenterStack": {
       "_optional": "a dashboard button picked for the full map (read only)",
       "statusFunctionalBookmarkButtons": "rs",
       "statusPushButtonAmFmTP": "rs",
       "statusPushButtonAudio": "rs",
-      "statusPushButtonMode": "rs"
+      "statusPushButtonMode": "rs",
+      "statusPushButtonSkip": "rs"
+    },
+    "de.bmw.infotainment.controlelements.FrontCCU": {
+      "_optional": "a button by the controller picked for the full map (read only)",
+      "statusPushButtonsState": "rs"
     },
     "de.bmw.infotainment.controlelements.MyCarButton": {
       "_optional": "a console button picked for the full map (read only)",
@@ -113,6 +120,11 @@
       "_optional": "oil and coolant temperature in the second slot; engine on or off for the music widget's gauge numbers",
       "statusEngineSpeed2": "rs",
       "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "whether BMW shows the gauge's numbers (ignition on) or not",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the speed on the full map",
@@ -826,7 +838,7 @@
     },
     {
       "key": "full_map_learn",
-      "label": "Pick the full map button: turn this on, then press the button you want twice within 20 seconds",
+      "label": "Pick the full map button: turn this on, then press a button twice within 20 seconds (1 to 8 work best)",
       "type": "bool",
       "default": false,
       "short": "Pick map button"

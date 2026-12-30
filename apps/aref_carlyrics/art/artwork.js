@@ -369,9 +369,10 @@ class Artwork {
         const k = Artwork.key(track), e = this.cache.get(k), now = Date.now();
         this._follow(track, k, now);
         // offline, iTunes failed: once the car names its own cover file, try again at once
-        const again = e && (e.state === 'error' || e.state === 'missing') && track.cover && e.cover0 !== track.cover;
+        // (own: another file for it is another picture)
+        const again = e && (e.state === 'error' || e.state === 'missing' || (track.own && e.state === 'ready')) && track.cover && e.cover0 !== track.cover;
         // the car rewrote its file after we read it (we caught the last song's picture): read it again
-        if (e && e.state === 'ready' && e.src === 'car' && track.cover === e.carPath && now - (e.checkedAt || 0) > 1000 && !this.busy.has(k + '#car')) {
+        if (!track.own && e && e.state === 'ready' && e.src === 'car' && track.cover === e.carPath && now - (e.checkedAt || 0) > 1000 && !this.busy.has(k + '#car')) {
             e.checkedAt = now;
             try {
                 if (require('fs').statSync(track.cover).mtime.getTime() > e.carMtime + 200) {
@@ -387,7 +388,7 @@ class Artwork {
         // (Dec 30) Car Lyrics finds a kept cover in ~0.3 s, the widget only by title and artist, so it waited ~8 polls for the car:
         // the trusted kept cover is put in the shared folder as the car-grade copy, once (also for a song prefetched, now current)
         if (trusted && e.state === 'ready' && e.src === 'disk' && !e.sharedTried) { e.sharedTried = true; this._shareKept(track, this._file(k)); }
-        if (e && e.state === 'ready' && e.src !== 'car' && e.carTried !== (track.cover || 'folder') && !this.busy.has(k + '#car') && !trusted) {
+        if (!track.own && e && e.state === 'ready' && e.src !== 'car' && e.carTried !== (track.cover || 'folder') && !this.busy.has(k + '#car') && !trusted) {
             e.carTried = track.cover || 'folder';
             this._carInto(k, track);
         }
@@ -566,7 +567,33 @@ class Artwork {
 
     _file(k) { return this.opts.dir ? require('path').join(this.opts.dir, require('crypto').createHash('sha1').update('v2|' + k).digest('hex').slice(0, 16) + '.jpg') : null; }
 
+    /**
+     * A video's or another source's picture (track.own, nowplaying.other): the file the car wrote for it, nothing else (Dec 30). Not looked up as a
+     * song (iTunes would find some album), not kept or shared: its title says nothing about a song. No file yet: missing, till one is named.
+     */
+    async _loadOwn(track) {
+        const gone = () => this.want.k !== Artwork.key(track), t0 = Date.now();
+        if (!track.cover) return { state: 'missing', at: Date.now(), cover0: track.cover };
+        for (let i = 0; i < 6; i++) {
+            if (gone()) return null;
+            try {
+                const buf = await new Promise((ok, no) => require('fs').readFile(track.cover, (e, b) => (e ? no(e) : ok(b))));
+                if (buf.length > 100) {
+                    const v = await this.fromJpegLater(buf);
+                    if (gone()) return null;
+                    if (this.opts.onCarFile) { try { this.opts.onCarFile(track, track.cover); } catch (e) { /* ours below */ } }
+                    v.src = 'own'; v.cover0 = track.cover;
+                    this.log.info('artwork: the picture of "' + track.title + '" (not a song) in ' + (Date.now() - t0) + ' ms');
+                    return v;
+                }
+            } catch (e) { /* being written: again */ }
+            await new Promise((ok) => setTimeout(ok, 80));
+        }
+        return { state: 'missing', at: Date.now(), cover0: track.cover };
+    }
+
     async _load(track, ahead) {
+        if (track.own) return this._loadOwn(track);
         const fs = require('fs'), f = this._file(Artwork.key(track)), t0 = Date.now();
         // kept: this song's on this album first, then the homelab's by title and artist alone (Dec 22: the other way round
         // till now, so a cover known to be this album's was passed over for one that wasn't)

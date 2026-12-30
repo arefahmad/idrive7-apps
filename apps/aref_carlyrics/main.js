@@ -274,7 +274,9 @@ mgu.run({
             // the song's lyrics: looked up once its real length is known (it picks LRCLIB's version), or after 3 s without one
             const lyricsNow = () => (!cur.duration && Date.now() - (cur.since || 0) < 3000 ? { state: 'loading' }
                 : lyrics.get({ title: cur.title, artist: cur.artist, album: cur.album, duration: cur.duration }));
-            const offset = () => Number(settings.get('offset')) || 0;
+            // (Dec 30: and as much sooner as the car plays the sound: sounddelay.js, by itself)
+            const early = require('./sounddelay').soundDelay({ changed: (ms) => log.info('timing: the sound plays ' + ms + ' ms sooner than usual, the words too') });
+            const offset = () => (Number(settings.get('offset')) || 0) + early();
             const position = (now) => (clk ? clockAt(now || Date.now()) : (now || Date.now()) - startAt) + offset();
 
             /* ---------- artwork: uploaded to the renderer once per song ---------- */

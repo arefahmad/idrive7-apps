@@ -1,7 +1,7 @@
 {
   "id": "aref_startclimate",
   "title": "Start Climate",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "vendor": "aref",
   "loggingId": "OARC",
   "description": "Choose what remote start warms: cabin temperature, automatic heat for each front seat and the steering wheel. On a remote start it sets the warm-up temperature, and turns the seats and wheel on when you get in (when it was cold); a start you make yourself gets the driving temperature and no heat. Keeps remote start climate on. Put back every time you park. Only while stopped.",
