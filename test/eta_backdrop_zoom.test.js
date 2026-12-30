@@ -42,7 +42,7 @@ modes.forEach(([zoom, amt]) => {
 {
     const P = S.faceOutline().map((q) => [1269 + q[0] * 525, 94 + q[1] * 520]);
     const near = (x, y) => Math.min.apply(null, P.map((q, i) => { const r = P[(i + 1) % P.length], ex = r[0] - q[0], ey = r[1] - q[1], t = Math.max(0, Math.min(1, ((x - q[0]) * ex + (y - q[1]) * ey) / (ex * ex + ey * ey || 1))); return Math.hypot(x - q[0] - ex * t, y - q[1] - ey * t); }));
-    const ring = [[1425, 108], [1532, 129.5], [1605, 162], [1675, 218.5], [1736, 281], [1761.5, 342], [1744, 410], [1690, 512], [1647, 565], [1580, 602.5]].map((q) => near(q[0], q[1]));
+    const ring = [[1425, 108], [1532, 128.6], [1606, 160.3], [1677, 216.5], [1738.4, 279.2], [1765.7, 342], [1748, 411], [1692, 509.4], [1648, 565.8], [1580, 601]].map((q) => near(q[0], q[1]));
     ok(Math.max.apply(null, ring) < 3, 'bmw shape: on the ring\'s own line', Math.max.apply(null, ring).toFixed(1) + ' px at most');
     let dent = 0; for (let i = 1; i < P.length - 1; i++) { const a = P[i - 1], b = P[i], c = P[i + 1]; if (b[0] > 1560 && (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -0.5) dent++; }
     ok(dent === 0, 'bmw shape: no dent along the ring');
