@@ -33,6 +33,7 @@ const FADE_STEPS = [0.03, 0.1, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9, 0.97, 1], FADE_
 // WAIT_POLL_MS), else after WAIT_MS (WAIT_BLIND_MS where no count has ever come)
 const WAIT_POLL_MS = 70, WAIT_MS = 2000, WAIT_BLIND_MS = 450;
 const CAR_COVERS = '/tmp/mediaramdisk_hu/covers/';    // the only folder the cluster tool reads a cover from (its jpeg op)
+const SHARED_COVERS = '/tmp/aref_covers/';              // (Dec 30) ... and, on a tool with cr.jpegShared, the folder both apps share covers in
 const WHITE = [255, 255, 255, 255], GRAY = [152, 152, 159, 255], DIM = [99, 99, 102, 255];
 
 const cToF = (c) => (typeof c === 'number' ? Math.round(c * 9 / 5 + 32) : null);
@@ -884,7 +885,7 @@ class Slot {
      */
     showCarCover(title, file) {
         // (nothing sent while the widget is off the cluster: a layer up, even at opacity 0, would take the panel)
-        if (!this.ref || !this.shown || this.waiting || !this.cr.jpegs || this.nativeOff || this.nativeBad === title || String(file).indexOf(CAR_COVERS) !== 0) return false;
+        if (!this.ref || !this.shown || this.waiting || !this.cr.jpegs || this.nativeOff || this.nativeBad === title || !(String(file).indexOf(CAR_COVERS) === 0 || (this.cr.jpegShared && String(file).indexOf(SHARED_COVERS) === 0))) return false;
         if (this._fxOn() || (this.shape !== 'off' && !this.cr.jpegBackdrops)) return false;     // (the tool writes a file into an image layer only, not a shader's picture)
         if (this.sent && this.sent.title === title && this.sent.px) return true;       // ours is up already: no second change
         try { return this._send(title, { file: file }); } catch (e) { this.note('slot: ' + e.message); return false; }
