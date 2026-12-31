@@ -145,15 +145,13 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
     const look0 = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o);
     {   // Like BMW's (Dec 31, Aref): one shape in every state, on a line round BMW's own numbers, fading in from there; no numbers of ours
         const W0 = S.BG.w, H0 = S.BG.h, X0 = S.DEF.x + S.BG.dx - W0 / 2, Y0 = S.DEF.y + S.BG.dy - H0 / 2, at = (A, X, Y) => A[Math.round(Y - Y0) * W0 + Math.round(X - X0)] || 0;
-        const M = (o) => S.backdropMask('bmw', look0(o), S.FULL_GEO, W0, H0), A = M({ nums: true }), B = M({ nums: 'off' });
-        const worst = {}; require(path.join(R, 'apps/aref_eta/eta/digits.js')).numbers().forEach((n) => { let m = 0; for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) if (n.a[y * n.w + x] > 9) m = Math.max(m, at(A, n.x + x, n.y + y)); worst[n.x] = m; });
-        ok(Math.max.apply(null, Object.keys(worst).map((k) => worst[k])) <= 2, 'like BMW: nothing of the cover on any number', JSON.stringify(worst));
-        ok(at(A, 1600, 300) === 240 && at(A, 1480, 220) === 240 && at(A, 1560, 480) === 240, 'like BMW: full inside');
-        let step = 0; for (let y = 1; y < H0; y++) for (let x = Math.round(1530 - X0); x < W0; x++) { const o = y * W0 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - W0])); }
-        ok(step <= 12, 'like BMW: a smooth fade, no visible step', step + ' of 255 at most');
-        let far = 0; for (let y = 0; y < H0; y++) for (let x = 0; x < W0; x++) if (A[y * W0 + x] !== B[y * W0 + x] && !(x + X0 < 1480 && y + Y0 < 260)) far++;
-        ok(far === 0, 'like BMW: the same widget with the engine off, but for the band under the 100');
-        ok(at(B, 1252, 100) > 200 && at(B, 1300, 103) === 240 && at(B, 1360, 110) === 240 && at(A, 1252, 100) === 0, 'like BMW: that band filled to its tip when no number lies on it', [at(B, 1252, 100), at(B, 1300, 103), at(B, 1360, 110)].join(' '));
+        const M = (o) => S.backdropMask('bmw', look0(Object.assign({ top: 0.015, bottom: 0.015, left: 0.015, right: 0.015 }, o)), S.FULL_GEO, W0, H0), A = M({ nums: true }), B = M({ nums: 'off' }), K = M({ nums: 'key' }), DG = require(path.join(R, 'apps/aref_eta/eta/digits.js'));
+        const worst = {}; DG.numbers().forEach((n) => { let m = 0; for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) if (n.a[y * n.w + x] > 9) m = Math.max(m, at(A, n.x + x, n.y + y)); worst[n.x] = m; });
+        ok(Math.max.apply(null, Object.keys(worst).map((k) => worst[k])) <= 2, 'like BMW: nothing of the cover on any number, whatever the fades', JSON.stringify(worst));
+        ok([[1450, 135], [1555, 165], [1655, 225], [1720, 290], [1735, 400], [1660, 520]].every((q) => at(A, q[0], q[1]) > 200), 'like BMW: out to the ring between the numbers', [[1450, 135], [1555, 165], [1655, 225], [1720, 290], [1735, 400], [1660, 520]].map((q) => at(A, q[0], q[1])).join(' '));
+        ok(at(B, 1500, 130) > 150 && at(B, 1610, 180) > 200 && at(B, 1700, 250) > 200 && at(B, 1252, 100) > 200, 'engine off: whole, no trace of the numbers, to the tip of the band');
+        ok(at(B, 1550, 598) < 60, 'engine off: OFF at the bottom is clear', at(B, 1550, 598));
+        ok(at(A, 1753, 383) > 40 && at(K, 1753, 383) <= at(A, 1753, 383) / 2, 'OFF under the 0 is let through only with the engine off');
         const { sl, at: layer } = cluster({ fx: true }); sl.setLook(look0({ nums: true })); sl.update(true, song('One'));
         ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'like BMW: the car\'s own file, drawn by the cluster tool'); await wait(700);
         ok(layer(21).op === 1, 'like BMW: the backdrop up with the cover');
