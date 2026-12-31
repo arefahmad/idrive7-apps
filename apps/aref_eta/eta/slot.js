@@ -36,7 +36,7 @@ const WAIT_POLL_MS = 70, WAIT_MS = 2000, WAIT_BLIND_MS = 450;
 // title and artist up until the new cover is written, then everything changes together in a card turn like Car Lyrics' (Next
 // and Previous the other way). The cluster plays it itself from `animate` keys (nothing sent per frame); no cover within
 // FLIP_HOLD_MS: the card turns to the plain music tile with the new title, and turns again when the cover comes
-const FLIP_MS = 600, SWAP_MS = 260, XFADE_MS = 420, FLIP_HOLD_MS = 1000, FLIP_LAG_MS = 25;   // (LAG: the cluster starts the keys a moment after we send them)
+const FLIP_MS = 600, SWAP_MS = 260, XFADE_MS = 320, FLIP_HOLD_MS = 1000, FLIP_LAG_MS = 25;   // (LAG: the cluster starts the keys a moment after we send them)
 const FLIP_LIFT = 0.06, FLIP_SHADE = 0.45, FLAT = 0.002, RAMP_STEP_MS = 40;   // the card smaller mid-turn, darker as it turns; FLAT: under half a px wide, nothing is drawn
 const Z_COVER = [25, 26], Z_TILE = 28, Z_SHADE = 27;      // a cover layer for each of the two backdrops, the plain tile's, and the shade over the card
 const TILE_R = 14;                                        // the plain tile's corners (noCover)
@@ -640,13 +640,16 @@ function* coatSteps(shape, look) {
             const fx = Math.min(BW - 1.001, Math.max(0, (x + 0.5) / CW * BW - 0.5)), x0 = fx | 0, wx = fx - x0, k = y0 * BW + x0;
             const m = Math.min(1, ((A[k] * (1 - wx) + A[k + 1] * wx) * (1 - wy) + (A[k + BW] * (1 - wx) + A[k + BW + 1] * wx) * wy) / 240);
             if (!m) continue;
-            let a = Math.min(1, wa * m), c = white ? 246 : 0;
+            let a = Math.min(1, wa * m), c = white ? 246 : 0, T = null, nk = 0;
             if (num || edge) {
                 const e = edge * m, n = num * Math.min(1, 4 * m), a1 = e + a * (1 - e), c1 = a1 ? c * a * (1 - e) / a1 : 0, a2 = n + a1 * (1 - n);
-                c = a2 ? (238 * n + c1 * a1 * (1 - n)) / a2 : 0; a = a2;
+                if (n > 0) { T = DIGITS.tint(N.ink[i]); nk = n / a2; c = c1 * a1 * (1 - n) / a2; } else c = c1;
+                a = a2;
             }
             const o = i * 4;
-            out[o] = c; out[o + 1] = c; out[o + 2] = Math.min(255, c ? c + 3 : 0); out[o + 3] = Math.round(255 * a);
+            if (T) for (let q = 0; q < 3; q++) out[o + q] = Math.min(255, T[q] * nk + c);
+            else { out[o] = c; out[o + 1] = c; out[o + 2] = Math.min(255, c ? c + 3 : 0); }
+            out[o + 3] = Math.round(255 * a);
         }
     }
     coats.set(key, out); if (coats.size > 3) coats.delete(coats.keys().next().value);
@@ -1198,7 +1201,7 @@ class Slot {
      * old face stays up until the end, and a face is only ever put away once the next one is whole.
      */
     _turn(to, title, swap) {
-        const cr = this.cr, D = this.disp, from = D.face, ms = swap ? SWAP_MS : typeof cr.animate === 'function' ? FLIP_MS : XFADE_MS, dir = this._dir(title);
+        const cr = this.cr, D = this.disp, from = D.face, ms = swap ? SWAP_MS : this.turns && typeof cr.animate === 'function' ? FLIP_MS : XFADE_MS, dir = this._dir(title);
         const F = this.flip = { from: from, to: to, title: title, dir: dir, ms: ms, swap: !!swap, mid: !!swap, c: swap ? null : this._frozen(title), timers: [], anims: [], at: Date.now() };
         this._still(); this.up = true; this._unhold();
         const later = (t, fn) => { const T = setTimeout(() => { try { fn(); } catch (e) { this.note('slot: ' + e.message); } }, t); if (T.unref) T.unref(); F.timers.push(T); };
@@ -1206,7 +1209,8 @@ class Slot {
         const an = (ref, o) => { const id = cr.animate(ref, o); if (id) F.anims.push([ref, id]); return id; };
         const real = (f) => f < 2;
         // the new face: up, but flat (nothing drawn) until the middle
-        let turning = !swap && typeof cr.animate === 'function';
+        // (Dec 31, Aref: "I don't want the music widget main picture to flip": the new cover fades in over the old one; `turns` true: the card)
+        let turning = !swap && this.turns && typeof cr.animate === 'function';
         if (from !== to) cr.set(cvTo, turning ? { visible: true, opacity: 1, sx: FLAT, sy: FLAT } : { visible: true });
         if (turning && !an(cvFrom, { property: 'scale', keys: turnKeys(ms, from === to ? 'all' : 'old') })) {
             turning = false; if (from !== to) cr.set(cvTo, { sx: 1, sy: 1, opacity: 0 });
@@ -1501,5 +1505,7 @@ class Slot {
         if (this.frameRef) { try { const c = this.frameRect(this.coverN); this.cr.set(this.frameRef, { x: c.x, y: c.y, w: c.w, h: c.h }); } catch (e) { /* next */ } }
     }
 }
+
+Slot.prototype.turns = false;
 
 module.exports = { Slot, faceOutline, FACE_RING, smoothLine, bmwMasks, bmwArt, NUMBERS, coverPicture, maskJs: (a, b, c, d, e) => backdropMask(a, b, c, d, e, true), SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, geoFor, backdropMask, FULL_GEO, FW, FH, BG, gearText };
