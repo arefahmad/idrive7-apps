@@ -47,6 +47,7 @@ const POPUP_POLL_MS = 700, POPUP_HOLD_MS = 1300, POPUP_MAX_MS = 60000, TOGGLE_HO
 const EARLY_MS = 700;
 const DESIGN = require('./design');
 const SLOT = require('./slot');
+const AGAIN_MS = 6000;
 const IW = LOOK.IW, IH = LOOK.IH;         // the image; the rect on the cluster scales it (bilinear)
 const PREVIEW_MS = 30000;
 const MAP_WAIT_MS = 3000;            // longest the ETA waits for the cluster's map to come up
@@ -180,12 +181,14 @@ class Strip {
                 if (this.cr && this.cr.status && (fast || this.shown || (this.wantsStatus && this.wantsStatus()) || (this.slot && this.slot.shown) || (this.design && this.design.shown) || this.pendingRoute || now < (this.hideUntil || 0) || this.foreign())) { try { this.cr.status(); } catch (e) { /* next */ } }
             }, FAST_POLL_MS);
             cr.on('refused', (op, ref, reason) => {
-                this.note('cluster: refused ' + op + ': ' + reason); this.state.reason = 'refused: ' + reason;
+                if (reason !== 'no such layer' || this.saidNone !== op) this.note('cluster: refused ' + op + ': ' + reason);
+                this.saidNone = reason === 'no such layer' ? op : null; this.state.reason = 'refused: ' + reason;
+                if (/pixel memory/.test(String(reason))) this._again();
                 // the cluster tool couldn't decode the cover file: the app draws covers itself again
                 // (Dec 7: only when the tool can't; a cover file the car already replaced is that song's problem only, and
                 // turned native covers off for the rest of the drive)
                 if (op === 'jpeg' && this.slot) {
-                    this.slot.refused(!/cover file|a cover is a/.test(String(reason)));
+                    this.slot.refused(!/cover file|a cover is a|a mask is an? /.test(String(reason)));      // (Dec 31: its mask refused for want of memory turned native covers off for the drive)
                     if (this.onSlotStatus) this.onSlotStatus();
                 }
             });
@@ -258,8 +261,23 @@ class Strip {
             this.note('drive mode ' + (was || '?') + ' -> ' + (mode || '?') + ': no other app here');
         }
     }
+    /**
+     * A picture of ours refused for want of memory is never made by itself, and all sent to it is lost (Dec 31: covers lagged the rest of the drive).
+     * A new connection sends every layer again: AGAIN_MS later, three times at most, further apart each time.
+     */
+    _again() {
+        if (this.againT || (this.agains || 0) >= 3) return;
+        const n = this.agains = (this.agains || 0) + 1;
+        this.againT = setTimeout(() => {
+            this.againT = null;
+            if (!this.cr || !this.cr.close || !this.cr.connect) return;
+            this.note('cluster: pictures were refused, sent again (' + n + ')');
+            try { this.cr.close(); this.cr.connect(); } catch (e) { this.note('cluster: ' + e.message); }
+        }, AGAIN_MS * n * n);
+        if (this.againT.unref) this.againT.unref();
+    }
     _learn(mode, drawn) {
-        if (!mode) return;
+        if (!mode || (this.themeLinked && this.themeLinked())) return;       // (Sport Themes says itself when it covers; its hidden copy looked like a theme in Comfort)
         const tm = this.cfg.themeModes = this.cfg.themeModes || {};
         if (tm[mode] === drawn) return;
         tm[mode] = drawn; this.save();

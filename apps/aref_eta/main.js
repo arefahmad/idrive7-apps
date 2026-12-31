@@ -281,7 +281,7 @@ mgu.run({
                     crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9,
                     wax: ({ off: 0, light: 0.6, bmw: 1, strong: 1.6 })[ctx.settings.get('music_wax') || 'off'] || 0,
                     // Settings > Music backdrop zoom (Dec 17): as it was, 3 % out, or a blurred fill with the cover zoomed out
-                    edges: ctx.settings.get('music_edges') || 'bmw', nums: ((g) => (g === 'off' ? 'off' : numbersOn() && !ran ? 'key' : true))(gauge()),     // (Dec 31: which of BMW's numbers to let through: none, all with OFF, all)
+                    edges: ctx.settings.get('music_edges') || 'bmw', nums: ((g) => (g === true && carState !== null && carState < 10 ? 'key' : g))(gauge()),     // (Dec 31: which of BMW's numbers to let through: 'off' none, 'key' all with OFF, true all, false another gauge: soft edges)
                     zoom: ctx.settings.get('music_zoom') || 'full', zoomAmt: ctx.settings.get('music_zoom_blur') || '1.3' });   // (Dec 15: BMW's glossy coat)   // the art's top-left 90 %: the explicit badge's corner off
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES, { any: true });      // (Dec 30, Aref: anything playing, YouTube too, as BMW's own widget)
@@ -360,6 +360,9 @@ mgu.run({
             // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
             strip.wantsStatus = () => !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
             let themeLink = null;                                   // Sport Themes' handover (eta/handover.js), made below
+            strip.themeLinked = () => !!(themeLink && themeLink.active());
+            if ((strip.cfg.themeModes || {}).COMFORT) { delete strip.cfg.themeModes.COMFORT; strip.save(); }       // (learned from Sport Themes' hidden copy, Dec 31: learned again if true)
+            mapHud.onRefused = () => { if (strip.slot) strip.slot.trim(); };
             const mapTick = () => {
                 // (Dec 30) with Sport Themes up: the map goes to the HUD when the theme covers the cluster and comes back the moment it
                 // says it is leaving, at once both ways (the mode known to have a theme decides, as in maphud.js)

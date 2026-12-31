@@ -531,8 +531,9 @@ function addBand(A, W, H, geo, L) {
  * 80 is still off"): what shows is BMW's own number, with BMW's own shadow.
  */
 const CUT = 2, CUT_SOFT = 5;
+let boxNow = null;             // where the box is, when he moved or resized it (Slot._bgPlace); the numbers stay where they are
 function cutNumbers(A, W, H, geo, key) {
-    const kx = geo.su * BG.w / W, ky = geo.sv * BG.h / H, ox = BOX0.x + geo.u0 * BG.w, oy = BOX0.y + geo.v0 * BG.h, R = DIGITS.SHADOW_R;
+    const B = boxNow || { x: BOX0.x, y: BOX0.y, w: BG.w, h: BG.h }, kx = geo.su * B.w / W, ky = geo.sv * B.h / H, ox = B.x + geo.u0 * B.w, oy = B.y + geo.v0 * B.h, R = DIGITS.SHADOW_R;
     DIGITS.numbers().concat(DIGITS.extraNumbers().filter((n) => key || n.name !== 'OFF')).forEach((n) => {       // (key: ignition on, engine off: OFF under the 0)
         const S = DIGITS.distanceOf(n), I = DIGITS.insides(n), at = (x, y) => (x < 0 || y < 0 || x >= S.w || y >= S.h ? 99 : S.d[y * S.w + x]);
         for (let y = Math.max(0, Math.floor((n.y - R - oy) / ky)); y < Math.min(H, (n.y + n.h + R - oy) / ky); y++) for (let x = Math.max(0, Math.floor((n.x - R - ox) / kx)); x < Math.min(W, (n.x + n.w + R - ox) / kx); x++) {
@@ -545,12 +546,12 @@ function cutNumbers(A, W, H, geo, key) {
 }
 function backdropMask(shape, L, geo, W, H, js) {
     const face = L.edges === 'bmw' && (SHAPES[shape] || SHAPES.bmw) === SHAPES.bmw;
-    if (face) { L = Object.assign({}, LINE_EDGES, L); if (L.nums === 'off') L.bottom = Math.max(L.bottom, 0.16); }     // (engine off: BMW's OFF and needle at the bottom stay clear)
+    if (face) { L = Object.assign({}, LINE_EDGES, L); if (L.nums === 'off') L.bottom = Math.max(L.bottom, 0.16); if (L.nums === false) ['top', 'right', 'bottom'].forEach((k) => { L[k] = Math.max(L[k], 0.14); }); }     // (engine off: BMW's OFF and needle at the bottom stay clear)
     geo = geo || geoFor(shape, L); W = W || BW; H = H || BH;
-    const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0, zoom: 0, zoomAmt: 0 })) + JSON.stringify(geo) + W + 'x' + H + (js ? 'js' : '');
+    const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0, zoom: 0, zoomAmt: 0 })) + JSON.stringify(geo) + W + 'x' + H + (js ? 'js' : '') + JSON.stringify(boxNow);
     if (maskCache.has(key)) return maskCache.get(key);
     const MW = Math.min(300, W), MH = Math.min(300, H);
-    const keep = (A) => { if (face) { addBand(A, W, H, geo, L); if (L.nums !== 'off') cutNumbers(A, W, H, geo, L.nums === 'key'); } maskCache.set(key, A); if (maskCache.size > 6) maskCache.delete(maskCache.keys().next().value); return A; };
+    const keep = (A) => { if (face) addBand(A, W, H, geo, L); if (shape === 'bmw' && (L.nums === true || L.nums === 'key') && L.ring === undefined) cutNumbers(A, W, H, geo, L.nums === 'key'); maskCache.set(key, A); if (maskCache.size > 6) maskCache.delete(maskCache.keys().next().value); return A; };
     {   // (Dec 22: ~0.6 s each in JavaScript on a homelab core, the first song's three held all of Car Hub for seconds)
         const s1 = SHAPES[shape] || SHAPES.bmw, own = s1 === SHAPES.bmw;
         if (!js && PX && PX.ready() && s1.poly) {
@@ -642,6 +643,7 @@ const coatKey = (shape, look) => shape + JSON.stringify(Object.assign({}, DEF_LO
 function* coatSteps(shape, look) {
     const L = Object.assign({}, DEF_LOOK, look), key = coatKey(shape, look);
     if (coats.has(key)) return coats.get(key);
+    if (shape === 'bmw') for (const n of DIGITS.numbers().concat(DIGITS.extraNumbers())) { DIGITS.shadowOf(n); yield; DIGITS.insides(n); yield; }       // (what cutNumbers needs, made ahead a piece at a time: ~0.4 s in one go in the car)
     // (the art's own mask, scaled up: made anyway)
     const A = backdropMask(shape, L.opacity === 1 ? L : Object.assign({}, L, { opacity: 1 }), FULL_GEO, BW, BH), out = Buffer.alloc(CW * CH * 4), w = L.wax || 0;
     yield;
@@ -983,6 +985,14 @@ class Slot {
         P.fill = this.cr.image({ target: 'panel', klass: 'content', z: 20, x: x.x, y: x.y, w: x.w, h: x.h, iw: FW, ih: FH, sampling: 'bilinear', fps: 10, visible: false });
         if (P === this.pairs[0]) this.fill = P.fill;
     }
+    /** The cluster has no room for the map: the pair not on display goes (~1.6 MB), made again at the next skip. */
+    trim() {
+        const P = this.pairs[1], D = this.disp;
+        if (!P || this.flip || this.wait || !D || D.face === 1) return false;
+        [P.bg, P.fill, P.cover].forEach((x) => { if (x) { try { this.cr.drop(x); } catch (e) { /* gone */ } } });
+        this.pairs[1] = null; this.note('slot: the spare cover let go, the map needs the room');
+        return true;
+    }
     /** The cover layer of a face (0, 1: with its backdrop; 2: the plain tile). */
     _cv(f) { return f === 2 ? this.tileRef : this.pairs[f] && this.pairs[f].cover; }
 
@@ -1040,7 +1050,7 @@ class Slot {
     }
 
     /** What the pictures were made with: another shape, look or cover size makes them again. */
-    _lookKey() { return this.shape + '|' + (this.music.size || 140) + '|' + JSON.stringify(this.look) + this._fxOn(); }
+    _lookKey() { return this.shape + '|' + (this.music.size || 140) + '|' + JSON.stringify(this.look) + this._fxOn() + JSON.stringify(boxNow); }
 
     /**
      * A song's pictures to the cluster: src { file } (the car's, decoded there) or { px, n } (RGBA square, ours). The
@@ -1082,7 +1092,7 @@ class Slot {
 
     /** The backdrop's shape as r8 assets for the cluster tool, sent once a shape and look. */
     _masks(geo) {
-        const mk = this.shape + JSON.stringify(Object.assign({}, this.look, { blur: 0, crop: 1, wax: 0 }));
+        const mk = JSON.stringify(boxNow) + this.shape + JSON.stringify(Object.assign({}, this.look, { blur: 0, crop: 1, wax: 0 }));
         const one = (ref, was, w, h, g) => {
             if (was === mk) return true;
             const A = backdropMask(this.shape, this.look, g, w, h);
@@ -1321,6 +1331,7 @@ class Slot {
             this.ref = this.cr.image({ target: 'panel', klass: 'content', z: 23, x: r.x, y: r.y, w: r.w, h: r.h, iw: SW, ih: SH,
                 sampling: 'bilinear', fps: 10, visible: false });
             const b = this.bgRect(), x = this.boxRect();
+            this._bgPlace();                // (where the box is, before the first mask)
             this.bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH,
                 sampling: 'bilinear', fps: 10, visible: false });
             // the finish's coat over it (Settings > Music backdrop finish): shown and faded with it
@@ -1466,6 +1477,7 @@ class Slot {
 
     /** Every backdrop layer where it belongs (the sharp one at the zoom's square, the fill and the coat over the box). */
     _bgPlace() {
+        const q = this.boxRect(); boxNow = Math.abs(q.x - BOX0.x) <= 1 && Math.abs(q.y - BOX0.y) <= 1 && q.w === BG.w && q.h === BG.h ? null : q;
         if (!this.bg) return;
         try {
             if (this.fx) this._fxLayers();
