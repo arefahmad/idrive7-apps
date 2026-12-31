@@ -86,8 +86,8 @@ function shadowOf(n) {
     const near = (i, j, k) => { if (d[j] + k < d[i]) d[i] = d[j] + k; };
     for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; near(i, i - 1, 1); near(i, i - w, 1); near(i, i - w - 1, q); near(i, i - w + 1, q); }
     for (let y = h - 2; y > 0; y--) for (let x = w - 2; x > 0; x--) { const i = y * w + x; near(i, i + 1, 1); near(i, i + w, 1); near(i, i + w + 1, q); near(i, i + w - 1, q); }
-    for (let i = 0; i < d.length; i++) d[i] = shadowAt(d[i]);
-    return (n.sh = { w: w, h: h, a: d });
+    const a = new Float32Array(d.length); for (let i = 0; i < d.length; i++) a[i] = shadowAt(d[i]);
+    return (n.sh = { w: w, h: h, a: a, d: d });
 }
 /** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its shadow (shadowOf), and its insides, 0..1 a pixel. In steps (it yields every few rows). */
 function* over(W, H, x0, y0, bw, bh, only) {
@@ -106,4 +106,4 @@ function* over(W, H, x0, y0, bw, bh, only) {
     }
     return { num: num, edge: edge, dark: dark, ink: ink };
 }
-module.exports = { numbers, leftNumbers, extraNumbers, over, shadowOf, shadowAt, INK, LIT, LABEL, tint };
+module.exports = { numbers, leftNumbers, extraNumbers, over, insides, shadowOf, distanceOf: shadowOf, SHADOW_R, shadowAt, INK, LIT, LABEL, tint };

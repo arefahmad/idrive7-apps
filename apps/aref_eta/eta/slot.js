@@ -15,6 +15,7 @@
  * KB at most then, nothing in between.
  * Node 8. Never throws out: every call is caught.
  */
+const DIGITS = require('./digits');
 const { Canvas } = require('./kit/canvas');
 let PX = null;                     // the pixel work in WebAssembly (Car Lyrics' art/px.js); without it the JavaScript here
 try { PX = require('./px'); PX.load().catch(() => {}); } catch (e) { PX = null; }
@@ -340,19 +341,12 @@ function faceOutline() {
     return smoothLine(FACE_RING, 24).concat(roundedLine(FACE_SIDE, FACE_ROUND).slice(1, -1)).map((q) => [(q[0] - x0) / BG.w, (q[1] - y0) / BG.h]);
 }
 /**
- * Music backdrop edges > Like BMW's (Dec 31, Aref: no numbers of ours; "line it around the numbers and just fade it", and the widget must not change
- * with the car's state): the cover ends on one smooth curve 3 px inside BMW's 80 60 40 20 0 and Power %, along the ring where there are none, and
- * fades in from there. From the numbers' measured ink (digits.js), cluster px; then the face's own side beside the map.
+ * Music backdrop edges > Like BMW's (Dec 31, from his photos: stopping inside the numbers left a dark gap to the ring and a hook at the top): BMW's
+ * whole face, out to the ring's line and to the tip of the thin band under the 100. BMW's own numbers show through it (cutNumbers).
  */
-const NUMBER_LINE = [[1364, 120], [1400, 124], [1440, 130], [1473, 137], [1530, 157], [1577, 179], [1602, 190], [1640, 226], [1670, 260], [1705, 291], [1732, 320], [1741, 342], [1741, 368],
-    [1735, 402], [1724, 440], [1709, 468], [1684, 510], [1664, 538], [1640, 562], [1614, 579], [1580, 586], [1530, 587], [1431, 587]];
-const LINED_SIDE = [[1431, 587], [1514, 369], [1519, 331], [1364, 120]];
-/** The face's thin band under the 100 and the 80, to its very tip: the cover fills it wherever no number lies on it (stripAlpha). */
 const BAND = [[1241.5, 89], [1300, 92.7], [1332, 95.2], [1395.1, 103.6], [1425, 108], [1450, 112], [1490.2, 118], [1490, 291], [1364, 122], [1345, 120], [1291, 113.5], [1254, 110.5]];
 const toBox = (q) => [(q[0] - (DEF.x + BG.dx - BG.w / 2)) / BG.w, (q[1] - (DEF.y + BG.dy - BG.h / 2)) / BG.h];
 const ramp = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-/** How much of the band shows at cluster x: all of it to the tip while BMW shows no numbers; with them it is BMW's own (the 100 and the 80 lie on it). */
-const bandAt = (x, bare) => (bare ? 1 - ramp(x, 1375, 1475) : 0);
 const CW = Math.round(BG.w / 3), CH = Math.round(BG.h / 3);     // the coat's picture: only soft light and shade (Dec 31: 2.4 MB of the cluster's 16 for all apps when full size; it ran out and the map stayed away)
 const BOX0 = { x: DEF.x + BG.dx - BG.w / 2, y: DEF.y + BG.dy - BG.h / 2 };       // the box at the default place
 const poly = (pts) => ({ poly: pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return pts.length < 2 || p[0] !== q[0] || p[1] !== q[1]; }) });
@@ -392,7 +386,7 @@ const SHAPES = {
     heart: poly(heart()),
     square: poly([[0.12, 0.12], [0.88, 0.12], [0.88, 0.88], [0.12, 0.88]]),
 };
-const LINED = poly(smoothLine(NUMBER_LINE, 24).concat(roundedLine(LINED_SIDE, [0, 60, 60, 0]).slice(1, -1)).map(toBox)), BAND_S = poly(BAND.map(toBox));
+const BAND_S = poly(BAND.map(toBox));
 // every other shape is drawn in the same safe area: clear of the tach's needle and the gauge's rim
 const SAFE = { x: 0.04, y: 0, s: 0.9 };
 const SHAPE_NAMES = ['bmw', 'full', 'circle', 'half', 'diamond', 'heart', 'square', 'off'];
@@ -518,32 +512,47 @@ const maskCache = new Map();
  * The shape's alpha over a layer of W x H showing geo's part of the box (the shape's own edges as set; a feathered
  * square's edges too). Worked out at up to 300 a side, scaled up smoothly; a few kept (sharp, fill, coat).
  */
-// Music backdrop edges > Like BMW's: how far the cover fades in from the line round the numbers (NUMBER_LINE); crisp beside the map. look.bare: BMW
-// shows no numbers (engine off): only the thin band under the 100 differs, it is filled to its tip.
-const LINE_EDGES = { top: 0.09, right: 0.09, bottom: 0.1, left: 0.014 };
-/** The thin band's part of the mask A (W x H over geo's part of the box): its own crisp shape, where bandAt lets it show. */
+// Music backdrop edges > Like BMW's: how far the cover fades at the ring, when no edge setting says otherwise
+const LINE_EDGES = { top: 0.05, right: 0.05, bottom: 0.05, left: 0.015 };
+/** The thin band's part of the mask A (W x H over geo's part of the box), crisp and to its tip: the face's outline and fades leave it ragged. */
 function addBand(A, W, H, geo, L) {
-    const X = (x) => BOX0.x + (geo.u0 + (x + 0.5) / W * geo.su) * BG.w, Y = (y) => BOX0.y + (geo.v0 + (y + 0.5) / H * geo.sv) * BG.h, bare = L.nums === 'off';
+    const X = (x) => BOX0.x + (geo.u0 + (x + 0.5) / W * geo.su) * BG.w, Y = (y) => BOX0.y + (geo.v0 + (y + 0.5) / H * geo.sv) * BG.h;
     for (let y = 0; y < H; y++) {
         const cy = Y(y); if (cy < 86) continue; if (cy > 292) break;
         for (let x = 0; x < W; x++) {
-            const cx = X(x); if (cx < 1240) continue; if (cx > 1476) break;
-            const t = bandAt(cx, bare); if (!t) continue;
+            const cx = X(x); if (cx < 1240) continue; if (cx > 1440) break;
             const d = dist0(BAND_S, (cx - BOX0.x) / BG.w, (cy - BOX0.y) / BG.h) * BG.w; if (d <= 0) continue;
-            const v = Math.round(240 * L.opacity * t * ramp(d, 0, 4)), i = y * W + x; if (v > A[i]) A[i] = v;
+            const v = Math.round(240 * L.opacity * (1 - ramp(cx, 1330, 1440)) * ramp(d, 0, 4)), i = y * W + x; if (v > A[i]) A[i] = v;
         }
     }
 }
+/**
+ * BMW's numbers let through the mask: clear on their strokes and CUT px round them, then the cover fades in over CUT_SOFT. Never drawn by us (Aref: "the
+ * 80 is still off"): what shows is BMW's own number, with BMW's own shadow.
+ */
+const CUT = 2, CUT_SOFT = 5;
+function cutNumbers(A, W, H, geo, key) {
+    const kx = geo.su * BG.w / W, ky = geo.sv * BG.h / H, ox = BOX0.x + geo.u0 * BG.w, oy = BOX0.y + geo.v0 * BG.h, R = DIGITS.SHADOW_R;
+    DIGITS.numbers().concat(DIGITS.extraNumbers().filter((n) => key || n.name !== 'OFF')).forEach((n) => {       // (key: ignition on, engine off: OFF under the 0)
+        const S = DIGITS.distanceOf(n), I = DIGITS.insides(n), at = (x, y) => (x < 0 || y < 0 || x >= S.w || y >= S.h ? 99 : S.d[y * S.w + x]);
+        for (let y = Math.max(0, Math.floor((n.y - R - oy) / ky)); y < Math.min(H, (n.y + n.h + R - oy) / ky); y++) for (let x = Math.max(0, Math.floor((n.x - R - ox) / kx)); x < Math.min(W, (n.x + n.w + R - ox) / kx); x++) {
+            const fx = ox + (x + 0.5) * kx - n.x - 0.5 + R, fy = oy + (y + 0.5) * ky - n.y - 0.5 + R, ix = Math.floor(fx), iy = Math.floor(fy), wx = fx - ix, wy = fy - iy;
+            const d = (at(ix, iy) * (1 - wx) + at(ix + 1, iy) * wx) * (1 - wy) + (at(ix, iy + 1) * (1 - wx) + at(ix + 1, iy + 1) * wx) * wy, q = Math.round(fx - R), r = Math.round(fy - R);
+            const inside = q >= 0 && r >= 0 && q < n.w && r < n.h && I[r * n.w + q] > 0.5, i = y * W + x;
+            A[i] = Math.round(A[i] * (inside ? 0 : ramp(d, CUT, CUT + CUT_SOFT)));
+        }
+    });
+}
 function backdropMask(shape, L, geo, W, H, js) {
     const face = L.edges === 'bmw' && (SHAPES[shape] || SHAPES.bmw) === SHAPES.bmw;
-    if (face) L = Object.assign({}, LINE_EDGES, L);          // (Dec 31, Aref: "I set it to sharp, it never really gets to sharp": his own edge settings, from the line round the numbers)
+    if (face) { L = Object.assign({}, LINE_EDGES, L); if (L.nums === 'off') L.bottom = Math.max(L.bottom, 0.16); }     // (engine off: BMW's OFF and needle at the bottom stay clear)
     geo = geo || geoFor(shape, L); W = W || BW; H = H || BH;
     const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0, zoom: 0, zoomAmt: 0 })) + JSON.stringify(geo) + W + 'x' + H + (js ? 'js' : '');
     if (maskCache.has(key)) return maskCache.get(key);
     const MW = Math.min(300, W), MH = Math.min(300, H);
-    const keep = (A) => { if (face) addBand(A, W, H, geo, L); maskCache.set(key, A); if (maskCache.size > 6) maskCache.delete(maskCache.keys().next().value); return A; };
+    const keep = (A) => { if (face) { addBand(A, W, H, geo, L); if (L.nums !== 'off') cutNumbers(A, W, H, geo, L.nums === 'key'); } maskCache.set(key, A); if (maskCache.size > 6) maskCache.delete(maskCache.keys().next().value); return A; };
     {   // (Dec 22: ~0.6 s each in JavaScript on a homelab core, the first song's three held all of Car Hub for seconds)
-        const s1 = face ? LINED : SHAPES[shape] || SHAPES.bmw, own = face || s1 === SHAPES.bmw;
+        const s1 = SHAPES[shape] || SHAPES.bmw, own = s1 === SHAPES.bmw;
         if (!js && PX && PX.ready() && s1.poly) {
             const sf = own ? { x: 0, y: 0, s: 1 } : SAFE, E1 = edgesOf(s1), F = new Float32Array(E1.length * 6);
             E1.forEach((e, i) => F.set([e.ax, e.ay, e.ex, e.ey, 1 / (e.ex * e.ex + e.ey * e.ey), Math.pow(sf.s / edgeWidth(e, L, own), 2)], i * 6));
@@ -553,7 +562,7 @@ function backdropMask(shape, L, geo, W, H, js) {
     }
     const A0 = new Uint8Array(MW * MH);
 
-    const s0 = face ? LINED : SHAPES[shape] || SHAPES.bmw, safe = !face && s0 !== SHAPES.bmw;
+    const s0 = SHAPES[shape] || SHAPES.bmw, safe = s0 !== SHAPES.bmw;
     const E = s0.circle ? null : edgesOf(s0);
     for (let y = 0; y < MH; y++) {
         for (let x = 0; x < MW; x++) {
@@ -1513,4 +1522,4 @@ class Slot {
 
 Slot.prototype.turns = false;
 
-module.exports = { Slot, backdropMask, NUMBER_LINE, faceOutline, FACE_RING, smoothLine, bmwMasks, bmwArt, NUMBERS, coverPicture, maskJs: (a, b, c, d, e) => backdropMask(a, b, c, d, e, true), SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, geoFor, backdropMask, FULL_GEO, FW, FH, BG, gearText };
+module.exports = { Slot, backdropMask, faceOutline, FACE_RING, smoothLine, bmwMasks, bmwArt, NUMBERS, coverPicture, maskJs: (a, b, c, d, e) => backdropMask(a, b, c, d, e, true), SLOTS, SHAPE_NAMES, drawBar, DEF, SW, SH, BW, BH, content, draw, drawBackdrop, waxCoat, geoFor, backdropMask, FULL_GEO, FW, FH, BG, gearText };
