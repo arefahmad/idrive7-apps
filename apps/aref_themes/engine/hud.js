@@ -2092,7 +2092,7 @@ class HudApp {
     _keepWarm(name) {
         if (this.pixelBytes > WARM_MAX_BYTES || this.refused) {
             this.log.info('warm copy of ' + name + ' not kept: ' + mib(this.pixelBytes) + ' of the 16 MiB pixel memory' + (this.refused ? ', refused ' + this.refused : ''));
-            this.warmSkip = name; this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.activeName = 'off'; this.pixelBytes = 0;
+            this.warmSkip = name; this.warmTry = 0; this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.activeName = 'off'; this.pixelBytes = 0;
             return;
         }
         const needs = { b: this.needsBoost, i: this.needsIntake, h: this.needsHv, f: this.needsFuel };
@@ -2107,7 +2107,7 @@ class HudApp {
     _dropWarm(why) {
         const w = this.warm; if (!w) return;
         this.log.warn('warm copy of ' + w.name + ' dropped: ' + why);
-        this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.warm = null; this.warmSkip = w.name; this.pixelBytes = 0;
+        this._layerRefs().forEach((r) => r.c.drop(r.ref)); this.widgets.clear(); this.placed = []; this.sheets = []; this.warm = null; this.warmSkip = w.name; this.warmTry = Date.now() + 60000; this.pixelBytes = 0;
     }
 
     /** The warm copy's layers made again hidden after a fade out (the same layers, no rebuild), or false when it should not be kept. */
@@ -2140,6 +2140,7 @@ class HudApp {
         if (this.warm) { if (!(p && p.busy)) this._warmRide(!!(p && p.holds)); return; }
         if (!this._smooth() || !this.started || !this.client.ready || this.suspended || this.sw.state !== 'off' || this._layoutName() !== 'off') return;
         const name = this._warmLayout();
+        if (this.warmTry && now >= this.warmTry) { this.warmTry = 0; this.warmSkip = null; }        // (refused a minute ago: there may be room again)
         if (!name || name === this.warmSkip || this.vstate.hold() || now - this.startedAt < WARM_AFTER_MS || now - this.busyAt < WARM_IDLE_MS || (p && p.busy)) return;
         this.log.info('warm copy of ' + name + ': making it while nothing moves');
         this._guard('warm', () => this._rebuildInner(name));

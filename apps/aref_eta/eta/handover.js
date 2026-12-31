@@ -53,6 +53,7 @@ class ThemeHandover {
         const p = this.p;
         // what the theme app wants to know while it keeps its copy warm: ETA Bar holds the panel (its sheets may ride on that), and is busy
         const holds = !!(this.o.holds && this.o.holds()), busy = !!(this.o.busy && this.o.busy());
+        if (p && p.pid !== this.pid) { this.pid = p.pid; this.answered = -1; }         // (the theme app restarted: it counts from 0 again)
         if (holds !== this.link.mine.holds || busy !== this.link.mine.busy) this.link.write({ holds: holds, busy: busy });
         if (p && !p.suspended && p.state === 'leaving') {
             if (this.answered !== p.gen) {

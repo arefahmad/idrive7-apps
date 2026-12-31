@@ -152,6 +152,13 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         ok(at(B, 1500, 130) > 150 && at(B, 1610, 180) > 200 && at(B, 1700, 250) > 200 && at(B, 1252, 100) > 200, 'engine off: whole, no trace of the numbers, to the tip of the band');
         ok(at(B, 1550, 598) < 60, 'engine off: OFF at the bottom is clear', at(B, 1550, 598));
         ok(at(A, 1753, 383) > 40 && at(K, 1753, 383) <= at(A, 1753, 383) / 2, 'OFF under the 0 is let through only with the engine off');
+        {   // moved or resized (Dec 31, bug check): the numbers stay where BMW draws them; his own edges let them through too; another gauge: soft, nothing cut
+            const m = cluster({}).sl, over = (M1, b) => { let z = 0; DG.numbers().forEach((n) => { for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) if (n.a[y * n.w + x] > 9) { const X = Math.floor((n.x + x + 0.5 - b.x) / b.w * W0), Y = Math.floor((n.y + y + 0.5 - b.y) / b.h * H0); if (X >= 0 && Y >= 0 && X < W0 && Y < H0 && M1[Y * W0 + X] > 12) z++; } }); return z; };
+            [{ x: 8 }, { x: -20, y: 12 }, { scale: 0.9 }].forEach((f) => { m.fit = Object.assign({ x: 0, y: 0, scale: 1 }, f); m._bgPlace(); const z = over(M({ nums: true }), m.boxRect()); ok(z === 0, 'moved ' + JSON.stringify(f) + ': no number covered', z); });
+            m.fit = { x: 0, y: 0, scale: 1 }; m._bgPlace();
+            ok(over(M({ nums: true, edges: 'custom' }), m.boxRect()) === 0, 'his own edges: the numbers show too');
+            const Z = M({ nums: false }); ok(at(Z, 1600, 175) > 20 && at(Z, 1600, 175) < 230, 'another gauge: soft at the ring, nothing cut', at(Z, 1600, 175));
+        }
         const { sl, at: layer } = cluster({ fx: true }); sl.setLook(look0({ nums: true })); sl.update(true, song('One'));
         ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'like BMW: the car\'s own file, drawn by the cluster tool'); await wait(700);
         ok(layer(21).op === 1, 'like BMW: the backdrop up with the cover');

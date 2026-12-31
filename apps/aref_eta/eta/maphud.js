@@ -13,7 +13,7 @@
 const net = require('net');
 
 const SOCK = '/dev/shm/waze-on-cluster/ctl.sock';
-const ON_MS = 1200, OFF_MS = 2500, RETRY_MS = 900, HOLD_MS = 400, ASK_MS = 1500, LOOK_MS = 2500;
+const ON_MS = 1200, OFF_MS = 2500, RETRY_MS = 900, HOLD_MS = 400, ASK_MS = 1500, LOOK_MS = 2500, GAP_MS = 200, TRIES = 5;
 // a drive mode where the theme is known to show (or not): switch at once, no waiting for the renderer's status
 const SIZES = { normal: 0, fit: 60, bigger: 70, big: 78, biggest: 85 };
 // 'fit' (Dec 6, from Aref's photo of the HUD test grid: the HUD shows only about x 120-680, y 100-377 of its 800 x 480):
@@ -67,6 +67,16 @@ class MapHud {
         try { this.sock.write(JSON.stringify(o) + '\n'); return true; } catch (e) { return false; }
     }
 
+    /**
+     * The map moved: off where it is first, on where it goes GAP_MS later (Dec 31: both at once needs room for two maps in the cluster's 16 MB, and there
+     * isn't: the new one was refused and never asked for again). then(): once it is asked for.
+     */
+    _move(off, on, then) {
+        if (off && !this._send({ cmd: off, on: '0' })) return false;
+        setTimeout(() => { if (this._send({ cmd: on, on: '1' })) then(); }, off ? GAP_MS : 0);
+        return true;
+    }
+
     _where() {
         const st = this.st || {}, said = (v) => v === 0 || v === 1 || v === '0' || v === '1';
         return { cluster: said(st.cluster) ? Number(st.cluster) : 1, hud: said(st.hud) ? Number(st.hud) : 0 };
@@ -92,11 +102,14 @@ class MapHud {
             const size = this.ctx.settings.get('map_hud_size') || 'fit', pct = SIZES[size];
             const st = this.st || {}, was = st.hud_width_pct !== undefined ? Number(st.hud_width_pct) || 0 : 0;
             const wasY = st.hud_y !== undefined ? Number(st.hud_y) || 0 : 0;
-            if (this._send({ cmd: 'hud', on: '1' }) && this._send({ cmd: 'cluster', on: '0' })) {
+            const sizes = () => {
                 if (pct && pct !== was) this._send({ cmd: 'hud', hud_width_pct: String(pct) });
                 if (HUD_Y[size] !== undefined && wasY !== HUD_Y[size]) this._send({ cmd: 'hud', hud_y: String(HUD_Y[size]) });
+            };
+            if (this._move(w.hud === 1 ? null : 'cluster', 'hud', () => { if (w.hud === 1) this._send({ cmd: 'cluster', on: '0' }); sizes(); })) {
                 w.pct = was; w.y = wasY; w.size = size;
                 this.cfg.mapHudPrev = w; this.save();
+                this.sport = { at: Date.now(), left: TRIES };
                 if (this.onSent) this.onSent(true);
                 this.note('map to HUD: another app\'s cluster is up (map was cluster ' + w.cluster + ', HUD ' + w.hud + ', size ' + was + ' %; now ' + (pct || was) + ' %)');
             }
@@ -114,27 +127,40 @@ class MapHud {
                 this.note('map on the HUD: size now ' + size + ' (' + (pct || prev.pct) + ' %)');
             });
         }
-        // (Dec 31, Aref: Sport to Comfort left the cluster black for good: the cluster had no memory left for the map just then, and Maps on
-        // cluster never asks again) looked at after LOOK_MS: refused, it is taken off and asked for again, by the lines below
-        if (this.back && want) this.back = null;
-        if (this.back && !prev && now - this.back.at >= LOOK_MS) this._with(() => {
+        // (Dec 31, Aref: Sport to Comfort left the cluster black for good: no memory left for the map just then, and Maps on cluster never asks again)
+        // looked at LOOK_MS after each move, on the HUD as on the cluster: refused (or left off by a restart in between), it is asked for again
+        const refused = (state, reason) => state === 'error' && /memory/.test(String(reason));
+        if (want && prev) {
+            if (!this.sport) this.sport = { at: now, left: TRIES };        // (this app restarted in Sport)
+            const q = this.sport;
+            if (q.left > 0 && now - q.at >= LOOK_MS) this._with(() => {
+                const st = this.st || {}, w = this._where(); q.at = Date.now();
+                if (this.cfg.mapHudPrev !== prev || (w.hud === 1 && st.hud_state !== 'error')) { q.left = 0; return; }
+                q.left--; if (this.onRefused) this.onRefused();
+                this._move(w.hud === 1 ? 'hud' : null, 'hud', () => this.note('map on the HUD: ' + (w.hud === 1 ? 'refused' : 'off') + ', asked for again'));
+            });
+        } else this.sport = null;
+        if (this.back && (want || prev)) this.back = null;
+        if (this.back && now - this.back.at >= LOOK_MS) this._with(() => {
             const b = this.back, st = this.st || {}; if (!b || this.cfg.mapHudPrev) return;
-            if (st.state !== 'error' || !/memory/.test(String(st.reason)) || b.prev.cluster !== 1 || b.left <= 0) { this.back = null; return; }
-            if (!this._send({ cmd: 'cluster', on: '0' })) return;
-            this.note('map back: refused (' + st.reason + '), asked for again');
-            this.cfg.mapHudPrev = b.prev; this.save(); this.again = b.left - 1; b.at = now;
+            if (!refused(st.state, st.reason) || b.left <= 0) { this.back = null; return; }
+            b.left--; b.at = Date.now(); if (this.onRefused) this.onRefused();
+            this.cfg.mapHudPrev = b.prev; this.save();                     // (this app ending in the gap: the map still comes back)
+            this._move('cluster', 'cluster', () => { delete this.cfg.mapHudPrev; this.save(); this.back = b; this.note('map back: refused (' + st.reason + '), asked for again'); });
         });
         // the theme gone (or the setting turned off): the map back to where it was
         if (prev && !want && now - this.since >= OFF_MS) this._with(() => {
             if (this.cfg.mapHudPrev !== prev) return;
             if (this.onSent) this.onSent(false);           // the HUD card leaves with the map, not after
-            if (this._send({ cmd: 'cluster', on: String(prev.cluster) }) && this._send({ cmd: 'hud', on: String(prev.hud) })) {
+            const done = () => {
                 if (prev.pct !== undefined) this._send({ cmd: 'hud', hud_width_pct: String(prev.pct) });
                 if (prev.y !== undefined) this._send({ cmd: 'hud', hud_y: String(prev.y) });
                 delete this.cfg.mapHudPrev; this.save();
-                this.back = { prev: prev, at: Date.now(), left: this.again === undefined ? 5 : this.again }; this.again = undefined;
+                if (prev.cluster === 1) this.back = { prev: prev, at: Date.now(), left: TRIES };
                 this.note('map back: cluster ' + prev.cluster + ', HUD ' + prev.hud);
-            }
+            };
+            if (prev.cluster === 1) this._move(prev.hud === 1 ? null : 'hud', 'cluster', done);
+            else if (this._send({ cmd: 'cluster', on: '0' }) && this._send({ cmd: 'hud', on: String(prev.hud) })) done();
         });
     }
 }

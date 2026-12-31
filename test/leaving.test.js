@@ -64,6 +64,13 @@ test('the driver window dropped by its own door (no window frame) is not told; l
     assert.deepStrictEqual(r.posts[0].body.open, ['driver front window']);
 });
 
+test('a front window with something else open: the trunk still gets its 25 s, a rear window waits for the front one', async () => {
+    let r = rig(); shutAll(r); r.win('DRD', 30, 'ZWISCHENSTELLUNG'); r.body({ statusContactBootLid: 1 }); r.drive(); r.cycle(); await r.tick(20);
+    assert.strictEqual(r.posts.length, 0, 'still loading the trunk'); r.body({ statusContactBootLid: 0 }); await r.tick(6); assert.deepStrictEqual(r.posts[0].body.open, ['driver front window']);
+    r = rig(); shutAll(r); r.win('DRDR', 30, 'ZWISCHENSTELLUNG'); r.drive(); r.door(true); r.win('DRD', 9, 'ZWISCHENSTELLUNG'); r.t += 3 * S; r.door(false); await r.tick(2);
+    r.win('DRD', 0, 'FENSTER_GESCHLOSSEN'); await r.tick(8); assert.deepStrictEqual(r.posts.map((p) => p.body.open), [['driver rear window']]);
+});
+
 test('doors, hood, trunk and sunroof are named; the driver door itself never is', async () => {
     const r = rig();
     shutAll(r);
@@ -224,7 +231,7 @@ test('the second door message and the window numbers: any open wins, a number is
     assert.strictEqual(r.lv.stateOf('door.PSDR'), 'open');
     assert.strictEqual(r.lv.stateOf('trunk'), 'open');
     assert.strictEqual(r.lv.stateOf('win.DRD'), 'open');
-    r.drive(); r.cycle(); await r.tick(9);
+    r.drive(); r.cycle(); await r.tick(26);
     assert.deepStrictEqual(r.posts[0].body.open, ['passenger rear door', 'driver front window', 'trunk']);
 });
 

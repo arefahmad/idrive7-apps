@@ -210,10 +210,11 @@ class Leaving {
         if (!open.length) return;
         // a window or the sunroof stays open: told at once, while the phone's internet is still here. Doors, hood and trunk may
         // only be open while the others get out: told if they still are DOORS_MS later
-        // (a front window: told if it still is WINDOW_MS later)
-        const front = Object.keys(this.names).some((id) => FRONT.test(id) && this.stateOf(id) === 'open');
-        const stay = Object.keys(this.names).some((id) => /^(win\.|roof$)/.test(id) && !FRONT.test(id) && !(id === 'roof' && this.skipRoof()) && this.stateOf(id) === 'open');
-        if (stay) this.ping(open, now); else { this.waiting = { at: now, ms: front && this.stateOf('door.PSD') !== 'open' ? WINDOW_MS : DOORS_MS }; this.last.result = 'waiting for the doors'; }
+        // (a front window may only be the drop of its door: whatever else is open, looked at again WINDOW_MS later, or DOORS_MS with a door or lid open too)
+        const isOpen = (re) => Object.keys(this.names).some((id) => re.test(id) && id !== 'door.DRD' && !(id === 'roof' && this.skipRoof()) && this.stateOf(id) === 'open');
+        const front = isOpen(FRONT), stay = isOpen(/^(win\.|roof$)/), lids = isOpen(/^(door\.|hood$|trunk$)/);
+        if (stay && !front) this.ping(open, now);
+        else { this.waiting = { at: now, ms: lids && !isOpen(/^(win\.(DRDR|PSDR)|roof)$/) ? DOORS_MS : WINDOW_MS }; this.last.result = 'waiting for the doors'; }
     }
     ping(open, now, at) {
         this.waiting = null;

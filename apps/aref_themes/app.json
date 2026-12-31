@@ -2,7 +2,7 @@
   "id": "aref_themes",
   "title": "Sport Themes",
   "description": "Redraws the instrument cluster in Sport and Sport Individual with a full theme (GT3, M, Sport, Rally and more), and hands over to and from ETA Bar in one soft fade instead of black gaps and pieces popping in. A fork of Cluster Themes (bimmer-lab, via alexpereap), kept so it can be installed beside the original while testing. Close the original first: only one of the two draws.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "aref",
   "loggingId": "OARS",
   "mguAppStartType": "autostart",
