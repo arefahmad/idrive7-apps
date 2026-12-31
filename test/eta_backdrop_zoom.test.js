@@ -24,10 +24,10 @@ modes.forEach(([zoom, amt]) => {
         const want = shape[y * 300 + x] / 240; if (want < 0.05) continue;
         const u = (x + 0.5) / 300, v = (y + 0.5) / 300, a = sample(sharp, g, S.BW, S.BH, u, v), f = fill ? sample(fill, S.FULL_GEO, S.FW, S.FH, u, v) : 0;
         const got = 1 - (1 - a) * (1 - f), r = got / want;
-        if (r < worst) { worst = r; at = [Math.round(u * 525 + 1268), Math.round(v * 520 + 94)]; }
+        if (r < worst) { worst = r; at = [Math.round(u * S.BG.w + 1240), Math.round(v * S.BG.h + 80)]; }
     }
     const name = zoom + (amt ? ' ' + amt : '');
-    ok(worst > 0.9, name + ': the whole shape is filled', 'worst ' + (worst * 100).toFixed(0) + '% of the shape' + (worst <= 0.9 ? ' at ' + at : '') + ', cover ' + Math.round(g.sv * 520) + ' px (' + (520 / (g.sv * 520)).toFixed(2) + 'x out)');
+    ok(worst > 0.9, name + ': the whole shape is filled', 'worst ' + (worst * 100).toFixed(0) + '% of the shape' + (worst <= 0.9 ? ' at ' + at : '') + ', cover ' + Math.round(g.sv * S.BG.h) + ' px (' + (1 / g.sv).toFixed(2) + 'x out)');
 });
 // 'whole': the cover's square lies inside the face (its corners and edges)
 {
@@ -35,12 +35,12 @@ modes.forEach(([zoom, amt]) => {
     const P = S.faceOutline();
     const inside = (u, v) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[j], b = P[i]; if ((b[1] > v) !== (a[1] > v) && u < (a[0] - b[0]) * (v - b[1]) / (a[1] - b[1]) + b[0]) c = !c; } return c; };
     let out = 0; for (let t = 0; t <= 1; t += 0.05) [[g.u0 + g.su * t, g.v0], [g.u0 + g.su * t, g.v0 + g.sv], [g.u0, g.v0 + g.sv * t], [g.u0 + g.su, g.v0 + g.sv * t]].forEach((p) => { if (!inside(p[0], p[1])) out++; });
-    ok(out === 0, 'whole: the entire cover sits inside the face', Math.round(g.sv * 520) + ' px square, ' + out + ' edge points outside');
+    ok(out === 0, 'whole: the entire cover sits inside the face', Math.round(g.sv * S.BG.h) + ' px square, ' + out + ' edge points outside');
 }
 // the shape is BMW's own gauge face (Dec 30, Aref: edges visible, the left not straight): on the ring's thin line as measured on
 // his bare-gauge photo, no dent anywhere, and two straight lines beside the map
 {
-    const P = S.faceOutline().map((q) => [1269 + q[0] * 525, 94 + q[1] * 520]);
+    const P = S.faceOutline().map((q) => [1240.5 + q[0] * S.BG.w, 80 + q[1] * S.BG.h]);
     const near = (x, y) => Math.min.apply(null, P.map((q, i) => { const r = P[(i + 1) % P.length], ex = r[0] - q[0], ey = r[1] - q[1], t = Math.max(0, Math.min(1, ((x - q[0]) * ex + (y - q[1]) * ey) / (ex * ex + ey * ey || 1))); return Math.hypot(x - q[0] - ex * t, y - q[1] - ey * t); }));
     const ring = [[1425, 108], [1532, 128.6], [1606, 160.3], [1677, 216.5], [1738.4, 279.2], [1765.7, 342], [1748, 411], [1692, 509.4], [1648, 565.8], [1580, 601]].map((q) => near(q[0], q[1]));
     ok(Math.max.apply(null, ring) < 3, 'bmw shape: on the ring\'s own line', Math.max.apply(null, ring).toFixed(1) + ' px at most');
@@ -48,17 +48,17 @@ modes.forEach(([zoom, amt]) => {
     ok(dent === 0, 'bmw shape: no dent along the ring');
     const line = (x0, y0, x1, y1) => { let m = 0; for (let t = 0; t <= 1; t += 0.05) m = Math.max(m, near(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)); return m; };
     ok(line(1430, 588, 1484, 447) < 1 && line(1402, 173, 1478, 275) < 1, 'bmw shape: both lines beside the map are straight');
-    const A = S.backdropMask('bmw', { top: 0.12, bottom: 0.12, left: 0.015, right: 0.25, opacity: 1, edges: 'custom' }, S.FULL_GEO, 525, 520);
-    let step = 0; for (let y = 1; y < 520; y++) for (let x = 300; x < 525; x++) { const o = y * 525 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - 525])); }
+    const A = S.backdropMask('bmw', { top: 0.12, bottom: 0.12, left: 0.015, right: 0.25, opacity: 1, edges: 'custom' }, S.FULL_GEO, 553, 550);
+    let step = 0; for (let y = 1; y < 550; y++) for (let x = 328; x < 553; x++) { const o = y * 553 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - 553])); }
     ok(step <= 9, 'his fades: no visible step anywhere toward the ring', step + ' of 255 at most');
-    const mean = S.NUMBERS.slice(3, 6).map((n) => { let t = 0, k = 0; for (let y = n[1]; y < n[3]; y++) for (let x = n[0]; x < n[2]; x++) { t += (A[(y - 94) * 525 + x - 1269] || 0); k++; } return Math.round(t / k); });
+    const mean = S.NUMBERS.slice(3, 6).map((n) => { let t = 0, k = 0; for (let y = n[1]; y < n[3]; y++) for (let x = n[0]; x < n[2]; x++) { t += (A[(y - 80) * 553 + x - 1241] || 0); k++; } return Math.round(t / k); });
     ok(Math.max.apply(null, mean) <= 20, 'his fades: the 40, 20 and 0 stay readable', mean.join(' '));
 }
 // the 0 and the battery icon stay clear in every mode (sharp and fill)
 modes.forEach(([zoom, amt]) => {
     const look = Object.assign({}, EDGE, { zoom: zoom, zoomAmt: amt || '1.3' }), g = S.geoFor('bmw', look);
     const sharp = S.backdropMask('bmw', look, g, S.BW, S.BH), fill = S.backdropMask('bmw', look, S.FULL_GEO, S.FW, S.FH);
-    const over = (l, t, r, b) => { let z = 0; for (let X = l; X <= r; X += 2) for (let Y = t; Y <= b; Y += 2) { const u = (X - 1268.5) / 525, v = (Y - 94) / 520; z = Math.max(z, sample(sharp, g, S.BW, S.BH, u, v), g.fill ? sample(fill, S.FULL_GEO, S.FW, S.FH, u, v) : 0); } return z; };
+    const over = (l, t, r, b) => { let z = 0; for (let X = l; X <= r; X += 2) for (let Y = t; Y <= b; Y += 2) { const u = (X - 1240.5) / S.BG.w, v = (Y - 80) / S.BG.h; z = Math.max(z, sample(sharp, g, S.BW, S.BH, u, v), g.fill ? sample(fill, S.FULL_GEO, S.FW, S.FH, u, v) : 0); } return z; };
     ok(over(1741, 324, 1777, 364) === 0 && over(1687, 524, 1719, 549) === 0, zoom + (amt ? ' ' + amt : '') + ': nothing over the 0 or the battery');
 });
 // the widget's pictures: a stand-in cluster that writes a layer only while it's up (as compositor.cpp does), a while after
@@ -69,7 +69,7 @@ function cluster(o) {
     const cr = { renderState: !!o.fx, fx: [], effect: (q) => { const id = n++; L[id] = { f: { a: 0, vis: !!q.visible } }; cr.fx.push(L[id].f); return id; }, bind() {}, uniform: (id, k, v) => { if (k === 'u_a') L[id].f.a = v[0]; }, jpegs: true, jpegBackdrops: true, L: L, sets: [], artWrites: 0, native: 0, own: 0, status() { if (o.counts !== false && sl) { const w = {}, nth = {}; Object.keys(L).forEach((id) => { const z = L[id].z; if (!z) return; nth[z] = nth[z] === undefined ? 0 : nth[z] + 1; if (z !== 20) { w[z] = L[id].writes; w[z + '#' + nth[z]] = L[id].writes; } }); if (o.fx) w.art = cr.artWrites; sl.writes(w); } },
         image: (q) => { const id = n++; L[id] = { z: q.z, writes: 0, op: 1, vis: !!q.visible, now: null }; return id; }, asset: (q) => { const id = n++; L[id] = { writes: 0, art: q.format === 'rgba8' }; return id; }, drop: (id) => delete L[id],
         put(id, what) { const l = L[id]; const go = () => { if (l.q !== what) return; if (!l.vis) { setTimeout(go, 10); return; } l.now = what; l.writes++; }; l.q = what; setTimeout(go, o.ms || 60); return true; },
-        pixels: (id, rects, px) => (L[id] && L[id].art ? (setTimeout(() => cr.artWrites++, 80), true) : L[id] && (L[id].z === 25 || L[id].z === 26) ? (cr.own++, cr.put(id, 'px' + px[0])) : L[id] && L[id].z === 21 ? cr.put(id, 'px' + Math.round(px[(200 * S.BW + 200) * 4] / 0.6)) : true),
+        pixels: (id, rects, px) => (L[id] && L[id].art ? (setTimeout(() => cr.artWrites++, 80), true) : L[id] && (L[id].z === 25 || L[id].z === 26) ? (cr.own++, cr.put(id, 'px' + px[0])) : L[id] && L[id].z === 21 ? cr.put(id, 'px' + Math.round(px[(200 * S.BW + 260) * 4] / 0.6)) : true),
         jpeg: (id, file) => { cr.native++; return cr.put(id, file); },
         set: (id, q) => { const l = L[id]; if (!l) return; if (l.f) { if (q.visible !== undefined) l.f.vis = q.visible; return; } if (q.opacity !== undefined) l.op = q.opacity; if (q.visible !== undefined) l.vis = q.visible; if (l.z) cr.sets.push([l.z, q.opacity, q.visible]); } };
     sl = new S.Slot(cr, {}, o.note || (() => {}));
@@ -143,26 +143,20 @@ const seen = (l) => (l.vis && l.op > 0 ? l.now : null);
         ok(Date.now() - t0 < 800, 'no write counts at all: shown after a short wait', (Date.now() - t0) + ' ms');
     }
     const look0 = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o);
-    {   // Like BMW's (Dec 30): the cover unbroken to the ring, BMW's numbers drawn on it, whatever the fades; none with the engine off
-        const at = (A, X, Y) => A[(Y - 94) * 525 + X - 1269], look = (o) => Object.assign({ edges: 'bmw', zoom: 'full', wax: 0, opacity: 1 }, o), W = (o) => S.waxCoat('bmw', look(o)), M = (o) => S.backdropMask('bmw', Object.assign({ top: 0.05, bottom: 0.05, left: 0.015, right: 0.05 }, look(o)), S.FULL_GEO, 525, 520);
-        const A = M({ nums: true });
-        ok(at(A, 1676, 256) > 230 && at(A, 1586, 178) > 230 && at(A, 1722, 370) > 200, 'like BMW: no hole round the 20, the 40, the 0', [at(A, 1676, 256), at(A, 1586, 178), at(A, 1722, 370)].join(' '));
-        ok(at(A, 1775, 345) === 0 && at(A, 1630, 160) === 0 && at(A, 1400, 300) === 0, 'like BMW: nothing past the ring or over the map');
-        const D = require(path.join(R, 'apps/aref_eta/eta/digits.js')).numbers(), px = (P, X, Y) => { const o = ((Y - 94) * 525 + X - 1269) * 4; return [P[o], P[o + 3]]; };
-        // a number as it's seen on a black cover: BMW's own under the cover's fade, ours on it
-        const seen2 = (P, A1) => { const v = []; D.forEach((n) => { for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) { const X = n.x + x, Y = n.y + y; if (n.a[y * n.w + x] < 15 || X < 1271 || Y < 96) continue; const m = Math.min(1, at(A1, X, Y) / 240), q = px(P, X, Y), a = q[1] / 255; v.push(238 * (1 - m) * (1 - a) + q[0] * a); } }); v.sort((x, y) => x - y); return [Math.round(v[Math.floor(v.length / 100)]), v.length]; };
-        const on = seen2(W({ nums: true }), A); ok(on[1] > 1500 && on[0] > 190, 'like BMW: every number whole on the cover', 'darkest ' + on[0] + ' of 238');
-        [0.05, 0.12, 0.25, 0.45].forEach((f) => { const o = { edges: 'custom', top: f, bottom: f, right: f, left: 0.015, nums: true }, q = seen2(W(o), M(o)); ok(q[0] > 190, 'his own edges, fade ' + f + ': the numbers do not fade', 'darkest ' + q[0] + ' of 238'); });
-        {   // the inside of the 0 is one dark, not half cover (Dec 30): ours over the cover's half
-            const P = W({ nums: true }), q = px(P, 1753, 350), m = at(A, 1753, 350) / 240, left = 200 * m * (1 - q[1] / 255) + 60 * (1 - m) * (1 - q[1] / 255);
-            ok(left < 100, 'like BMW: the inside of the 0 is dark on a bright cover', Math.round(left) + ' of 200');
-        }
-        const sum = (P) => { let t = 0; for (let i = 3; i < P.length; i += 4) t += P[i]; return t; };
-        ok(sum(W({ nums: 'off' })) === 0 && sum(W({ nums: false })) === 0, 'engine off, or another gauge: no number of ours');
-        ok(at(M({ nums: 'off' }), 1545, 590) < 40 && at(M({ nums: 'off' }), 1700, 330) > 230, 'engine off: clear of OFF, the ring as before');
-        const { sl, at: layer } = cluster({ fx: true }); sl.setLook(look({ nums: true })); sl.update(true, song('One'));
+    {   // Like BMW's (Dec 31, Aref): one shape in every state, on a line round BMW's own numbers, fading in from there; no numbers of ours
+        const W0 = S.BG.w, H0 = S.BG.h, X0 = S.DEF.x + S.BG.dx - W0 / 2, Y0 = S.DEF.y + S.BG.dy - H0 / 2, at = (A, X, Y) => A[Math.round(Y - Y0) * W0 + Math.round(X - X0)] || 0;
+        const M = (o) => S.backdropMask('bmw', look0(o), S.FULL_GEO, W0, H0), A = M({ nums: true }), B = M({ nums: 'off' });
+        const worst = {}; require(path.join(R, 'apps/aref_eta/eta/digits.js')).numbers().forEach((n) => { let m = 0; for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) if (n.a[y * n.w + x] > 9) m = Math.max(m, at(A, n.x + x, n.y + y)); worst[n.x] = m; });
+        ok(Math.max.apply(null, Object.keys(worst).map((k) => worst[k])) <= 2, 'like BMW: nothing of the cover on any number', JSON.stringify(worst));
+        ok(at(A, 1600, 300) === 240 && at(A, 1480, 220) === 240 && at(A, 1560, 480) === 240, 'like BMW: full inside');
+        let step = 0; for (let y = 1; y < H0; y++) for (let x = Math.round(1530 - X0); x < W0; x++) { const o = y * W0 + x; step = Math.max(step, Math.abs(A[o] - A[o - 1]), Math.abs(A[o] - A[o - W0])); }
+        ok(step <= 12, 'like BMW: a smooth fade, no visible step', step + ' of 255 at most');
+        let far = 0; for (let y = 0; y < H0; y++) for (let x = 0; x < W0; x++) if (A[y * W0 + x] !== B[y * W0 + x] && !(x + X0 < 1480 && y + Y0 < 260)) far++;
+        ok(far === 0, 'like BMW: the same widget with the engine off, but for the band under the 100');
+        ok(at(B, 1252, 100) > 200 && at(B, 1300, 103) === 240 && at(B, 1360, 110) === 240 && at(A, 1252, 100) === 0, 'like BMW: that band filled to its tip when no number lies on it', [at(B, 1252, 100), at(B, 1300, 103), at(B, 1360, 110)].join(' '));
+        const { sl, at: layer } = cluster({ fx: true }); sl.setLook(look0({ nums: true })); sl.update(true, song('One'));
         ok(sl.showCarCover('One', COV + 'a.jpg') === true, 'like BMW: the car\'s own file, drawn by the cluster tool'); await wait(700);
-        ok(layer(22).vis && layer(22).op === 1 && layer(21).op === 1, 'like BMW: numbers up with the cover');
+        ok(layer(21).op === 1, 'like BMW: the backdrop up with the cover');
         sl.update(false, song('One')); ok(!layer(22).vis && !layer(21).vis, 'like BMW: off the cluster, gone with it');
     }
     {   // the coat with the numbers is made in small steps, and the look changes only once it's there (Dec 30)

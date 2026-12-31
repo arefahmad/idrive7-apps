@@ -52,6 +52,18 @@ test('a partly open window is posted at once, with the open things and the time'
     assert.strictEqual(r.lv.snapshot().last.result, 'sent');
 });
 
+test('the driver window dropped by its own door (no window frame) is not told; left open it is, after a few seconds', async () => {
+    let r = rig(); shutAll(r); r.drive();
+    r.door(true); r.win('DRD', 2, 'ZWISCHENSTELLUNG'); r.t += 3 * S; r.door(false); await Promise.resolve(); await r.tick(60);
+    assert.strictEqual(r.posts.length, 0, 'the drop alone, even if the car never says it went back up');
+    r = rig(); shutAll(r); r.drive();
+    r.door(true); r.win('DRD', 9, 'ZWISCHENSTELLUNG'); r.t += 3 * S; r.door(false); await r.tick(2); r.win('DRD', 0, 'FENSTER_GESCHLOSSEN'); await r.tick(60);
+    assert.strictEqual(r.posts.length, 0, 'a bigger reading that goes back up in time');
+    r = rig(); shutAll(r); r.win('DRD', 30, 'ZWISCHENSTELLUNG'); r.drive(); r.cycle(); await r.tick(5);
+    assert.strictEqual(r.posts.length, 0); await r.tick(5);
+    assert.deepStrictEqual(r.posts[0].body.open, ['driver front window']);
+});
+
 test('doors, hood, trunk and sunroof are named; the driver door itself never is', async () => {
     const r = rig();
     shutAll(r);
@@ -107,7 +119,7 @@ test('all shut: no ping, and the check is on the page', async () => {
 
 test('one ping per parking; driving again re-arms it', async () => {
     const r = rig();
-    shutAll(r); r.win('PSD', 30, 'ZWISCHENSTELLUNG');
+    shutAll(r); r.win('PSDR', 30, 'ZWISCHENSTELLUNG');
     r.drive(); r.cycle(); await r.tick(1);
     assert.strictEqual(r.posts.length, 1);
     r.cycle(); await r.tick(5); r.cycle(); await r.tick(5);
@@ -212,7 +224,7 @@ test('the second door message and the window numbers: any open wins, a number is
     assert.strictEqual(r.lv.stateOf('door.PSDR'), 'open');
     assert.strictEqual(r.lv.stateOf('trunk'), 'open');
     assert.strictEqual(r.lv.stateOf('win.DRD'), 'open');
-    r.drive(); r.cycle(); await Promise.resolve();
+    r.drive(); r.cycle(); await r.tick(9);
     assert.deepStrictEqual(r.posts[0].body.open, ['passenger rear door', 'driver front window', 'trunk']);
 });
 
@@ -234,13 +246,13 @@ test('a passenger door still open as the driver shuts theirs: no ping if it shut
     }
 });
 test('the engine goes off after the door opens; a stale rpm does not hide a parked car', async () => {
-    const r = rig(); shutAll(r); r.win('PSD', 20, 'ZWISCHENSTELLUNG'); r.drive();
+    const r = rig(); shutAll(r); r.win('PSDR', 20, 'ZWISCHENSTELLUNG'); r.drive();
     r.car(0, 700); r.door(true); r.lv.condition(2); r.t += 3 * S; r.door(false); await r.tick(1);
     assert.strictEqual(r.posts.length, 1);
 });
 test('every try of one ping carries the same time, whatever the clock does', async () => {
     const r = rig(); let off = 0; r.lv.o.wall = (t) => t + off;
-    shutAll(r); r.win('PSD', 20, 'ZWISCHENSTELLUNG'); r.drive(); r.answer = 'down'; r.cycle();
+    shutAll(r); r.win('PSDR', 20, 'ZWISCHENSTELLUNG'); r.drive(); r.answer = 'down'; r.cycle();
     await r.tick(11); off = 7200000; await r.tick(11);
     assert.ok(r.posts.length >= 3); assert.strictEqual(new Set(r.posts.map((p) => p.body.at)).size, 1);
 });

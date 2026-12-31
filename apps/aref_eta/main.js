@@ -281,7 +281,7 @@ mgu.run({
                     crop: ctx.settings.get('music_crop') === 'none' ? 1 : 0.9,
                     wax: ({ off: 0, light: 0.6, bmw: 1, strong: 1.6 })[ctx.settings.get('music_wax') || 'off'] || 0,
                     // Settings > Music backdrop zoom (Dec 17): as it was, 3 % out, or a blurred fill with the cover zoomed out
-                    edges: ctx.settings.get('music_edges') || 'bmw', nums: gauge(),
+                    edges: ctx.settings.get('music_edges') || 'bmw', nums: gauge() === 'off' ? 'off' : true,     // (Dec 31: the same widget in every state; 'off', no numbers up: only the thin band under the 100 is filled too)
                     zoom: ctx.settings.get('music_zoom') || 'full', zoomAmt: ctx.settings.get('music_zoom_blur') || '1.3' });   // (Dec 15: BMW's glossy coat)   // the art's top-left 90 %: the explicit badge's corner off
                 if (kind === 'music' && !np) {          // started on first use: it subscribes to a lot
                     np = new NP.NowPlaying(ctx.signals, log, NP_IFACES, { any: true });      // (Dec 30, Aref: anything playing, YouTube too, as BMW's own widget)
