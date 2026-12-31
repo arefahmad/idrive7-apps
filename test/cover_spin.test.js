@@ -41,6 +41,7 @@ function cluster(o) {
         const a = l.na++; l.anims[a] = { prop: q.property, name: q.name, step: q.interp === 'step', keys: keys, t0: Date.now() + (o.lag || 0) }; cr.log.push([Date.now(), l.z, { animate: q.property, name: q.name, keys: keys.length }]); return a;
     };
     sl = new S.Slot(cr, {}, o.note || (() => {}));
+    sl.turns = o.turns !== false;                // (the card's turn: off in the car since Dec 31, Aref: "I don't want ... to flip"; o.turns false: as there)
     sl.fonts = { bold: 'bold', med: 'medium' };
     sl.setShape('bmw'); sl.setLook(Object.assign({}, EDGE, o.look || { zoom: 'blur', zoomAmt: '1.15' })); sl.setMusic({ size: 170 }); sl.create(); S.waxCoat('bmw', sl.look);
     // what a layer draws now: its width as a share of its own, by the keys or by what was set
@@ -91,6 +92,17 @@ const settle = async (c, ms) => { await wait(ms); };
 (async () => {
     const PX = require(path.join(R, 'apps/aref_carlyrics/art/px.js')); await PX.load();
     const lookBmw = Object.assign({ edges: 'bmw', zoom: 'full', wax: 1, opacity: 1, nums: true }, EDGE);
+
+    {   // as in the car: no turn, the new cover fades in over the old one, nothing scaled, never blank
+        const c = cluster({ turns: false }), sl = c.sl; sl.setLook(lookBmw); ok(S.Slot.prototype.turns === false, 'the card does not turn in the car');
+        sl.update(true, song(1, art(10), 1)); await wait(600); sl.update(true, song(1, art(10), 1)); await wait(300);
+        const w = watch(c); w.on = true; sl.update(true, song(2, null, 1)); await wait(30); sl.update(true, song(2, art(20), 1)); let sum = 9;
+        for (let i = 0; i < 130; i++) { await wait(5); const v = c.covers().filter((l) => l.vis && l.op > 0); sum = Math.min(sum, v.length ? Math.max.apply(null, v.map((l) => l.op)) : 0); }
+        w.stop();
+        ok(c.cr.log.filter((e) => e[2].animate).length === 0, 'fade: no keys, no shade'); ok(w.blank === 0 && sum === 1, 'fade: one cover is always whole under the fade', 'lowest ' + sum);
+        const up = c.covers().filter((l) => l.op === 1 && l.vis); ok(up.length === 1 && up[0].now === 'px20' && c.width(up[0]) === 1 && nameTitle(sl) === 'S2', 'fade: then the new cover alone, with its names');
+        sl.update(true, song(1, art(10), -1)); await wait(700); const u2 = c.covers().filter((l) => l.op === 1 && l.vis); ok(u2.length === 1 && u2[0].now === 'px10', 'fade: and back');
+    }
 
     for (const dir of [1, -1]) {
         // Next (1) and Previous (-1): the card turns, never blank, names change at the middle, the two ways turn opposite

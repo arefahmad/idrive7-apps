@@ -37,10 +37,15 @@ const EXTRA = [
     [1182, 70, 90, 37, 'eNq1lb9Lw1AQx09Lk6ZTsilOpjgq4q/BSari4OJUXDrqbgfjn2BxcFREcBQq0r0FxVGsChEXsRU06mLTxaZWbePLe+nLS9IUK3jLu3zvw/XeN+QK8N/RQxNpUJIkpyDJKAapIsmTysZeygKn0kf5AoqL3E4c14a2Loso7gv5w7gI0LtVKFZM06yjfNFK7HhbQ+y0Rxiw828RQg8mEypA6JoVbgGG7bQhQpgtmU8AvEuoAYw4nX1wJAhGnTl0NC8ymXzuxIGbuTxSrlBmAPRb13XgF+xRH8reCfwhWjb1ERgkSY6d4jF40g+FNVAVQCAHCo5mANsemHM6EyTSDSww8MFvYMOGsxiOdB6jE1xlERY+aA8L5FUEwo/4mXfGMKjAXPCLhTvOHAALQdb5YA0gSpHoX+Eshvl2sOEbg/jMdQOHg8cQiMCMwbl8tmGNzuyHVWqrxvZjYeTGJ7mgSmtP5HjGwoDbuk/y46+zckyWkw5cH0MbaTzpg/H3qZfLRbx1bNgslvSSXnG7Ufd++S2YhuaC3TvlzAurzhg1cC+Zxgyyu8IKSzac1M0btB2Wj1vV5p21VWFhnwrnqdYS7h2fH8XLeSKxrijKytysaG/riUR6d1NZXYmL//r38AOB4OgI', '100'],
     [1724, 368, 58, 30, 'eNqFk01IVFEUx884r2x5p6iFtnhaZMs32KpVMy4EoWBCooIWCkW70ZkK2iRKLlwJfoDjZiACgyAp7MOGCpJ0YwgV4cKHu8qF87bp+/h7zn1vZnyQeeFyP3733HP+555LdEhLtLe31RepdDhEy5MfqlV7ShF1z1YqldXHZ++WZp+vvi8IM9bAzetXyU2ZYOujHrBuMrwVzlesI9HmWjgu811yfoO7mzEcIKj6hXHN3BwbHuOL0ucc+H18bKX3Qi8NwXt2+1pGXJ4GXhE9AiaaNjEhYebx24xivYJgkKgVWGL4RHby+KUimEfQR9Rch0osa3AcPrvmSJeSDpazZ9LscyebSmk+D/cSi3XwnWFQtdcVR7tt22+tEHJgDH6IFBaTKYdS2Bl9gpfTUCy5+Vaocyu0FMhW3+Ra2/7CPtl+e4RikPvrzi6ToXu/M3ymMueG6CjwmeHwiSwx/FuTUkZQaMBTRYE7Zl2nwOYIdhQkLbtWI32TOn0vGY7c0NDNRLAF+KkSQwgGGD4dy8Uge/Pv3XTgWSzlzYwZgwl++ICV/VFNDt7NKQnIu1ort8s6If4gGcDitA6xAZMvJCMLOhFz/RrupuuVajwslYoiu2fxgWi4+HXhX9V9/I65v6DjzRhVB/+L88X/fJrrufh6D2+RT5k=', 'OFF'],
 ];
+// BMW's ink (Dec 31, Aref: "yours just looks white"; measured on his photo of 00:10 UTC, where a number is half BMW's, half ours): a slightly warm gray,
+// even within a number; the 0, beside the resting needle, is lit brighter. Its strokes are ~0.4 px thinner than our trace of a photo.
+const INK = 215, LIT = 236, LABEL = 205;
+/** An ink level as red, green, blue. */
+const tint = (c) => [Math.min(255, c + 2), Math.max(0, c - 2), Math.min(255, c + 3)];
 let list = null, left = null, extra = null;
 /** [{ x, y, w, h, a: a byte a pixel, 0..15 }] */
 function numbers() {
-    if (!list) list = NUMS.map((n) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { x: n[0], y: n[1], w: n[2], h: n[3], a: a }; });
+    if (!list) list = NUMS.map((n, k) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { thin: k < 5, ink: k === 4 ? LIT : k === 5 ? LABEL : INK, x: n[0], y: n[1], w: n[2], h: n[3], a: a }; });
     return list;
 }
 const unpack = (n) => { const b = zlib.inflateSync(Buffer.from(n[4], 'base64')), a = new Uint8Array(n[2] * n[3]); for (let i = 0; i < b.length; i++) { a[i * 2] = b[i] >> 4; a[i * 2 + 1] = b[i] & 15; } return { x: n[0], y: n[1], w: n[2], h: n[3], a: a }; };
@@ -68,19 +73,21 @@ function insides(n) {
 }
 /** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its soft dark edge, and its insides, 0..1 a pixel. In steps (it yields every few rows). */
 function* over(W, H, x0, y0, bw, bh, only) {
-    const num = new Float32Array(W * H), edge = new Float32Array(W * H), dark = new Float32Array(W * H), kx = W / bw, ky = H / bh;
+    const ink = new Uint8Array(W * H), num = new Float32Array(W * H), edge = new Float32Array(W * H), dark = new Float32Array(W * H), kx = W / bw, ky = H / bh;
     for (const n of only || numbers()) {
         const I = insides(n), ins = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : I[y * n.w + x]);
         const at = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : n.a[y * n.w + x] / 15);
         for (let y = Math.max(0, Math.floor((n.y - y0 - 5) * ky)); y < Math.min(H, (n.y + n.h - y0 + 5) * ky); y++) { if (y % 6 === 0) yield; for (let x = Math.max(0, Math.floor((n.x - x0 - 5) * kx)); x < Math.min(W, (n.x + n.w - x0 + 5) * kx); x++) {
             const fx = x0 + (x + 0.5) / kx - n.x - 0.5, fy = y0 + (y + 0.5) / ky - n.y - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), wx = fx - ix, wy = fy - iy, o = y * W + x;
-            num[o] = Math.max(num[o], (at(ix, iy) * (1 - wx) + at(ix + 1, iy) * wx) * (1 - wy) + (at(ix, iy + 1) * (1 - wx) + at(ix + 1, iy + 1) * wx) * wy);
+            let v = (at(ix, iy) * (1 - wx) + at(ix + 1, iy) * wx) * (1 - wy) + (at(ix, iy + 1) * (1 - wx) + at(ix + 1, iy + 1) * wx) * wy;
+            if (n.thin) v = Math.max(0, Math.min(1, (v - 0.45) / 0.5));
+            if (v > num[o]) { num[o] = v; ink[o] = n.ink || INK; }
             dark[o] = Math.max(dark[o], (ins(ix, iy) * (1 - wx) + ins(ix + 1, iy) * wx) * (1 - wy) + (ins(ix, iy + 1) * (1 - wx) + ins(ix + 1, iy + 1) * wx) * wy);
             let s = 0, k = 0;
             for (let j = -4; j <= 4; j += 2) for (let i = -4; i <= 4; i += 2) { const w = 1 / (1 + (i * i + j * j) / 8); s += w * at(ix + i, iy + j); k += w; }
             edge[o] = Math.max(edge[o], Math.min(1, 1.6 * s / k));
         } }
     }
-    return { num: num, edge: edge, dark: dark };
+    return { num: num, edge: edge, dark: dark, ink: ink };
 }
-module.exports = { numbers, leftNumbers, extraNumbers, over };
+module.exports = { numbers, leftNumbers, extraNumbers, over, INK, LIT, LABEL, tint };

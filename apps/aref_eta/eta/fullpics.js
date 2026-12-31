@@ -31,12 +31,13 @@ function numberItems(minBottom) {
     all.forEach((n) => {
         if (n.y + n.h <= minBottom) return;
         const W = n.w + 2 * MARGIN, H = n.h + 2 * MARGIN, x0 = n.x - MARGIN, y0 = n.y - MARGIN;
-        const N = drain(D.over(W, H, x0, y0, W, H, [n])), rgba = Buffer.alloc(W * H * 4), ink = n.name === 'mph' ? 205 : 238, inside = n.name === 'mph' ? 0 : INSIDE;
+        const N = drain(D.over(W, H, x0, y0, W, H, [n])), rgba = Buffer.alloc(W * H * 4), inside = n.name === 'mph' ? 0 : INSIDE,
+            ink = D.tint(n.name === 'mph' ? D.LABEL : n.ink || (/^(OFF|0)$|(^|\D)0$/.test(n.name) ? D.LIT : D.INK));      // (Dec 31: BMW's gray, its 0 and OFF brighter: digits.js)
         for (let i = 0; i < W * H; i++) {
             const num = N.num[i], edge = Math.max(EDGE * N.edge[i], inside * N.dark[i]);
             const a = num + edge * (1 - num);
             if (a <= 0.003) continue;
-            rgba[i * 4] = rgba[i * 4 + 1] = Math.round(ink * num / a); rgba[i * 4 + 2] = Math.min(255, Math.round(ink * num / a) + (num ? 3 : 0));
+            for (let q = 0; q < 3; q++) rgba[i * 4 + q] = Math.round(ink[q] * num / a);
             rgba[i * 4 + 3] = Math.round(255 * a);
         }
         out.push({ name: n.name, x: x0, y: y0, w: W, h: H, rgba: rgba });
