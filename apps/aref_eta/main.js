@@ -214,7 +214,7 @@ mgu.run({
             const textOf = (v) => { const e = v && v.elements; return Array.isArray(e) && e.length ? e.map((x) => x && x.text).filter(Boolean).join(' ') || null : null; };
             const road = () => navStreet || textOf(val('carplay.currentRoad'));
             // the second slot: oil / gear / g / clock / music where BMW's widgets are, while the strip holds the panel
-            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode', 'speed'], { demo: false });       // (speed: the full map's readout, Dec 30)
+            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode'], { demo: false });
             const NP_IFACES = [   // (as Car Lyrics': only the fields the song, its time and play / pause come in)
                 { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', instances: ['CarPlayManagerInst1'] },
                 { iface: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', instances: ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'], only: true,
@@ -320,10 +320,7 @@ mgu.run({
                     back: !!ctx.settings.get('music_bar_back'), textBack: !!ctx.settings.get('music_text_back'),
                     ends: ctx.settings.get('music_bar_ends') || 'round' });
                 // a BMW message: the second slot fades out with the ETA and back after it, instead of blinking with the cluster's lock
-                // the full map up: it fades out first, then rests
-                const away = strip.fullMap ? strip.fullMap.away() : -1, full = away >= 0;       // (Dec 30: it fades as the map's edge reaches it, fullmap.js)
-                strip.slot.fade(full);
-                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign() && !(full && away > 300), c);
+                strip.slot.update(kind !== 'off' && strip.cfg.on && !strip.foreign(), c);
                 if (fast && t) { let ae = null; try { ae = artwork.cache.get(ART.Artwork.key(t)); } catch (e) { /* none */ } fast.after(t, ae); }
                 // how long a skip takes to show (measured from the car's first change event): the title, then the cover
                 if (skip.at && c && c.music) {
@@ -412,15 +409,8 @@ mgu.run({
             // the drive mode: the first hint that a cluster theme is about to come or go (strip.modeChanged)
             // (Dec 30: every 50 ms, not 200: the drive mode reached ETA Bar up to 0.2 s after the car said it, and the theme app at once)
             setInterval(guard('mode', () => { const m = car.data().driveMode; if (m !== strip.mode && !(themeLink && themeLink.active() && !m)) { strip.modeChanged(m); mapTick(); } }), 50);
-            // the full map: BC twice (fullmap.js), and a dark cross-fade when another app's cluster comes or goes (Sport)
-            const FM = require('./fullmap');
-            const full = strip.fullMap = new FM.FullMap({ cr: () => strip.cr, mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), note: note2,
-                speed: () => { const v = car.data().speed; return typeof v === 'number' ? v : null; },       // (Dec 30: km/h, as the car sends it)
-                gauge: () => { const g = gauge(), rpm = car.data().rpm; return g === true && !ran && typeof rpm === 'number' && rpm < 50 ? 'off' : g; },                                                                          // (Dec 30: engine off -> BMW's OFF, which the map covers most of)
-                bare: () => numbersOn() === false,                                                             // (Dec 30: BMW shows no numbers now: none of ours)
-                popup: () => Date.now() < (strip.hideUntil || 0),                                            // (a BMW pop-up or message: the strip is aside, the map too)
-                save: (on) => { if (ctx.settings.get('full_map_on') !== on) ctx.settings.set('full_map_on', on); }, changed: () => slotTick() });
-            const curtain = new FM.Curtain({ cr: () => strip.cr, note: note2 });
+            // a dark cross-fade when another app's cluster comes (Sport)
+            const curtain = new (require('./curtain').Curtain)({ cr: () => strip.cr, note: note2 });
             // Going only (Dec 30, Aref: Sport is fine, back to Comfort got laggy, it was smoother before): on the way back the dark
             // held everything 0.3-0.45 s and then took 0.34 s to clear, over a map, cover and names that were there already
             strip.onThemeSwitch = (coming) => {
@@ -441,7 +431,7 @@ mgu.run({
                 themeLink = new HO.ThemeHandover({ link: new HO.Link('eta'), note: note2, yielding: () => strip.yielding(),
                     changed: guard('handover', () => { strip._changed(); mapTick(); }),
                     // (Dec 30) for the theme app's warm copy: whether our layers hold the panel, and whether something is moving (a switch, a pop-up)
-                    holds: () => !!(strip.shown || (strip.slot && strip.slot.shown) || (strip.design && strip.design.shown) || (strip.fullMap && strip.fullMap.near())),
+                    holds: () => !!(strip.shown || (strip.slot && strip.slot.shown) || (strip.design && strip.design.shown)),
                     busy: () => Date.now() < (strip.fastUntil || 0) || Date.now() < (strip.hideUntil || 0),
                     // the strip and the widget stay written behind the theme and show again at once; the map is asked for in parallel (mapTick on
                     // "leaving") and, if late, comes in by itself: the theme does not wait for either (Dec 30: it waited ~1.2 s for the map)
@@ -454,40 +444,8 @@ mgu.run({
                 };
                 setInterval(guard('handover', () => themeLink.tick()), 40);
             }
-            setInterval(guard('full map', () => { full.tick();
-                // the map gone while it was on the panel: the ETA learns it now, not while the slot was only lent
-                if (!full.near() && strip.mapReal && strip.mapReal !== strip.map.state) strip.map = { state: strip.mapReal, at: Date.now() };
-            }), 500);
-            const buttons = new FM.Buttons({ note: note2, told: (text) => { try { say(text); } catch (e) { /* the page isn't up */ } },
-                learned: () => strip.cfg.mapButton || null, save: (b) => { strip.cfg.mapButton = b; strip.save(); setTimeout(() => learnDone(), 0); },
-                flip: guard('flip', (how) => { note2('pressed twice: ' + how); if (ctx.settings.get('full_map') !== false || full.want) full.toggle(); }) });
-            // Settings > Pick the full map button: on for LEARN_MS, then off by itself
-            let learnOff = null;
-            const learnDone = () => { clearTimeout(learnOff); learnOff = null; if (ctx.settings.get('full_map_learn') === true) ctx.settings.set('full_map_learn', false); };
-            const learnButton = guard('learn', () => {
-                // (Dec 30, Aref: "I can't even turn it on": it went off in the same moment, before the row could show it. On till a button is picked, or 20 s)
-                if (ctx.settings.get('full_map_learn') !== true) { if (learnOff) { clearTimeout(learnOff); learnOff = null; buttons.stopLearning(); } return; }
-                if (learnOff) return;
-                learnOff = setTimeout(guard('learn end', () => { learnOff = null; if (buttons.seen) say('No button seen twice. Try one of the numbered buttons, 1 to 8.'); buttons.stopLearning(); learnDone(); }), FM.LEARN_MS);
-                moreButtons(); buttons.learn();
-            });
-            if (ctx.settings.get('full_map_learn') === true) ctx.settings.set('full_map_learn', false);      // (left on by a restart)
-            ctx.settings.onChange(learnButton);
-            full.want = ctx.settings.get('full_map_on') === true;       // as it was left
             const watchButton = (iface, field, fn) => ctx.signals.watch(iface, '1', { [field]: guard(field, fn) }, log).then(
                 (sub) => note2('subscribed ' + field + ': ' + (sub.available ? 'available' : 'not available') + (sub.error ? ' (' + sub.error + ')' : '')), (e) => note2('subscribe ' + field + ' failed: ' + e.message));
-            watchButton('de.bmw.body.Light', 'IndicatorSteeringColumn', (v) => buttons.onStalk(v));
-            watchButton('de.bmw.infotainment.KombiIF', 'statusKombiSelection', (v) => buttons.onPage(v));
-            // buttons he can pick: not the scroll wheel, skip, volume, voice or phone (BMW acts on those), nor the turn signal
-            [['SteeringWheelPushButton', ['operationSteerWheelFAV', 'operationSteerWheelFC', 'statusSearchSwitch1', 'statusSpecialFunctionButton', 'statusSpecialFunctionButton2']],
-                ['CenterStack', ['statusFunctionalBookmarkButtons', 'statusPushButtonAmFmTP', 'statusPushButtonAudio', 'statusPushButtonMode']],
-                ['MyCarButton', ['operationMyCarButton', 'operationModeButtons']]].forEach((g) => g[1].forEach((f) => watchButton('de.bmw.infotainment.controlelements.' + g[0], f, (v) => buttons.onAny(f, v))));
-            // the rest of them, only while he picks one or when it is the one he picked (Dec 30: he pressed one twice, in two tries, that none of the above is)
-            const MORE = [['FrontCCU', ['statusPushButtonsState']], ['SteeringWheelPushButton', ['statusTelephoneButton', 'statusPTTButton1']], ['CenterStack', ['statusPushButtonSkip']]];
-            let moreOn = false;
-            const moreButtons = () => { if (moreOn) return; moreOn = true; MORE.forEach((g) => g[1].forEach((f) => watchButton('de.bmw.infotainment.controlelements.' + g[0], f, (v) => buttons.onAny(f, v)))); };
-            const pickedOne = strip.cfg.mapButton && String(strip.cfg.mapButton.sig || '').split('.')[0];
-            if (MORE.some((g) => g[1].indexOf(pickedOne) >= 0)) moreButtons();
             // heated steering (Dec 30): the car's own signal comes ~0.1-0.3 s before the status read sees the pop-up; the strip steps aside on it
             // (strip.earlyPopup: back by itself when no pop-up follows). Only `heating` changing counts; the first value is the state at start.
             let swHeat = null;
@@ -497,7 +455,6 @@ mgu.run({
                 const was = swHeat; swHeat = h;
                 if (was !== null && was !== h) strip.earlyPopup();
             });
-            ctx.settings.onChange(guard('full map switch', () => { const on = ctx.settings.get('full_map_on') === true; if (on !== full.want && !full.set(on) && on) ctx.settings.set('full_map_on', false); }));
             const placed = () => say('Moved. Showing a preview on the cluster for 30 seconds.');
             // the button says what it will do, so an accidental press is easy to see and undo
             const toggleLabel = () => { try { ui.text('BTN_TOGGLE', strip.cfg.on ? 'Turn ETA off' : 'Turn ETA on'); } catch (e) { /* */ } };

@@ -5,7 +5,7 @@
  */
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../apps/aref_eta/main.js'), 'utf8');
-const F = require('../apps/aref_eta/eta/fullmap.js');
+const F = require('../apps/aref_eta/eta/curtain.js');
 const body = /strip\.onThemeSwitch = (\(coming\) => \{[\s\S]*?\n {12}\});/.exec(src);
 assert.ok(body, 'the switch is where the test looks for it');
 let t = 0, q = [];
