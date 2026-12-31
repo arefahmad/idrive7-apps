@@ -23,6 +23,10 @@ const server = net.createServer((s) => {
     await run('COMFORT', 1500); assert.ok(refused >= 1 && refused <= 3, 'asked now and then: ' + refused); assert.ok(cfg.mapHudPrev, 'not forgotten'); assert.strictEqual(sent.filter((x) => !x).length, 0);
     page.destroy(); await run('COMFORT', 1600); assert.strictEqual(st.cluster, 1); assert.strictEqual(st.hud, 0); assert.ok(!cfg.mapHudPrev); assert.deepStrictEqual(sent, [true, false]);
     await run('COMFORT', 600); assert.strictEqual(owner, null);
+    // refused for want of memory on the way back: taken off, asked for again, till it is there (Dec 31: it stayed black)
+    await run('SPORT', 1500); await run('COMFORT', 600); assert.strictEqual(st.cluster, 1); st.state = 'error'; st.reason = "the service's pixel memory is full";
+    const g0 = got.length; await run('COMFORT', 4600); const g = got.slice(g0).filter((x) => x.cmd === 'cluster').map((x) => x.on); assert.deepStrictEqual(g.slice(0, 2), ['0', '1'], 'off, then on again: ' + g);
+    st.state = 'showing'; st.reason = ''; await run('COMFORT', 6000); const g1 = got.length; await run('COMFORT', 4000); assert.strictEqual(got.length, g1, 'there: left alone'); assert.strictEqual(st.cluster, 1); assert.ok(!cfg.mapHudPrev);
     // already only on the HUD: nothing sent, and not asked every second
     st.hud = 1; st.cluster = 0; const n = got.length, o = owned; await run('SPORT', 2500); assert.strictEqual(got.length, n); assert.strictEqual(owned, o + 1);
     console.log('eta_maphud: ok'); process.exit(0);

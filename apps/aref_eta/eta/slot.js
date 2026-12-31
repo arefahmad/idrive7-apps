@@ -353,7 +353,7 @@ const toBox = (q) => [(q[0] - (DEF.x + BG.dx - BG.w / 2)) / BG.w, (q[1] - (DEF.y
 const ramp = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** How much of the band shows at cluster x: all of it to the tip while BMW shows no numbers; with them it is BMW's own (the 100 and the 80 lie on it). */
 const bandAt = (x, bare) => (bare ? 1 - ramp(x, 1375, 1475) : 0);
-const CW = BG.w, CH = BG.h;           // the coat's picture: a pixel a cluster px (the numbers on it stay sharp)
+const CW = Math.round(BG.w / 3), CH = Math.round(BG.h / 3);     // the coat's picture: only soft light and shade (Dec 31: 2.4 MB of the cluster's 16 for all apps when full size; it ran out and the map stayed away)
 const BOX0 = { x: DEF.x + BG.dx - BG.w / 2, y: DEF.y + BG.dy - BG.h / 2 };       // the box at the default place
 const poly = (pts) => ({ poly: pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return pts.length < 2 || p[0] !== q[0] || p[1] !== q[1]; }) });
 const arc = (cx, cy, rx, ry, a0, a1, n) => {
@@ -536,7 +536,7 @@ function addBand(A, W, H, geo, L) {
 }
 function backdropMask(shape, L, geo, W, H, js) {
     const face = L.edges === 'bmw' && (SHAPES[shape] || SHAPES.bmw) === SHAPES.bmw;
-    if (face) L = Object.assign({}, L, LINE_EDGES);
+    if (face) L = Object.assign({}, LINE_EDGES, L);          // (Dec 31, Aref: "I set it to sharp, it never really gets to sharp": his own edge settings, from the line round the numbers)
     geo = geo || geoFor(shape, L); W = W || BW; H = H || BH;
     const key = shape + JSON.stringify(Object.assign({}, L, { blur: 0, crop: 1, wax: 0, zoom: 0, zoomAmt: 0 })) + JSON.stringify(geo) + W + 'x' + H + (js ? 'js' : '');
     if (maskCache.has(key)) return maskCache.get(key);
@@ -964,9 +964,15 @@ class Slot {
         if (this.pairs[i]) return this.pairs[i];
         this._coverLayers();
         const b = this.bgRect(), x = this.boxRect(), r = this.coverRect(this.coverN);
-        const fill = this.cr.image({ target: 'panel', klass: 'content', z: 20, x: x.x, y: x.y, w: x.w, h: x.h, iw: FW, ih: FH, sampling: 'bilinear', fps: 10, visible: false });
         const bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH, sampling: 'bilinear', fps: 10, visible: false });
-        return (this.pairs[i] = { fill: fill, bg: bg, cover: this._mkCover(i, r, this.coverN) });
+        return (this.pairs[i] = { fill: null, bg: bg, cover: this._mkCover(i, r, this.coverN) });
+    }
+    /** Music backdrop zoom > Blurred fill: the soft copy under a pair's sharp cover, made only when that zoom is on (each takes the cluster's memory). */
+    _fill(P) {
+        if (P.fill) return;
+        const x = this.boxRect();
+        P.fill = this.cr.image({ target: 'panel', klass: 'content', z: 20, x: x.x, y: x.y, w: x.w, h: x.h, iw: FW, ih: FH, sampling: 'bilinear', fps: 10, visible: false });
+        if (P === this.pairs[0]) this.fill = P.fill;
     }
     /** The cover layer of a face (0, 1: with its backdrop; 2: the plain tile). */
     _cv(f) { return f === 2 ? this.tileRef : this.pairs[f] && this.pairs[f].cover; }
@@ -1041,6 +1047,7 @@ class Slot {
         this.tp = tp;
         if (D) this._darkFace(tp); else { this._still(); this.up = false; this._songSet({ opacity: 0, visible: true }, [tp]); }
         const L = this.look, k = L.crop || 1, bd = this.shape !== 'off' && !!P.bg, geo = bd ? geoFor(this.shape, L) : null;
+        if (geo && geo.fill && !P.fill) { this._fill(P); this.cr.set(P.fill, { visible: true, opacity: 0 }); }
         // (the cluster's status counts writes by z, and by the nth layer of that z: the two backdrops share z 21, see strip.js)
         const need = bd ? [fx ? 'art' : '21#' + tp, Z_COVER[tp] + '#0'] : [Z_COVER[tp] + '#0'], W = this.writesNow || {}, from = {};
         need.forEach((z) => { from[z] = W[z] || 0; });
@@ -1305,16 +1312,13 @@ class Slot {
             this.ref = this.cr.image({ target: 'panel', klass: 'content', z: 23, x: r.x, y: r.y, w: r.w, h: r.h, iw: SW, ih: SH,
                 sampling: 'bilinear', fps: 10, visible: false });
             const b = this.bgRect(), x = this.boxRect();
-            // (Music backdrop zoom > Blurred fill) the soft copy under the sharp cover, across the box
-            this.fill = this.cr.image({ target: 'panel', klass: 'content', z: 20, x: x.x, y: x.y, w: x.w, h: x.h, iw: FW, ih: FH,
-                sampling: 'bilinear', fps: 10, visible: false });
             this.bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH,
                 sampling: 'bilinear', fps: 10, visible: false });
             // the finish's coat over it (Settings > Music backdrop finish): shown and faded with it
             this.wax = this.cr.image({ target: 'panel', klass: 'content', z: 22, x: x.x, y: x.y, w: x.w, h: x.h, iw: CW, ih: CH,
                 sampling: 'bilinear', fps: 1, visible: false });
             this.waxSent = null;
-            this.pairs[0] = { fill: this.fill, bg: this.bg, cover: null };
+            this.pairs[0] = { fill: null, bg: this.bg, cover: null };
             const k = this.barRect();
             this.bar = this.cr.image({ target: 'panel', klass: 'content', z: 24, x: k.x, y: k.y, w: k.w, h: k.h, iw: BAR_W, ih: BAR_H,
                 sampling: 'bilinear', fps: 2, visible: false });

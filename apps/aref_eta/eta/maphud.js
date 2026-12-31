@@ -13,7 +13,7 @@
 const net = require('net');
 
 const SOCK = '/dev/shm/waze-on-cluster/ctl.sock';
-const ON_MS = 1200, OFF_MS = 2500, RETRY_MS = 900, HOLD_MS = 400, ASK_MS = 1500;
+const ON_MS = 1200, OFF_MS = 2500, RETRY_MS = 900, HOLD_MS = 400, ASK_MS = 1500, LOOK_MS = 2500;
 // a drive mode where the theme is known to show (or not): switch at once, no waiting for the renderer's status
 const SIZES = { normal: 0, fit: 60, bigger: 70, big: 78, biggest: 85 };
 // 'fit' (Dec 6, from Aref's photo of the HUD test grid: the HUD shows only about x 120-680, y 100-377 of its 800 x 480):
@@ -114,6 +114,16 @@ class MapHud {
                 this.note('map on the HUD: size now ' + size + ' (' + (pct || prev.pct) + ' %)');
             });
         }
+        // (Dec 31, Aref: Sport to Comfort left the cluster black for good: the cluster had no memory left for the map just then, and Maps on
+        // cluster never asks again) looked at after LOOK_MS: refused, it is taken off and asked for again, by the lines below
+        if (this.back && want) this.back = null;
+        if (this.back && !prev && now - this.back.at >= LOOK_MS) this._with(() => {
+            const b = this.back, st = this.st || {}; if (!b || this.cfg.mapHudPrev) return;
+            if (st.state !== 'error' || !/memory/.test(String(st.reason)) || b.prev.cluster !== 1 || b.left <= 0) { this.back = null; return; }
+            if (!this._send({ cmd: 'cluster', on: '0' })) return;
+            this.note('map back: refused (' + st.reason + '), asked for again');
+            this.cfg.mapHudPrev = b.prev; this.save(); this.again = b.left - 1; b.at = now;
+        });
         // the theme gone (or the setting turned off): the map back to where it was
         if (prev && !want && now - this.since >= OFF_MS) this._with(() => {
             if (this.cfg.mapHudPrev !== prev) return;
@@ -122,6 +132,7 @@ class MapHud {
                 if (prev.pct !== undefined) this._send({ cmd: 'hud', hud_width_pct: String(prev.pct) });
                 if (prev.y !== undefined) this._send({ cmd: 'hud', hud_y: String(prev.y) });
                 delete this.cfg.mapHudPrev; this.save();
+                this.back = { prev: prev, at: Date.now(), left: this.again === undefined ? 5 : this.again }; this.again = undefined;
                 this.note('map back: cluster ' + prev.cluster + ', HUD ' + prev.hud);
             }
         });
