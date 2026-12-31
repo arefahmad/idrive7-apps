@@ -71,23 +71,39 @@ function insides(n) {
     for (let i = 0; i < out.length; i++) n.in[i] = out[i] ? 0 : 1;      // (the number itself too: no light line between them)
     return n.in;
 }
-/** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its soft dark edge, and its insides, 0..1 a pixel. In steps (it yields every few rows). */
+/**
+ * BMW's shadow round a number (Dec 31, Aref: "the numbers and then a slight backdrop under them that fades into the background"; measured on
+ * his photo of the bare gauge): nearly black against the strokes, ~2 px, then melting away, gone 12 px out. How dark (0..1), d px from the strokes.
+ */
+const SHADOW_R = 12;
+const shadowAt = (d) => (d >= SHADOW_R ? 0 : Math.min(0.88, 0.8 * Math.exp(-Math.pow(d / 3.6, 1.5)) + 0.13 * Math.pow(1 - d / SHADOW_R, 2)));
+const solid = (n, v) => (n.thin ? Math.max(0, Math.min(1, (v - 0.45) / 0.5)) : v);
+/** n's shadow, on its own pixels and SHADOW_R more each way: { w, h, a (0..1) }. Two sweeps of a distance map; kept. */
+function shadowOf(n) {
+    if (n.sh) return n.sh;
+    const R = SHADOW_R, w = n.w + 2 * R, h = n.h + 2 * R, d = new Float32Array(w * h).fill(99), q = Math.SQRT2;
+    for (let y = 0; y < n.h; y++) for (let x = 0; x < n.w; x++) { const c = solid(n, n.a[y * n.w + x] / 15); if (c > 0) d[(y + R) * w + x + R] = 1 - c; }
+    const near = (i, j, k) => { if (d[j] + k < d[i]) d[i] = d[j] + k; };
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; near(i, i - 1, 1); near(i, i - w, 1); near(i, i - w - 1, q); near(i, i - w + 1, q); }
+    for (let y = h - 2; y > 0; y--) for (let x = w - 2; x > 0; x--) { const i = y * w + x; near(i, i + 1, 1); near(i, i + w, 1); near(i, i + w + 1, q); near(i, i + w - 1, q); }
+    for (let i = 0; i < d.length; i++) d[i] = shadowAt(d[i]);
+    return (n.sh = { w: w, h: h, a: d });
+}
+/** The numbers over a W x H picture of the box (x0, y0, bw, bh in cluster px): the number, its shadow (shadowOf), and its insides, 0..1 a pixel. In steps (it yields every few rows). */
 function* over(W, H, x0, y0, bw, bh, only) {
     const ink = new Uint8Array(W * H), num = new Float32Array(W * H), edge = new Float32Array(W * H), dark = new Float32Array(W * H), kx = W / bw, ky = H / bh;
     for (const n of only || numbers()) {
-        const I = insides(n), ins = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : I[y * n.w + x]);
+        const I = insides(n), S = shadowOf(n), R = SHADOW_R, sh = (x, y) => (x < -R || y < -R || x >= n.w + R || y >= n.h + R ? 0 : S.a[(y + R) * S.w + x + R]), ins = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : I[y * n.w + x]);
         const at = (x, y) => (x < 0 || y < 0 || x >= n.w || y >= n.h ? 0 : n.a[y * n.w + x] / 15);
-        for (let y = Math.max(0, Math.floor((n.y - y0 - 5) * ky)); y < Math.min(H, (n.y + n.h - y0 + 5) * ky); y++) { if (y % 6 === 0) yield; for (let x = Math.max(0, Math.floor((n.x - x0 - 5) * kx)); x < Math.min(W, (n.x + n.w - x0 + 5) * kx); x++) {
+        for (let y = Math.max(0, Math.floor((n.y - y0 - R) * ky)); y < Math.min(H, (n.y + n.h - y0 + R) * ky); y++) { if (y % 6 === 0) yield; for (let x = Math.max(0, Math.floor((n.x - x0 - R) * kx)); x < Math.min(W, (n.x + n.w - x0 + R) * kx); x++) {
             const fx = x0 + (x + 0.5) / kx - n.x - 0.5, fy = y0 + (y + 0.5) / ky - n.y - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), wx = fx - ix, wy = fy - iy, o = y * W + x;
             let v = (at(ix, iy) * (1 - wx) + at(ix + 1, iy) * wx) * (1 - wy) + (at(ix, iy + 1) * (1 - wx) + at(ix + 1, iy + 1) * wx) * wy;
-            if (n.thin) v = Math.max(0, Math.min(1, (v - 0.45) / 0.5));
+            v = solid(n, v);
             if (v > num[o]) { num[o] = v; ink[o] = n.ink || INK; }
             dark[o] = Math.max(dark[o], (ins(ix, iy) * (1 - wx) + ins(ix + 1, iy) * wx) * (1 - wy) + (ins(ix, iy + 1) * (1 - wx) + ins(ix + 1, iy + 1) * wx) * wy);
-            let s = 0, k = 0;
-            for (let j = -4; j <= 4; j += 2) for (let i = -4; i <= 4; i += 2) { const w = 1 / (1 + (i * i + j * j) / 8); s += w * at(ix + i, iy + j); k += w; }
-            edge[o] = Math.max(edge[o], Math.min(1, 1.6 * s / k));
+            edge[o] = Math.max(edge[o], (sh(ix, iy) * (1 - wx) + sh(ix + 1, iy) * wx) * (1 - wy) + (sh(ix, iy + 1) * (1 - wx) + sh(ix + 1, iy + 1) * wx) * wy);
         } }
     }
     return { num: num, edge: edge, dark: dark, ink: ink };
 }
-module.exports = { numbers, leftNumbers, extraNumbers, over, INK, LIT, LABEL, tint };
+module.exports = { numbers, leftNumbers, extraNumbers, over, shadowOf, shadowAt, INK, LIT, LABEL, tint };

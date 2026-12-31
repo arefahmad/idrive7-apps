@@ -31,7 +31,7 @@ function cluster(o) {
         uniform: (id, k, v) => { if (L[id]) L[id].u[k] = v[0]; },
         status() { if (o.counts !== false && sl) { const w = {}, nth = {}; Object.keys(L).forEach((id) => { const l = L[id], z = l.z; if (!z || l.kind !== 'image') return; nth[z] = nth[z] === undefined ? 0 : nth[z] + 1; if (z !== 20) { w[z] = l.writes; w[z + '#' + nth[z]] = l.writes; } }); sl.writes(w); } },
         put(id, what) { const l = L[id]; const go = () => { if (l.q !== what) return; if (!l.vis) { setTimeout(go, 10); return; } l.now = what; l.writes++; }; l.q = what; setTimeout(go, o.ms || 60); return true; },
-        pixels: (id, rects, px) => { const l = L[id]; if (!l) return false; if (l.kind === 'asset') return true; if (l.z === 28) { cr.put(id, 'tile'); return true; } if (l.z === 25 || l.z === 26) { cr.own++; return cr.put(id, 'px' + px[0]); } if (l.z === 21) return cr.put(id, 'px' + Math.round(px[(200 * S.BW + 200) * 4] / 0.6)); return true; },
+        pixels: (id, rects, px) => { const l = L[id]; if (!l) return false; if (l.kind === 'asset') return true; if (l.z === 28) { cr.put(id, 'tile'); return true; } if (l.z === 25 || l.z === 26) { cr.own++; return cr.put(id, 'px' + px[0]); } if (l.z === 21) return cr.put(id, 'px' + Math.round(px[(200 * S.BW + 260) * 4] / 0.6)); return true; },
         jpeg: (id, file) => { cr.native++; return cr.put(id, file); },
         set: (id, q) => { const l = L[id]; if (!l) return; ['opacity', 'visible', 'sx', 'sy', 'z'].forEach((k) => { if (q[k] !== undefined) { const key = k === 'opacity' ? 'op' : k === 'visible' ? 'vis' : k; l[key] = q[k]; } }); cr.log.push([Date.now(), l.z, q]); },
         stop: (id, a) => { if (L[id] && L[id].anims[a]) { delete L[id].anims[a]; cr.stops++; } } };

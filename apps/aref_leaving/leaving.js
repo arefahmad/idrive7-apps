@@ -11,6 +11,10 @@
  * Node 8: no ?., ?? or object spread.
  */
 const DOORS_MS = 25000;            // an open door, hood or trunk is told only if it still is this long after the driver's door shut
+// The coupe's doors have no window frame: opening a front door drops its glass a little, and it goes back up after the door shuts. So as the driver's
+// door shuts, its window always reads a bit open (told wrongly on Dec 29 and 30). A front window counts from more than DROP (of 50) and only if it is still
+// open WINDOW_MS after the door shut.
+const DROP = 4, WINDOW_MS = 8000, FRONT = /^win\.(DRD|PSD)$/;
 const RETRY_MS = 10000, GIVE_UP_MS = 180000, DRIVEN_KMH = 5, ENGINE_ON_RPM = 300;
 
 /** A door / hood / trunk value: 1 or a name ending OFFEN = open, 0 or GESCHLOSSEN = shut, anything else (2, 3, invalid) unknown. */
@@ -79,6 +83,7 @@ class Leaving {
         this.retryMs = this.o.retryMs || RETRY_MS;
         this.giveUpMs = this.o.giveUpMs || GIVE_UP_MS;
         this.src = {};                  // 'id|source' -> reading, id -> thing ('door.DRD', 'win.DRD', 'roof', 'hood', 'trunk')
+        this.pos = {}; this.raw = {};   // id -> a window's position 0-50; its last values as sent, for the log
         this.names = {};                // id -> { group, label, name }
         this.speed = undefined; this.rpm = undefined; this.cond = undefined;
         let saved = null;
@@ -100,6 +105,7 @@ class Leaving {
 
     /** The car's reading of one thing: 'open', 'shut' or 'unknown' (never sent counts as unknown). */
     stateOf(id) {
+        if (FRONT.test(id) && this.pos[id] <= DROP) return 'shut';          // (shut, or just the drop of an opened door)
         const vals = [], pre = id + '|';
         Object.keys(this.src).forEach((k) => { if (k.indexOf(pre) === 0) vals.push(this.src[k]); });
         return vals.length ? combine(vals) : 'unknown';
@@ -135,6 +141,9 @@ class Leaving {
             this.addItem(id, 'windows', humanize(base), humanize(base).toLowerCase());
         }
         const isNumber = typeof x === 'number' && !/^status/.test(k);
+        if (isNumber) this.pos[id] = windowNumber(x) === 'unknown' ? undefined : x;
+        if (!this.raw[id]) this.raw[id] = {};
+        this.raw[id][isNumber ? 'pos' : 'status'] = x;
         this.put(id, source + '.' + k, isNumber ? windowNumber(x) : windowEnum(x));
     }
 
@@ -186,6 +195,8 @@ class Leaving {
         });
         return out;
     }
+    /** Each window's last values as the car sent them, for the log. */
+    windowsText() { return Object.keys(this.raw).map((id) => id.slice(4) + ' ' + this.raw[id].pos + '/' + this.raw[id].status).join(', ') || 'never sent'; }
     unknownCount() {
         let n = 0;
         Object.keys(this.names).forEach((id) => { if (this.stateOf(id) === 'unknown' && !(id === 'roof')) n++; });
@@ -193,13 +204,16 @@ class Leaving {
     }
     check(now) {
         const open = this.openList();
+        this.log.info('leaving: the door shut; windows ' + this.windowsText() + '; open: ' + (open.join(', ') || 'nothing'));
         this.last = { at: now, open: open, unknown: this.unknownCount(), result: open.length ? 'sending' : 'nothing open' };
         this.drove = false; this.save();                        // one look per parking, whatever it finds
         if (!open.length) return;
         // a window or the sunroof stays open: told at once, while the phone's internet is still here. Doors, hood and trunk may
         // only be open while the others get out: told if they still are DOORS_MS later
-        const stay = Object.keys(this.names).some((id) => /^(win\.|roof$)/.test(id) && !(id === 'roof' && this.skipRoof()) && this.stateOf(id) === 'open');
-        if (stay) this.ping(open, now); else { this.waiting = { at: now }; this.last.result = 'waiting for the doors'; }
+        // (a front window: told if it still is WINDOW_MS later)
+        const front = Object.keys(this.names).some((id) => FRONT.test(id) && this.stateOf(id) === 'open');
+        const stay = Object.keys(this.names).some((id) => /^(win\.|roof$)/.test(id) && !FRONT.test(id) && !(id === 'roof' && this.skipRoof()) && this.stateOf(id) === 'open');
+        if (stay) this.ping(open, now); else { this.waiting = { at: now, ms: front && this.stateOf('door.PSD') !== 'open' ? WINDOW_MS : DOORS_MS }; this.last.result = 'waiting for the doors'; }
     }
     ping(open, now, at) {
         this.waiting = null;
@@ -216,9 +230,10 @@ class Leaving {
     }
 
     tick(now) {
-        if (this.waiting && this.on() && now - this.waiting.at >= DOORS_MS) {
+        if (this.waiting && this.on() && now - this.waiting.at >= this.waiting.ms) {
             const open = this.openList(), at = this.waiting.at;
             this.waiting = null;
+            this.log.info('leaving: looked again; windows ' + this.windowsText() + '; open: ' + (open.join(', ') || 'nothing'));
             if (open.length) this.ping(open, now, at); else if (this.last) this.last.result = 'nothing open';
         }
         const p = this.pending;
@@ -268,4 +283,4 @@ class Leaving {
 function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 function humanize(s) { return cap(String(s).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()); }
 
-module.exports = { Leaving, openOf, windowNumber, windowEnum, roofOf, combine, conditionOf, RETRY_MS, GIVE_UP_MS, DOORS_MS };
+module.exports = { Leaving, openOf, windowNumber, windowEnum, roofOf, combine, conditionOf, RETRY_MS, GIVE_UP_MS, DOORS_MS, WINDOW_MS, DROP };
