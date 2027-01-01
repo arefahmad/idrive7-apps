@@ -18,6 +18,7 @@
  * Plain Node 8.
  */
 const RESTARTS = 4, RESTART_WINDOW_MS = 180000, SAVE_MS = 60000, PAUSE_KEEP_MS = 15 * 60000, END_MARGIN_S = 25, FALLBACKS = 3;
+const STALL_WINDOW_MS = 240000, LONG_STALL_MS = 8000;
 const PLAYING = ['loading', 'playing', 'buffering'];
 const TEXT_LANG = /^(en|eng|english)/i;
 
@@ -40,7 +41,7 @@ function createSession(o) {
         try { r = await relay.open({ url: c.s.url, headers: c.s.headers }); } catch (e) { if (mine()) fail(c, e.message); return; }
         if (!mine()) return;
         const id = c.pid = ++ids;
-        const env = { MGU_INPUT_URL: r.url, MGU_START_S: String(c.pos), MGU_AHEAD_S: '120', MGU_AHEAD_MB: '128' };
+        const env = { MGU_INPUT_URL: r.url, MGU_START_S: String(c.pos), MGU_AHEAD_S: '90', MGU_AHEAD_MB: '80', MGU_REBUFFER_MS: '5000' };
         if (c.audioI !== null) env.MGU_AUDIO_INDEX = String(c.audioI);
         if (c.subI !== null) env.MGU_SUB_INDEX = String(c.subI);
         sink.start(id, env);
@@ -52,9 +53,11 @@ function createSession(o) {
     function fail(c, why) { if (cur !== c) return; save(c); closePlayer(c); relay.drop(); c.gen++; log('playback: ' + why); set('error', why); }
     /** broke while it played: again from there; never opened: the next best stream */
     function again(c, why) {
+        // it went while it was paused: it stays paused, and resume starts it again there
+        if (st.state === 'paused' && c.everPlayed) { closePlayer(c); c.gen++; log('playback: the player went while paused (' + (why || '?') + ')'); return; }
         if (!c.everPlayed) {
             const n = c.byHand ? null : c.rest.shift();
-            if (n && c.fallbacks++ < FALLBACKS) { log('playback: ' + why + '; the next stream'); c.s = n; c.audioI = c.subI = null; c.tracks = []; c.auto = false; c.subsX = []; c.subX = null; start(c, c.pos); listSubs(c); return; }
+            if (n && c.fallbacks++ < FALLBACKS) { log('playback: ' + why + '; the next stream'); keepWants(c); c.s = n; c.audioI = c.subI = null; c.tracks = []; c.auto = false; c.subsX = []; c.subX = null; start(c, c.pos); listSubs(c); return; }
             fail(c, why || 'this stream does not play: choose another'); return;
         }
         const t = now();
@@ -63,6 +66,29 @@ function createSession(o) {
         c.restarts.push(t);
         log('playback: again from ' + Math.floor(c.pos) + ' s (' + (why || 'it ended early') + ')');
         start(c, c.pos);
+    }
+
+    /** the languages that play now go over to another stream of the same film */
+    function keepWants(c) {
+        const a = c.tracks.filter((t) => t.i === c.audioI)[0], s = c.tracks.filter((t) => t.i === c.subI)[0], x = c.subsX.filter((q) => q.id === c.subX)[0];
+        if (a && a.lang) c.wantA = a.lang;
+        if (c.tracks.length) c.wantS = s ? s.lang : x ? x.lang : c.subAsked ? null : c.wantS;
+    }
+    /** it ran dry while it played: the second time within a few minutes, or once for LONG_STALL_MS, a lighter stream takes over where it was (automatic quality, not one chosen by hand) */
+    function stalled(c, long) {
+        const t = now(), r = relay.state(), speed = (r && r.kbps) || 0;
+        if (!long) { c.stalls = c.stalls.filter((x) => t - x < STALL_WINDOW_MS); c.stalls.push(t); }
+        log('ran dry at ' + Math.floor(c.pos) + ' s (' + (c.s.kbps || '?') + ' kbit/s wanted, ' + (speed || '?') + ' given), ' + c.stalls.length + ' times' + (long ? ', for ' + Math.round((t - st.at) / 1000) + ' s' : ''));
+        if (c.byHand || c.quality === 'best' || (!long && c.stalls.length < 2) || !c.s.kbps) return;
+        const most = Math.min(c.s.kbps * 0.7, speed ? speed * 0.7 : Infinity);
+        const light = c.rest.filter((s) => s.kbps && s.kbps <= c.s.kbps * 0.7 && s.kbps >= 500 && s.codec !== 'av1' && s.codec !== 'other' && !s.cam).sort((a, b) => b.kbps - a.kbps);
+        const n = light.filter((s) => s.kbps <= most)[0] || light[light.length - 1];          // (none light enough: the lightest there is)
+        if (!n) return;
+        keepWants(c); c.everPlayed = false; c.fallbacks = 0;            // (should it not open, the next one is tried)
+        c.stalls = []; c.rest = c.rest.filter((s) => s !== n); c.s = n; c.tracks = []; c.auto = false; c.audioI = c.subI = null; c.subX = null; c.subsX = []; c.subAsked = false;
+        c.note = { at: t, text: 'Switched to a lighter version: the connection is slow here' };
+        log('a lighter stream: ' + [n.res || '?', n.codec || '?', n.kbps + ' kbit/s'].join(' '));
+        start(c, c.pos); listSubs(c);
     }
 
     /* ---------- subtitles ---------- */
@@ -85,7 +111,7 @@ function createSession(o) {
     /** subtitles on by themselves (the setting, or those of the episode before): the file's own English text, else an add-on's */
     function pickSubs(c) {
         if (c.subAsked || c.subI !== null || c.subX) return;
-        const want = sticky && sticky.show === c.show && sticky.sub !== undefined ? sticky.sub : prefs.subs ? 'eng' : null;
+        const want = c.wantS !== undefined ? c.wantS : sticky && sticky.show === c.show && sticky.sub !== undefined ? sticky.sub : prefs.subs ? 'eng' : null;
         if (!want) return;
         const same = (l) => (TEXT_LANG.test(want) ? TEXT_LANG.test(l) : l === want), own = c.tracks.filter((t) => t.type === 'sub' && t.ok && same(t.lang) && !/forced|sign/i.test(t.title))[0];
         if (own) { c.subAsked = true; c.subI = own.i; start(c, c.pos); return; }
@@ -114,7 +140,7 @@ function createSession(o) {
         c.tracks = list.map((t) => ({ i: t.i, type: t.type, codec: String(t.codec), lang: String(t.lang || ''), title: String(t.title || ''), ch: t.ch || 0, ok: !!t.ok, def: !!t.def }));
         if (c.auto) return;
         c.auto = true;
-        const a = c.tracks.filter((t) => t.type === 'audio' && t.ok && !/comment/i.test(t.title)), want = sticky && sticky.show === c.show && sticky.audio ? sticky.audio : 'eng';
+        const a = c.tracks.filter((t) => t.type === 'audio' && t.ok && !/comment/i.test(t.title)), want = c.wantA ? c.wantA : sticky && sticky.show === c.show && sticky.audio ? sticky.audio : 'eng';
         const same = (l) => (TEXT_LANG.test(want) ? TEXT_LANG.test(l) : l === want), best = a.filter((t) => same(t.lang)).sort((x, y) => (y.def - x.def) || (y.ch - x.ch))[0] || a.filter((t) => t.def)[0] || a[0];
         if (best) c.audioI = best.i;
         const subWas = c.subI; pickSubs(c);
@@ -126,7 +152,7 @@ function createSession(o) {
     async function play(p) {
         stop();
         const key = String(p.key), c = { key, item: { key, type: '', title: '' }, show: null, duration: 0, pos: 0, gen: 0, pid: 0, s: null, rest: [], fallbacks: 0, byHand: false, tracks: [], subsX: [], audioI: null, subI: null, subX: null, subAsked: false, auto: false,
-            cues: [], cueGen: ++cueGen, restarts: [], played: false, everPlayed: false, quality: p.quality, next: null, saved: now(), book: sm.progress(key) };
+            cues: [], cueGen: ++cueGen, restarts: [], stalls: [], note: null, played: false, everPlayed: false, quality: p.quality, next: null, saved: now(), book: sm.progress(key) };
         cur = c; set('loading');
         try {
             const it = await sm.meta(key);
@@ -136,7 +162,7 @@ function createSession(o) {
             let at = p.offset === null || p.offset === undefined ? it.viewOffset || 0 : Number(p.offset);
             if (!isFinite(at) || at < 0 || (c.duration && at > c.duration - 30)) at = 0;
             c.pos = at;
-            const l = (await sm.streams(key, p.quality, sticky && sticky.show === c.show ? sticky.group : null)).list, chosen = p.stream ? l.filter((s) => s.id === p.stream)[0] : null;
+            const l = (await sm.streams(key, p.quality, sticky && sticky.show === c.show ? sticky.group : null, o.speed ? o.speed() : 0)).list, chosen = p.stream ? l.filter((s) => s.id === p.stream)[0] : null;
             if (cur !== c) return;
             c.byHand = !!chosen; c.s = chosen || l[0]; c.rest = l.filter((s) => s !== c.s && s.cached);
             if (c.show) sticky = Object.assign({}, sticky && sticky.show === c.show ? sticky : { show: c.show }, { group: c.s.group });
@@ -159,7 +185,7 @@ function createSession(o) {
     function resume() {
         const c = cur;
         if (!c) return;
-        if (st.state === 'paused' && c.pid) { clearTimeout(c.pauseTimer); sink.ctl(c.pid, 'resume'); set(c.played ? 'playing' : 'loading'); }
+        if (st.state === 'paused' && c.pid) { clearTimeout(c.pauseTimer); sink.ctl(c.pid, 'resume'); set(!c.played ? 'loading' : c.dry ? 'buffering' : 'playing'); }
         else if (!c.s && st.state === 'error') play({ key: c.key, quality: c.quality });
         else if (c.s && (st.state === 'paused' || st.state === 'error')) { c.restarts = []; start(c, c.pos); }
         else if (c.s && st.state === 'ended') start(c, 0);
@@ -179,7 +205,8 @@ function createSession(o) {
         if (p && p.subs !== undefined) prefs.subs = !!p.subs;
         if (cur && cur.pid) { sink.ctl(cur.pid, 'gain ' + prefs.gain); sink.ctl(cur.pid, prefs.even ? 'even on' : 'even off'); }
     }
-    const beat = setInterval(() => { const c = cur; if (c && st.state === 'playing' && now() - c.saved >= (o.saveMs || SAVE_MS)) save(c); }, 1000);
+    const beat = setInterval(() => { const c = cur; if (c && st.state === 'buffering' && now() - st.at >= LONG_STALL_MS && c.longAt !== st.at) { c.longAt = st.at; stalled(c, true); }
+        if (c && cur === c && st.state === 'playing' && now() - c.saved >= (o.saveMs || SAVE_MS)) save(c); }, 1000);
     if (beat.unref) beat.unref();
 
     function onPlayer(id, ev) {
@@ -189,11 +216,11 @@ function createSession(o) {
         else if (ev.ev === 'tracks') onTracks(c, ev.list || []);
         else if (ev.ev === 'cue') { if (c.subI !== null && !c.subX && c.cues.length < 6000) c.cues.push([ev.s, ev.e, String(ev.t)]); }
         else if (ev.ev === 'tick') {
-            c.ahead = ev.buffered || 0;
+            c.ahead = ev.buffered || 0; c.dry = ev.state === 'buffering';
             if (typeof ev.pos === 'number' && ev.state !== 'starting') { c.pos = ev.pos; c.posAt = now(); }
             if (st.state === 'paused') return;
             if (ev.state === 'playing') { if (st.state !== 'playing') set('playing'); c.played = c.everPlayed = true; }
-            else if (ev.state === 'buffering' && st.state === 'playing') set('buffering');
+            else if (ev.state === 'buffering' && st.state === 'playing') { set('buffering'); stalled(c); }
         } else if (ev.ev === 'decoder' && ev.ok === false) c.videoError = ev.error || 'the decoder did not start';
         else if (ev.ev === 'audio' && ev.ok === false) c.audioError = ev.error || 'this sound does not play here';
         else if (ev.ev === 'error') c.lastError = ev.error || 'the player failed';
@@ -210,7 +237,7 @@ function createSession(o) {
         const c = cur, r = c ? relay.state() : null;
         if (!c) return { state: st.state, error: st.error, at: st.at, item: null, pos: 0, duration: 0, gain: prefs.gain };
         return { state: st.state, error: st.error, at: st.at, item: c.item, pos: Math.round(c.pos * 100) / 100, posAt: c.posAt || 0, duration: c.duration, how: c.s ? sm.streamView(c.s).name : null, stream: c.s ? c.s.id : null,
-            video: c.video || null, audioError: c.audioError, videoError: c.videoError, next: c.next, ahead: Math.round(c.ahead || 0), kbytes: r ? Math.round(r.bytes / 1024) : 0, waiting: !!(r && r.waiting), gain: prefs.gain,
+            video: c.video || null, audioError: c.audioError, videoError: c.videoError, next: c.next, ahead: Math.round(c.ahead || 0), kbytes: r ? Math.round(r.bytes / 1024) : 0, waiting: !!(r && r.waiting), speed: (r && r.kbps) || 0, note: c.note, gain: prefs.gain,
             tracks: c.tracks, audio: c.audioI, subs: c.subsX, subtitle: c.subX || (c.subI !== null ? String(c.subI) : null), subError: c.subError || null, cues: { gen: c.cueGen, n: c.cues.length } };
     }
     return { play, seek, pause, resume, stop, audio, subtitle, cues, setPrefs, onPlayer, status, active: () => !!cur, close: () => { stop(); clearInterval(beat); } };

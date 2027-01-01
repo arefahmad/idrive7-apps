@@ -38,7 +38,7 @@ const S = require(path.join(N, 'stremio.js'));
     const bytes = fs.readFileSync(film), SECRET = 'rdkey0123456789';
 
     /* ---------- a stand-in Stremio and add-on ---------- */
-    let entered = false, cut = 0, served = 0, port;
+    let entered = false, cut = 0, served = 0, port, slow = 0, lightly = false;
     const lib = { tt1: { _id: 'tt1', name: 'Show', type: 'series', removed: false, temp: false, _ctime: '2026-01-01T00:00:00Z', _mtime: '2026-12-01T00:00:00Z', poster: null, mine: 'kept', state: { timeOffset: 20000, duration: 90000, video_id: 'tt1:1:1', timeWatched: 0, timesWatched: 0, watched: null, season: 0 } } }, puts = [];
     const vids = [[1, 1], [1, 2], [2, 1]].map((x) => ({ id: 'tt1:' + x[0] + ':' + x[1], season: x[0], episode: x[1], name: 'Ep ' + x.join('.'), released: '2024-01-0' + x[1] + 'T00:00:00Z' })).concat([{ id: 'tt1:3:1', season: 3, episode: 1, name: 'Later', released: '2099-01-01T00:00:00Z' }]);
     const srv = http.createServer((q, a) => {
@@ -63,7 +63,7 @@ const S = require(path.join(N, 'stremio.js'));
         if (p.indexOf('/' + SECRET + '/meta/series/tt1') === 0) return j({ meta: { id: 'tt1', type: 'series', name: 'Show', runtime: '45 min', videos: vids.slice().reverse() } });
         if (p.indexOf('/' + SECRET + '/meta/movie/tt5') === 0) return j({ meta: { id: 'tt5', type: 'movie', name: 'Film', runtime: '90 min', releaseInfo: '2024' } });
         if (p.indexOf('/' + SECRET + '/catalog/') === 0) return j({ metas: /skip/.test(p) ? [] : [{ id: 'tt5', type: 'movie', name: 'Film', releaseInfo: '2024' }] });
-        if (p.indexOf('/' + SECRET + '/stream/') === 0) return j({ streams: [{ infoHash: 'ff', name: 'torrent' }, { name: '[RD+] T\n1080p', title: 'Bad.1080p.x264 2 GB', url: me + '/gone.mkv' }, { name: '[RD+] T\n720p', title: 'Good.720p.x264 1 GB', url: me + '/hop?' + SECRET, behaviorHints: { filename: 'Good.720p.x264.mkv', bingeGroup: 'g1' } }] });
+        if (p.indexOf('/' + SECRET + '/stream/') === 0) return j({ streams: lightly ? [{ name: '[RD+] T\n1080p', title: 'Heavy.1080p.x264 5 GB', url: me + '/film.mkv?h' }, { name: '[RD+] T\n480p', title: 'Light.480p.x264 0.7 GB', url: me + '/film.mkv?l' }] : [{ infoHash: 'ff', name: 'torrent' }, { name: '[RD+] T\n1080p', title: 'Bad.1080p.x264 2 GB', url: me + '/gone.mkv' }, { name: '[RD+] T\n720p', title: 'Good.720p.x264 1 GB', url: me + '/hop?' + SECRET, behaviorHints: { filename: 'Good.720p.x264.mkv', bingeGroup: 'g1' } }] });
         if (p.indexOf('/' + SECRET + '/subtitles/') === 0) return j({ subtitles: [{ id: '1', lang: 'eng', url: me + '/sub.srt' }, { id: '2', lang: 'ara', url: me + '/sub.srt' }] });
         if (p === '/sub.srt') { a.writeHead(200); return a.end('1\n00:00:00,000 --> 00:01:20,000\nFrom the add-on\n'); }
         if (p === '/hop') { a.writeHead(302, { Location: '/film.mkv' }); return a.end(); }
@@ -72,6 +72,7 @@ const S = require(path.join(N, 'stremio.js'));
             a.writeHead(206, { 'Content-Range': 'bytes ' + s + '-' + e + '/' + bytes.length, 'Content-Length': e - s + 1 });
             served++;
             if (cut > 0 && e - s > 300000) { cut--; a.write(bytes.slice(s, s + 150000)); setTimeout(() => a.destroy ? a.destroy() : q.socket.destroy(), 60); return undefined; }
+            if (slow && /\?h/.test(q.url)) { let at = s; const go = () => { if (a.finished || q.socket.destroyed) return; if (!slow) { a.end(bytes.slice(at, e + 1)); return; } const z = Math.min(e + 1, at + slow); a.write(bytes.slice(at, z)); at = z; if (at > e) a.end(); else setTimeout(go, 100); }; go(); return undefined; }
             return a.end(bytes.slice(s, e + 1));
         }
         a.writeHead(404); return a.end();
@@ -79,8 +80,9 @@ const S = require(path.join(N, 'stremio.js'));
     await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
 
     const { createService } = require(path.join(N, 'service.js')), bin = path.join(N, 'tvh-player'), stub = path.join(N, '..', 'tvh-player', 'build', 'stub');
+    if (!fs.existsSync(stub)) { console.log('(the player\'s stand-in libraries are not built here, native/tvh-player/build.sh: the rest is skipped)'); process.exit(bad ? 1 : 0); }
     const real = console.log; let printed = ''; console.log = (s) => { printed += s + '\n'; };
-    const mkSvc = () => createService({ stateDir: path.join(D, 'state'), uid: null, leasePath: path.join(D, 'lease.json'), exit: false, videoPath: path.join(D, 'frames'),
+    const mkSvc = () => createService({ stateDir: path.join(D, 'state'), uid: null, leasePath: path.join(D, 'lease.json'), exit: false, pauseMs: 2500, videoPath: path.join(D, 'frames'),
         childEnv: { STR_SYSTEM_DNS: '1', STR_API: 'http://127.0.0.1:' + port + '/api/', STR_LINK: 'http://127.0.0.1:' + port + '/link/' },
         playerBin: fs.existsSync('/lib64/ld-linux-x86-64.so.2') ? '/lib64/ld-linux-x86-64.so.2' : bin, playerArgs: fs.existsSync('/lib64/ld-linux-x86-64.so.2') ? [bin] : undefined, playerEnv: { MGU_VIDEO_OFF: '1', MGU_AUDIO: 'null', LD_LIBRARY_PATH: stub } });
     fs.writeFileSync(path.join(D, 'lease.json'), '{"ip":"1.2.3.4","dns":[]}');
@@ -149,6 +151,14 @@ const S = require(path.join(N, 'stremio.js'));
     const f = await until(() => lib.tt5, 5000);
     say(p && f && f.temp === true && f.removed === true && f.state.timeOffset > 500 && f.type === 'movie', 'a film not in the library: in "continue watching" only');
     say((await pb()).state === 'idle', 'stop');
+    /* ---------- a connection too slow for the stream: the second dry spell brings a lighter one; the app gone: the film waits ---------- */
+    lightly = true; slow = 9000; await cmd({ cmd: 'refresh' }); await wait(300);
+    await cmd({ cmd: 'play', key: cat.items[0].key, offset: 0, quality: 'auto' });
+    p = await until(async () => { const x = await pb(); return x.note && x; }, 45000); slow = 0;
+    say(p && /lighter/.test(p.note.text) && /480p/.test(p.how), 'ran dry twice: a lighter stream takes over', p ? p.how + ' at ' + p.pos : JSON.stringify(await pb()).slice(0, 300));
+    p = await until(async () => { const x = await pb(); return x.state === 'playing' && x; }, 20000); await wait(3800); const gone = svc.status().playback; say(gone.state === 'paused', 'the app gone for a while: the film pauses', gone.state);
+    await cmd({ cmd: 'keep', key: cat.items[0].key, on: true }); say(lib.tt5.removed === false && lib.tt5.temp === false, 'added to the library'); await cmd({ cmd: 'forget', key: cat.items[0].key }); say(lib.tt5.state.timeOffset === 0, 'out of "continue watching"');
+    const quick = await cmd({ cmd: 'home', kept: true }); say(quick.deck && quick.sections.length === 3, 'the last home page at once');
     await cmd({ cmd: 'signout' });
     s = await cmd({ cmd: 'status' });
     say(!s.account && !fs.existsSync(path.join(D, 'state', 'account.json')), 'signed out: the sign-in is deleted');

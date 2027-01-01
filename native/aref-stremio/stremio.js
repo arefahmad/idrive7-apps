@@ -312,6 +312,8 @@ function createStremio(o) {
             if (i < 0) throw fail('this episode is not listed any more', 'ENOMETA');
             it = episode(m, k.type, l[i], lib, seen[i]);
         } else it = view(m, k.type, lib);
+        it.inLib = !!(lib && inLib(lib)); it.cast = (m.cast || []).map((a) => text(a, 30)).slice(0, 4);
+        if (!it.art) it.art = pic(m.background);
         it.genres = (m.genres || m.genre || []).map((g) => text(g, 24)).slice(0, 4);
         if (num(m.imdbRating)) it.rating = num(m.imdbRating);
         return it;
@@ -328,8 +330,10 @@ function createStremio(o) {
     const streamsOf = new Map(), subsOf = new Map();       // key -> { at, list }
     const trim = (map) => { while (map.size > 12) map.delete(map.keys().next().value); };
     const streamId = (k) => (k.k === 'e' ? k.x : k.id);
-    async function streams(key, want, group) {
-        const k = parse(key), w = WANT[want] || WANT.auto;
+    async function streams(key, want, group, speed) {
+        const k = parse(key), w = Object.assign({}, WANT[want] || WANT.auto);
+        // (automatic: what the car's connection gave lately, with room to spare)
+        if (!WANT[want] || want === 'auto') { if (speed > 0) w.kbps = Math.max(1500, Math.min(w.kbps, Math.round(speed * 0.6))); if (w.kbps < 3000) w.h = 720; }
         let e = streamsOf.get(key);
         if (!e || now() - e.at > 10 * 60000) {
             const l = (await addons()).filter((a) => takes(a, 'stream', k.type, streamId(k)));
@@ -401,15 +405,16 @@ function createStremio(o) {
     /** one play's book-keeper: at(pos, duration) (s) now and then, done(pos, duration) at its end; writes go one after another, a failed one is only logged */
     function progress(key) {
         const k = parse(key), ep = k.k === 'e';
-        let x = null, chain = Promise.resolve(), last = null, seen = false;
+        let x = null, readAt = 0, chain = Promise.resolve(), last = null, lastAt = 0, seen = false;
         const write = (pos, dur, over) => {
             chain = chain.then(async () => {
                 if (!acc || !(dur > 60) || !(pos >= 0)) return;
-                if (!x) x = await entry(key);
-                const s = x.state, vid = ep ? k.x : k.id, ms = Math.round(pos * 1000), step = last === null ? 0 : Math.max(0, Math.min(120000, ms - last));
+                // (read anew when it is a few minutes old: what the phone changed meanwhile stays)
+                if (!x || now() - readAt > 150000) { x = await entry(key); readAt = now(); }
+                const s = x.state, vid = ep ? k.x : k.id, ms = Math.round(pos * 1000), step = last === null ? 0 : Math.max(0, Math.min(ms - last, now() - lastAt + 1500));       // (a skip is no time watched)
                 if (s.video_id !== vid) { s.video_id = vid; s.overallTimeWatched = (num(s.overallTimeWatched) || 0) + (num(s.timeWatched) || 0); s.timeWatched = 0; s.flaggedWatched = 0; }
                 else s.timeWatched = (num(s.timeWatched) || 0) + step;
-                last = ms;
+                last = ms; lastAt = now();
                 s.duration = Math.round(dur * 1000); s.timeOffset = ms; s.lastWatched = iso();
                 if (!seen && s.timeWatched > s.duration * WATCHED) { seen = true; if (!s.flaggedWatched) { s.flaggedWatched = 1; s.timesWatched = (num(s.timesWatched) || 0) + 1; if (ep) await mark(x, k, true); } }
                 if (x.temp && !s.timesWatched) x.removed = true;
@@ -433,13 +438,25 @@ function createStremio(o) {
         x._mtime = iso();
         await put(x);
     }
+    /** in the library for good, or out of it (its place and marks stay, as in Stremio) */
+    async function keepIn(key, on) {
+        const x = await entry(key);
+        x.removed = !on; x.temp = false; x._mtime = iso();
+        await put(x);
+    }
+    /** out of "continue watching": its place is forgotten */
+    async function forget(key) {
+        const x = await entry(key);
+        x.state.timeOffset = 0; if (x.temp) x.removed = true; x._mtime = iso();
+        await put(x);
+    }
     async function image(u) {
         if (!pic(u)) throw new Error('not a picture');
         const r = await nx.request({ url: u, headers: { 'User-Agent': UA, Accept: 'image/jpeg' }, timeoutMs: 15000, maxBytes: 4 * 1024 * 1024 });
         if (r.status !== 200 || !r.body.length) throw new Error('no picture there');
         return r.body;
     }
-    return { linkCreate, linkRead, user, profileKey, use, sections, home, section, search, children, meta, next, streams, streamView, stream, subtitles, subtitleCues, progress, setWatched, image, addons, langName,
+    return { linkCreate, linkRead, user, profileKey, use, sections, home, section, search, children, meta, next, streams, streamView, stream, subtitles, subtitleCues, progress, setWatched, keepIn, forget, image, addons, langName,
         refresh: () => { Object.keys(keep).forEach((k) => { if (!/^meta/.test(k)) delete keep[k]; }); streamsOf.clear(); } };
 }
 

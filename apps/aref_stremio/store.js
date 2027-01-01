@@ -36,7 +36,7 @@ function createStore(o) {
         st: null, svcErr: null, svcErrCode: null, statusAt: 0,
         page: 'link', stack: [], toast: null,
         home: { at: 0, loading: false, error: null, sections: [], deck: [], recent: [], label: 'My library' },
-        cues: { gen: 0, list: [], busy: false }, fill: false,
+        cues: { gen: 0, list: [], busy: false }, subShift: 0, noteAt: 0, vol: null, awayPaused: false,
         lib: null,          // { key, type, title, sort, unwatched, total, items, loading, error, scroll, at }
         show: null,         // { key, item, seasons, sel, episodes: { seasonKey: { items, loading, error } }, loading, error, scroll }
         detail: null,       // { key, item, loading, error, subtitle (a track's id, or null: none) }
@@ -73,7 +73,8 @@ function createStore(o) {
             }
             if (connected() && !was) loadHome(true);
             if (p && p.cues) syncCues(p);
-            if (S.seekTo !== null && p && (p.state === 'playing' || p.state === 'error' || p.state === 'idle') && Math.abs(p.pos - S.seekTo.pos) < 30) S.seekTo = null;
+            if (p && p.note && p.note.at > S.noteAt) { S.noteAt = p.note.at; say(p.note.text, 5000); }
+            if (S.seekTo !== null && !S.seekTo.hold && p && (p.state === 'playing' || p.state === 'error' || p.state === 'idle') && Math.abs(p.pos - S.seekTo.pos) < 30) S.seekTo = null;
             if (S.seekTo !== null && now() - S.seekTo.at > 20000) S.seekTo = null;
             // the film ended: the next episode by itself after a count, when there is one and the owner wants it
             if (p && p.state === 'ended' && wasState && wasState !== 'ended') {
@@ -101,7 +102,8 @@ function createStore(o) {
         }, () => { c.busy = false; });
     }
     /** the line on at t, or null */
-    function cueAt(t) {
+    function cueAt(t0) {
+        const t = t0 - S.subShift;
         const l = S.cues.list;
         for (let i = l.length - 1; i >= 0; i--) if (l[i][0] <= t && t < l[i][1]) return l[i][2];
         return null;
@@ -128,6 +130,8 @@ function createStore(o) {
         const h = S.home;
         if (h.loading || !connected() || (!force && h.at && now() - h.at < HOME_MS)) return;
         h.loading = true;
+        // the last home page stands there at once, while the new one is asked for
+        if (!h.at && !h.sections.length) ask({ cmd: 'home', kept: true }, 5000).then((r) => { if (r && !r.none && !h.at && (r.sections || []).length) { h.sections = r.sections; h.deck = r.deck || []; h.recent = r.recent || []; h.label = r.label || h.label; } }, () => {});
         ask({ cmd: 'home' }, 45000).then((r) => {
             h.loading = false; h.at = now();
             h.error = r.error || null;
@@ -223,6 +227,15 @@ function createStore(o) {
         const on = d.sel || d.streams[0].id;
         S.picker = { title: 'Choose a stream', scroll: 0, wide: true, rows: d.streams.map((s, i) => ({ label: (i === 0 ? 'Best:  ' : '') + s.name + (s.cached ? '' : '   (not ready yet)'), sub: s.sub, on: s.id === on, run: () => { S.picker = null; d.sel = s.id; } })) };
     }
+    /** in his Stremio library, or out of it */
+    function keepIn(it) {
+        const on = !it.inLib;
+        quiet(ask({ cmd: 'keep', key: it.key, on }, 20000).then((r) => { if (r && r.error) throw new Error(r.error); it.inLib = on; invalidate(); say(on ? 'Added to your library' : 'Taken out of your library'); }));
+    }
+    /** out of "continue watching" */
+    function forgetPlace(it) {
+        quiet(ask({ cmd: 'forget', key: it.key }, 20000).then((r) => { if (r && r.error) throw new Error(r.error); it.viewOffset = 0; S.home.deck = S.home.deck.filter((x) => x.key !== it.key); invalidate(); say('Taken out of Continue watching'); }));
+    }
     /** what a tap on a poster or a row opens */
     function open(it) {
         if (!it) return;
@@ -251,9 +264,30 @@ function createStore(o) {
         const p = pb();
         if (!p || !p.tracks) return;
         const pick = (id) => () => { S.picker = null; quiet(send({ cmd: 'subtitle', id })); };
-        S.picker = { title: 'Subtitles', scroll: 0, rows: [{ label: 'Off', on: p.subtitle === null, run: pick(null) }]
+        S.picker = { title: 'Subtitles', scroll: 0, rows: [{ label: 'Off', on: p.subtitle === null, run: pick(null) }].concat(p.subtitle !== null ? [{ label: 'Size and timing...', run: subtitleLook }] : [])
             .concat(p.tracks.filter((t) => t.type === 'sub' && t.ok).map((t) => ({ label: [lang(t.lang), t.title].filter(Boolean).join('   '), sub: 'In the film', on: p.subtitle === String(t.i), run: pick(String(t.i)) })))
             .concat((p.subs || []).map((x) => ({ label: x.name, sub: 'From your add-ons', on: p.subtitle === x.id, run: pick(x.id) }))) };
+    }
+    const SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']];
+    /** how the subtitles look and when they come */
+    function subtitleLook() {
+        const sh = (d) => () => { S.subShift = Math.round((S.subShift + d) * 4) / 4; subtitleLook(); };
+        S.picker = { title: 'Subtitle size and timing', scroll: 0, rows: SIZES.map((z) => ({ label: z[1], on: (settings.get('subsize') || 'normal') === z[0], run: () => { if (settings.set) settings.set('subsize', z[0]); S.picker = null; } }))
+            .concat([{ label: 'Show them earlier', sub: 'Now: ' + (S.subShift ? (S.subShift > 0 ? S.subShift + ' s later' : -S.subShift + ' s earlier') : 'as they are'), run: sh(-0.25) }, { label: 'Show them later', sub: 'A quarter of a second a tap', run: sh(0.25) }]) };
+    }
+    /** how the picture fills the screen: auto (a wide film fills it, the rest is whole), fit, fill, zoom (fill and a third closer: black bars inside the film go too) */
+    const VIEWS = [['auto', 'Automatic'], ['fit', 'Whole picture'], ['fill', 'Fill the screen'], ['zoom', 'Zoom in more']];
+    const view = () => { const v = settings.get('view'); return VIEWS.some((x) => x[0] === v) ? v : 'auto'; };
+    function nextView() {
+        const i = VIEWS.findIndex((x) => x[0] === view()), n = VIEWS[(i + 1) % VIEWS.length];
+        if (settings.set) settings.set('view', n[0]);
+        S.overlayUntil = now() + OVERLAY_MS; say(n[1], 1500);
+    }
+    /** the app is left (another app, the map, the car's own menu): the film pauses, picture and sound; it waits there */
+    function away() {
+        if (!playing()) return;
+        S.awayPaused = true; S.nextAt = 0;
+        quiet(send({ cmd: 'pause' }));
     }
     const LANG = { eng: 'English', en: 'English', fre: 'French', fra: 'French', spa: 'Spanish', ger: 'German', deu: 'German', ita: 'Italian', jpn: 'Japanese', kor: 'Korean', ara: 'Arabic', hin: 'Hindi', por: 'Portuguese', rus: 'Russian', tur: 'Turkish', chi: 'Chinese', zho: 'Chinese', per: 'Persian', fas: 'Persian', pus: 'Pashto', urd: 'Urdu' };
     const lang = (l) => LANG[String(l || '').toLowerCase()] || (l && l !== 'und' ? String(l).toUpperCase() : 'Unknown language');
@@ -267,7 +301,7 @@ function createStore(o) {
         if (S.page !== 'player') { S.stack.push(S.page); S.page = 'player'; }
         S.picker = null; S.nextAt = 0; S.seekTo = null;
         S.overlayUntil = now() + OVERLAY_MS;
-        S.cues = { gen: 0, list: [], busy: false };
+        S.cues = { gen: 0, list: [], busy: false }; S.subShift = 0;
         quiet(send({ cmd: 'play', key: String(it.key), offset: offset == null ? null : Math.max(0, Number(offset) || 0), quality: String(settings.get('quality') || 'auto'), stream: d && d.sel ? d.sel : null }));
     }
     function pauseResume() {
@@ -342,6 +376,20 @@ function createStore(o) {
         pumpArt();
         return null;
     }
+    /** a title's wide picture behind its page: one place for it, whichever title is open (each is 1.4 MB; the renderer's room for pictures is small) */
+    const BACK_ID = SLOT_ID0 - 1, back_ = { path: null, have: null };
+    function backdrop(path, w, h) {
+        if (!path) return null;
+        if (back_.path !== path) {
+            back_.path = path; back_.have = null;
+            ask({ cmd: 'art', path, w, h }, 40000).then((r) => {
+                if (back_.path !== path || !r || !r.img) return;
+                const rgba = Buffer.from(r.img, 'base64');
+                if (r.w === w && r.h === h && rgba.length === w * h * 4) { setImage(BACK_ID, w, h, rgba); back_.have = path; }
+            }).then(() => {}, () => { if (back_.path === path) back_.path = null; });
+        }
+        return back_.have === path ? BACK_ID : null;
+    }
     function pumpArt() {
         while (artBusy < 2 && artQueue.length) {
             const q = artQueue.pop();           // the newest first: what is on screen now
@@ -359,7 +407,7 @@ function createStore(o) {
                 slotUse[slot] = q.k;
                 setImage(SLOT_ID0 + slot, r.w, r.h, rgba);
                 arts[q.k] = { id: SLOT_ID0 + slot, at: now() };
-            }, () => { arts[q.k] = { none: true, until: now() + 30000 }; }).then(() => { artBusy--; pumpArt(); });
+            }).then(() => {}, () => { arts[q.k] = { none: true, until: now() + 30000 }; }).then(() => { artBusy--; pumpArt(); });
         }
         // what scrolled away before its turn is not worth making
         if (artQueue.length > 40) artQueue.splice(0, artQueue.length - 40).forEach((q) => { delete arts[q.k]; });
@@ -386,10 +434,10 @@ function createStore(o) {
 
     return Object.assign(S, {
         poll, pb, signedIn, connected, clientState, playing, active, say,
-        go, top, back, loadHome, openLibrary, libMore, reloadLibrary, setSort, toggleUnwatched, openShow, selectSeason, loadDetail, loadStreams, chooseStream, open, cueAt,
+        go, top, back, loadHome, openLibrary, libMore, reloadLibrary, setSort, toggleUnwatched, openShow, selectSeason, loadDetail, loadStreams, chooseStream, open, cueAt, keepIn, forgetPlace, subtitleLook, view, nextView, away,
         markWatched, chooseAudio, chooseSubtitles,
         play, pauseResume, position, seek, skip, stop, playNext, cancelNext,
-        runSearch, key, art, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
+        runSearch, key, art, backdrop, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
     });
 }
 

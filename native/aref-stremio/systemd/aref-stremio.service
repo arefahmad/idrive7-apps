@@ -24,11 +24,9 @@ ExecStopPost=-/usr/bin/node /var/opt/aref-stremio/current/cleanup.js
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=8
-Nice=10
-IOSchedulingClass=idle
-# a film: 2 of the unit's 4 cores at most (the decoding is the GPU's; the picture's copy, the sound and the posters'
-# scaling are ours); nice 10 keeps CarPlay and the HMI first.
-CPUQuota=200%
+# (0.2.0) the unit's normal priority, as RideTube's service: at nice 10 the player went short on a busy head unit and the film stuttered. 2.5 of the 4
+# cores at most (the decoding is the GPU's).
+CPUQuota=250%
 # the GPU's decode surfaces are charged here too (shmem), beside the stream read ahead (24 MiB) and the player's
 # queue (40 MiB at most): amn-iptv's limit, found in the car
 MemoryLimit=768M

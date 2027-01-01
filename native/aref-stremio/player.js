@@ -38,6 +38,7 @@ function createPlayer(o) {
     const onEvent = o.onEvent || (() => {});
     const videoPath = o.videoPath || VIDEO_PATH;
     let cur = null;               // { id, child, ended, paused (the source) }
+    let closing = Promise.resolve();      // the player that is ending: the next one waits for it (it holds the sound device and the frame file)
     const st = { id: null, pid: null, running: false, open: null, decoder: null, audio: null, error: null, exits: 0, stderr: [] };
     let src = null;               // the client's stream pipe
     let buf = Buffer.alloc(0);    // a frame not yet whole
@@ -124,7 +125,8 @@ function createPlayer(o) {
         if (earlyPaused) { earlyPaused = false; if (src) src.resume(); }
         cur = c;
         Object.assign(st, { id, pid: null, running: false, open: null, decoder: null, audio: null, error: null, tick: null, end: null });
-        (old ? kill(old) : Promise.resolve()).then(() => { if (cur === c) spawn(c); });
+        if (old) kill(old);
+        closing.then(() => { if (cur === c) spawn(c); });
     }
     function failed(c, msg) {
         st.error = msg;
@@ -202,7 +204,7 @@ function createPlayer(o) {
         if (cur === c) { cur = null; st.running = false; if (c.paused && src) src.resume(); }
         if (c.done) return Promise.resolve();
         if (!c.child) { c.done = true; return Promise.resolve(); }   // not started yet: never will be
-        return new Promise((res) => {
+        const p = new Promise((res) => {
             c.onEnded = res;
             try { c.child.stdio[3].write('quit\n'); } catch (e) { /* gone */ }
             try { c.child.stdin.destroy(); } catch (e) { /* gone */ }
@@ -212,6 +214,8 @@ function createPlayer(o) {
             const was = c.onEnded;
             c.onEnded = () => { clearTimeout(t); clearTimeout(last); removeVideo(); was(); };
         });
+        closing = Promise.all([closing, p]);
+        return p;
     }
     function ctl(id, line) {
         if (!cur || cur.id !== id || cur.done) return;

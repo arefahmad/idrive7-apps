@@ -27,10 +27,12 @@ const { createUi } = require('./ui');
 const DG = require('./drivegate');
 const { createCarAudio } = require('./caraudio');
 const { createFullView } = require('./fullview');
+const { createPad, createMode, MODE } = require('./pad');
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const W = 1600, H = 520;
 const VID = 7, VIDEO_FILE = '/dev/shm/mgu-video-aref-stremio';
+const VOL_MAX = 60, VOL_HOLD_MS = 1800;        // (as in Car Lyrics)
 const WHEEL_IFACE = 'de.bmw.infotainment.controlelements.SteeringWheelPushButton', WHEEL_FIELD = 'statusSearchSwitch1';
 
 mgu.run({
@@ -167,22 +169,29 @@ mgu.run({
             /* ---------- the player over the whole screen (fullview.js) ---------- */
             // the controller there: press plays or pauses, a turn skips 10 s a click (sent once the knob rests),
             // pushed right 30 s on, left back to the page before
-            let turned = 0, turnTimer = null;
+            let turned = 0, turnTimer = null, knobAt = 0;
             const fv = createFullView({ RenderClient, Recorder: record.Recorder, appId: 'aref_stremio', log, W, off: 'MGU_EMU_CLOSED' in process.env,
                 onTouch: onDrag,
                 onCcu: guard('controller', (c) => {
                     S.overlayUntil = Date.now() + 6000;
+                    // a list is open: the knob moves it, a press takes the row under the pointer or closes it
+                    if (S.picker) {
+                        if (c.turn && ui2.scroll(c.turn * 70)) moved = true;
+                        if (c.press) { const t = P.shown && ui2.under(lastTargets, P.x, P.y); if (t) t.run(); else S.picker = null; }
+                        if (c.tilt === 'W') S.picker = null;
+                        return;
+                    }
                     if (c.press) S.pauseResume();
                     if (c.tilt === 'W') S.back();
                     else if (c.tilt === 'E') S.skip(30);
                     if (c.turn) {
                         turned += c.turn;
                         const p = S.pb();
-                        if (p && p.duration) S.seekTo = { pos: Math.max(0, Math.min(p.duration - 5, S.position() + c.turn * 10)), at: Date.now() };
+                        if (p && p.duration) S.seekTo = { pos: Math.max(0, Math.min(p.duration - 5, S.position() + c.turn * 10)), at: Date.now(), hold: true };
                         clearTimeout(turnTimer);
                         turnTimer = setTimeout(guard('turn', () => { turned = 0; if (S.seekTo) S.seek(S.seekTo.pos); }), 700);
                     }
-                }) });
+                }), onKnob: () => { knobAt = Date.now(); } });
             const fvWanted = () => S.page === 'player' && ui.isVisible('MAIN') && !ui.isVisible('SETTINGS') && (!ui.hasFocus || ui.hasFocus('MAIN'));
             // while the full view is up the page's own layer is hidden: mgu-render puts a layer on top when its connection
             // makes it, and the page's reconnects put it back over the picture, black, with the kit's header; hidden, it
@@ -206,8 +215,77 @@ mgu.run({
             /* ---------- the pages (ui.js) ---------- */
             const ui2 = createUi({ S, B, M, btn, env: {
                 W, VID, version: VERSION, videoReady, pictureAllowed,
-                parked: () => gate.parked(), parkedWhy: () => gate.why(), audio: () => audio.state(),
+                parked: () => gate.parked(), parkedWhy: () => gate.why(), audio: () => audio.state(), subsize: () => settings.get('subsize'),
             } });
+
+            /* ---------- the car's volume while it is turned (as Car Lyrics shows it: the car's own bar does not come over this screen) ---------- */
+            (async () => {
+                if (!ctx.signals || !ctx.signals.proxy || !ctx.signals.on) return;
+                let last = null;
+                const from = Date.now();
+                try {
+                    const vp = await ctx.signals.proxy('org.genivi.am.commandinterface.CommandControl', '1');
+                    await ctx.signals.on(vp, 'volumeChanged', guard('volume', (v) => {
+                        const n = Number(v && v.volume);
+                        if (!isFinite(n) || (v.sinkID !== undefined && v.sinkID !== 1)) return;
+                        // (only a real change: the first value, and the same one sent again at a pause, show nothing)
+                        if (n !== last && (last !== null || Date.now() - from > 4000)) { const t = Date.now(); S.vol = { n, max: VOL_MAX, at: S.vol && t < S.vol.until ? S.vol.at : t, until: t + VOL_HOLD_MS }; moved = true; }
+                        last = n;
+                    }), log);
+                } catch (e) { log.info('volume: not available (' + (e && e.message || e) + ')'); }
+            })();
+
+            /* ---------- leaving the app: the film pauses, picture and sound (its settings count as in the app) ---------- */
+            let inside = null, leftAt = 0;
+            const here = () => ui.isVisible('MAIN') || ui.isVisible('SETTINGS');
+            function presence() {
+                const h = !!here(), t = Date.now();
+                if (h) { if (inside === false) log.info('back in the app'); inside = true; leftAt = 0; if (S.awayPaused && !(S.pb() && S.pb().state === 'paused')) S.awayPaused = false; return; }
+                if (inside === null) return;                    // (not shown yet)
+                if (!leftAt) { leftAt = t; return; }
+                if (inside && t - leftAt >= 600) { inside = false; if (S.playing()) { log.info('left the app: the film pauses'); S.away(); } else S.nextAt = 0; }
+                else if (!inside && S.playing() && !S.awayPaused) S.away();       // (it was still starting when the app was left)
+            }
+            ui.onVisible(guard('presence', presence));
+            setInterval(guard('presence', presence), 400);
+            if (typeof ctx.onShutdown === 'function') ctx.onShutdown(() => { S.away(); return touch.want(false); });
+
+            /* ---------- the touch surface on the knob: a pointer, as a mouse (pad.js) ---------- */
+            // P: the pointer on the page's (or the full view's) own px; it hides a while after the last move
+            const P = { x: W / 2, y: 300, shown: false, at: 0, down: false }, full = () => S.page === 'player' && fv.shown();
+            let lastTargets = [], lastA = null, moved = false;
+            const area = () => (full() ? { x0: 6, y0: 6, x1: W - 6, y1: fv.H - 6, k: fv.scale } : lastA ? { x0: lastA.x - 10, y0: lastA.y - 6, x1: lastA.right + 10, y1: lastA.bottom + 6, k: (ctx.display && ctx.display.place && ctx.display.place.scale) || 1.17 } : { x0: 0, y0: 0, x1: W, y1: H, k: 1.17 });
+            // the page and the full view have their own px: the pointer stays where it is on the glass
+            let wasFull = false;
+            function samePlace() {
+                const f = full(), pl = (ctx.display && ctx.display.place) || { x: 0, y: 0, ox: 70, oy: 51, scale: 1.17 };
+                if (f === wasFull) return;
+                wasFull = f;
+                const ox = (pl.x || 0) + (pl.ox || 0), oy = (pl.y || 0) + (pl.oy || 0);
+                if (f) { P.x = (ox + P.x * pl.scale) / fv.scale; P.y = (oy + P.y * pl.scale) / fv.scale; } else { P.x = (P.x * fv.scale - ox) / pl.scale; P.y = (P.y * fv.scale - oy) / pl.scale; }
+                const a = area(); P.x = Math.max(a.x0, Math.min(a.x1, P.x)); P.y = Math.max(a.y0, Math.min(a.y1, P.y));
+            }
+            { const g = ctx.display && ctx.display.gpu; if (g && typeof g.on === 'function') { let k0 = null; g.on('ccu', guard('knob', (c) => { const k = Number(c.frontRotaryEncoderOperation), pb = Number(c.frontRotaryEncoderPushButton); if ((k0 !== null && k !== k0) || pb === 1 || pb === 2) knobAt = Date.now(); k0 = k; })); } }
+            const wake = () => { P.at = Date.now(); P.shown = true; moved = true; if (S.page === 'player' && Date.now() > S.overlayUntil - 2500) S.overlayUntil = Date.now() + 5000; };
+            const pad = createPad({
+                move: guard('pad', (dx, dy) => { const a = area(); if (!P.shown && Date.now() - P.at > 60000) { P.x = (a.x0 + a.x1) / 2; P.y = (a.y0 + a.y1) / 2; } P.x = Math.max(a.x0, Math.min(a.x1, P.x + dx / a.k)); P.y = Math.max(a.y0, Math.min(a.y1, P.y + dy / a.k)); wake(); }),
+                tap: guard('pad', () => {
+                    if (Date.now() - knobAt < 450) return;          // (the finger that presses or turns the knob touches its top too)
+                    if (!P.shown) { wake(); return; }               // (the first tap shows where it is)
+                    wake(); P.down = true; setTimeout(() => { P.down = false; moved = true; }, 120);
+                    const t = ui2.under(lastTargets, P.x, P.y), sb = ui2.scrub;
+                    if (S.page === 'player' && !S.picker && sb && P.x >= sb.x && P.x < sb.x + sb.w && P.y >= sb.y && P.y < sb.y + sb.h) { S.seek(Math.max(0, Math.min(sb.dur - 5, (P.x - sb.x0) / sb.bw * sb.dur))); return; }
+                    if (t) t.run();
+                }),
+                scroll: guard('pad', (dy) => { if (ui2.scroll(dy)) moved = true; }),
+            });
+            const touch = createMode(ctx.signals, log), padOn = () => here() && !ui.isVisible('SETTINGS') && (!ui.hasFocus || ui.hasFocus('MAIN')) && settings.get('pad') !== false;
+            if (ctx.signals && ctx.signals.watch) Promise.resolve(ctx.signals.watch('de.bmw.infotainment.ControllerElements', '1', { ZBETouchFrontSide: guard('pad', (v) => {
+                if (!padOn()) { pad.reset(); return; }
+                if (v && v.statusSystemModeFrontSide !== MODE) touch.lost();
+                pad.feed(v);
+            }) }, log)).catch((e) => log.warn('touch surface: ' + (e && e.message || e)));
+            setInterval(guard('pad', () => { touch.want(padOn()); if (P.shown && Date.now() - P.at > 4500) { P.shown = false; moved = true; } }), 400);
 
             /* ---------- the kit: its bar buttons (where it cannot run the screen), back, scrolling ---------- */
             FS.setup(ctx);
@@ -219,16 +297,24 @@ mgu.run({
             if (typeof ctx.onScroll === 'function') ctx.onScroll(guard('scroll', (dy) => ui2.scroll(dy)));
 
             /* ---------- the frame ---------- */
-            ctx.loop('MAIN', 10, guard('draw', async () => {
+            // 30 looks a second while the pointer moves, else 10: a frame is drawn only when it is due
+            let drawn = 0;
+            ctx.loop('MAIN', 30, guard('draw', async () => {
+                const now_ = Date.now();
+                if (!moved && !(S.vol && now_ < S.vol.until + 300) && now_ - drawn < 95) return;
+                moved = false; drawn = now_;
                 const cv = ctx.canvas(W, H), A = FS.area(cv), fullH = H + (cv.extra || 0);
                 if (cv.chrome) G.frame(cv, ctx.theme(), ['Stremio'], 0, []);
-                syncFull();
+                lastA = A;
+                syncFull(); samePlace();
                 // under the full view the page draws nothing: its layer stays clear, so the full view shows whichever of
                 // the two the renderer puts in front
                 if (S.page === 'player' && fv.shown()) {
-                    fv.draw((rec, FH) => ui2.drawPlayer(rec, { x: 96, y: 24, right: W - 40, bottom: FH - 20, w: W - 136, h: FH - 44, own: true }, FH));
-                } else if (S.page === 'player') ui2.drawPlayer(cv, A, fullH);
-                else ui2.draw(cv, A, fullH, consentHandlers);
+                    lastTargets = fv.draw((rec, FH) => { ui2.drawPlayer(rec, { x: 96, y: 24, right: W - 40, bottom: FH - 20, w: W - 136, h: FH - 44, own: true }, FH); ui2.pointer(rec, P, rec.fv); });
+                } else {
+                    if (S.page === 'player') ui2.drawPlayer(cv, A, fullH); else ui2.draw(cv, A, fullH, consentHandlers);
+                    lastTargets = (cv.targets || []).slice(); ui2.pointer(cv, P, lastTargets);
+                }
                 await ui.image('MAIN_GFX', cv);
             }));
             log.info('started ' + VERSION + ', fonts ' + F_BOLD + '/' + F_MED + ', video while driving ' + (settings.get('motion') === true && consent.given() ? 'on (disclaimer accepted)' : 'off'));
