@@ -13,16 +13,16 @@ const path = require('path');
 const { Canvas } = require('./kit/canvas');
 const ICONS = require('./navicons');
 
-const W = 384, PAD = 14, FOOT = 696, CX = 960, HN = 82, HT = 106, HL = 146, HM = HL;          // (px of the cluster; the ends of BMW's line: x 764 and 1161)
+const W = 420, WT = 390, PAD = 14, FOOT = 696, CX = 960, HN = 82, HT = 106, HL = 146, HM = HL;          // (px of the cluster. BMW's line ends at x 756 and 1167, y 619, and opens outward below: the low pill follows it, W wide; the taller ones, beside its tips, are WT)
 const RECT = { x: CX - W / 2 - PAD, y: FOOT - HM - PAD, w: W + 2 * PAD, h: HM + 2 * PAD };
 const TURN = '/dev/shm/waze-next-turn.json', GLASS = '/dev/shm/waze-map-glass.rgba', OWN = '/dev/shm/waze-own-turn', TOOL = '/var/opt/waze-on-cluster/current';
-const GW = 72, GH = 16, OWN_MS = 4000, MAP_MS = 125, GROW_MS = 260, IN_MS = 220, OUT_MS = 110, NEAR_M = 300, NEAR_OUT_M = 420;
+const GW = 72, GH = 16, OWN_MS = 4000, MAP_MS = 125, GLASS_MS = 40, GROW_MS = 260, IN_MS = 220, OUT_MS = 110, NEAR_M = 300, NEAR_OUT_M = 420;
 
-const FS = '#version 100\nprecision highp float;varying vec2 v_uv;uniform sampler2D u_map;uniform sampler2D u_txt;uniform float u_h;uniform float u_a;uniform float u_t;uniform float u_on;'
+const FS = '#version 100\nprecision highp float;varying vec2 v_uv;uniform sampler2D u_map;uniform sampler2D u_txt;uniform float u_h;uniform float u_w;uniform float u_a;uniform float u_t;uniform float u_on;'
     + 'const vec2 S=vec2(' + RECT.w + '.0,' + RECT.h + '.0);'
     + 'void main(){vec2 q=v_uv*S-vec2(' + PAD + '.0);'                                   // px from the tallest pill's top left
     + 'float top=' + HM + '.0-u_h;vec2 c=vec2(' + (W / 2) + '.0,top+u_h*0.5);float r=min(u_h*0.5,41.0);'
-    + 'vec2 b=abs(q-c)-(vec2(' + (W / 2) + '.0,u_h*0.5)-r);float d=length(max(b,0.0))+min(max(b.x,b.y),0.0)-r;'
+    + 'vec2 b=abs(q-c)-(vec2(u_w*0.5,u_h*0.5)-r);float d=length(max(b,0.0))+min(max(b.x,b.y),0.0)-r;'
     + 'float m=clamp(0.5-d,0.0,1.0),y=clamp((q.y-top)/u_h,0.0,1.0);'
     + 'vec3 g=texture2D(u_map,vec2(clamp(q.x/' + W + '.0,0.0,1.0),0.06+0.88*y)).rgb;float l=dot(g,vec3(0.3333));g=(vec3(l)+(g-l)*1.3)*1.03;'
     + 'g=mix(g,vec3(0.085,0.10,0.135),0.24);g=mix(vec3(0.13,0.155,0.205),g,u_on);'
@@ -87,6 +87,7 @@ function icon(cv, turn, x, y) {
     if (ic) for (let j = 0; j < ICONS.H; j++) for (let i = 0; i < ICONS.W; i++) { const a = ic[j * ICONS.W + i]; if (a) cv._blend(x + i, y + j, WHITE, a / 255); }
     return !!ic;
 }
+const widthOf = (size) => (size === 'normal' ? W : WT);
 /** The words of a size, on nothing: W x HM, their foot at the pill's. m: { size, turn, lanes, eta: look.js parts } */
 function draw(m, fonts) {
     const cv = new Canvas(W, HM), B = { font: fonts.bold, literal: true }, M = { font: fonts.med, literal: true }, C = (o) => Object.assign({ align: 'center' }, o);
@@ -99,33 +100,27 @@ function draw(m, fonts) {
         if (min && min !== arr) cv.text(min.v + ' ' + (min.label || min.u || ''), x, y + 26, 22, col(min), C(B));
     };
     const line = (x, y, h) => cv.roundRect(x, y, 1.5, h, 0.75, [255, 255, 255, 62]);
-    /** "Exit 39" as on the sign, a thin frame, from x on the line whose baseline is y; its width, or 0 when it does not fit before `end` */
-    const sign = (x, y, size, end) => {
-        if (!t || !t.exit) return 0;
-        const s = 'Exit ' + t.exit, w = cv.textWidth(s, size, B) + size * 0.8, h = Math.round(size * 1.5), top = Math.round(y - size * 1.1);
-        if (x + w > end) return 0;
-        cv.roundRect(x, top, w, h, 8, [255, 255, 255, 235]); cv.text(s, x + w / 2, y, size, [16, 40, 30, 255], C(B));
-        return w;
+    /** the road after the turn, an exit's number before it: "Exit 39  Mayfair Rd", the number in bold (Aref: no sign round it); a little smaller when that makes it fit */
+    const roadLine = (x, y, size, end) => {
+        const n = t.exit ? 'Exit ' + t.exit : '', road = n && /^exit\b/i.test(t.road) ? '' : t.road, gap = 0.38;
+        if (n && road) for (const z of [size, size - 1, size - 2]) { size = z; if (cv.textWidth(n, z, B) + z * gap + cv.textWidth(road, z, M) <= end - x) break; }
+        if (n) { cv.text(n, x, y, size, WHITE, B); x += cv.textWidth(n, size, B) + size * gap; }
+        if (road && x + size * 2 < end) cv.text(fit(cv, road, size, end - x, M), x, y, size, n ? [255, 255, 255, 225] : WHITE, M);
     };
-    /** the road, the exit's number before it when it is not shown above */
-    const roadLine = (x, y, size, end, done) => {
-        const s = t.exit && !done ? 'Exit ' + t.exit : '', road = s && /^exit\b/i.test(t.road) ? '' : t.road;
-        if (s) { cv.text(s, x, y, size, WHITE, B); x += cv.textWidth(s, size, B) + size * 0.4; }
-        if (road && x + size * 2 < end) cv.text(fit(cv, road, size, end - x, M), x, y, size, WHITE, M);
-    };
-    // (close to an exit the arrival leaves its room to the exit's number)
-    const SIDE = 268, big = m.size === 'near' && t && t.exit, side = E.length && !big ? SIDE : W - 18, mid = (SIDE + W - 8) / 2;
+    // (close to an exit the arrival leaves its room to the exit's number and road)
+    // (drawn in the middle of W, as wide as the size is)
+    const w0 = widthOf(m.size), L0 = (W - w0) / 2, R0 = L0 + w0;
+    const SIDE = R0 - 116, big = m.size === 'near' && t && t.exit, side = E.length && !big ? SIDE : R0 - 18, mid = (SIDE + R0 - 8) / 2;
     if (m.size === 'near' && t) {
-        const z = icon(cv, t, 20, f - 53 - ICONS.H / 2) ? 82 : 26;
+        const z = L0 + (icon(cv, t, L0 + 20, f - 53 - ICONS.H / 2) ? 82 : 26);
         if (t.distance) cv.text(fit(cv, t.distance, 46, side - z - 8, B), z, f - 50, 46, WHITE, B);
-        const done = t.distance ? sign(z + cv.textWidth(t.distance, 46, B) + 18, f - 55, 28, side) : 0;
-        if (t.road || t.exit) roadLine(z, f - (t.distance ? 20 : 43), t.distance ? 25 : 30, side - 8, done);
+        if (t.road || t.exit) roadLine(z, f - (t.distance ? 20 : 43), t.distance ? 25 : 30, side - 8);
         if (E.length && !big) { line(side, f - 83, 60); brief(mid, f - 56); }
         return cv;
     }
     const low = m.size === 'lanes' ? 3 : 0;
     if (m.size === 'lanes' && m.lanes) {
-        const L = m.lanes, n = L.length, cw = Math.min(70, (W - 36) / n), x0 = W / 2 - n * cw / 2, y = f - HL + 34;
+        const L = m.lanes, n = L.length, cw = Math.min(70, (w0 - 36) / n), x0 = W / 2 - n * cw / 2, y = f - HL + 34;
         L.forEach((l, i) => {
             const x = x0 + (i + 0.5) * cw, two = l.go.length + l.more.length > 1, dim = [255, 255, 255, 92];
             if (l.on) cv.roundRect(x - cw / 2 + 3, y - 23, cw - 6, 46, 13, [255, 255, 255, 44]);
@@ -134,17 +129,16 @@ function draw(m, fonts) {
             l.go.forEach((d) => arrow(cv, x, y, d, l.on ? WHITE : dim, sh(d)));
             if (!l.go.length && !l.more.length) stroke(cv, [[x, y + 12], [x, y - 12]], 4, dim);
         });
-        cv.roundRect(24, f - HL + 65, W - 48, 1, 0.5, [255, 255, 255, 50]);
+        cv.roundRect(L0 + 24, f - HL + 65, w0 - 48, 1, 0.5, [255, 255, 255, 50]);
     }
     if (!t) {
-        const cw = (W - 44) / Math.max(1, E.length), sz = E.some((p) => cv.textWidth(p.v, 37, B) > cw - 8) ? 30 : 37;
-        E.forEach((p, i) => { const x = 22 + cw * (i + 0.5); cv.text(p.v, x, f - 39, sz, col(p), C(B)); cv.text(p.label || p.u || '', x, f - 15, 20, SOFT, C(M)); });
+        const cw = (W - 52) / Math.max(1, E.length), sz = E.some((p) => cv.textWidth(p.v, 39, B) > cw - 8) ? 31 : 39;
+        E.forEach((p, i) => { const x = 26 + cw * (i + 0.5); cv.text(p.v, x, f - 39, sz, col(p), C(B)); cv.text(p.label || p.u || '', x, f - 15, 20, SOFT, C(M)); });
         return cv;
     }
-    const z = icon(cv, t, 18, f - 41 - ICONS.H / 2 + low) ? 74 : 26;
+    const z = L0 + (icon(cv, t, L0 + 20, f - 41 - ICONS.H / 2 + low) ? 77 : 28);
     if (t.distance) cv.text(fit(cv, t.distance, 34, side - z - 6, B), z, f - (t.road || t.exit ? 42 : 29) + low, 34, WHITE, B);
-    const done = t.distance ? sign(z + cv.textWidth(t.distance, 34, B) + 10, f - 45 + low, 19, side - 5) : 0;
-    if (t.road || t.exit) roadLine(z, f - (t.distance ? 16 : 32) + low, t.distance ? 22 : 27, side - 6, done);
+    if (t.road || t.exit) roadLine(z, f - (t.distance ? 16 : 32) + low, t.distance ? 22 : 27, side - 5);
     if (E.length) { line(side, f - 66 + low, 50); brief(mid, f - 44 + low); }
     return cv;
 }
@@ -193,7 +187,7 @@ class NavPill {
         this.ref = this.map && this.txt ? cr.effect({ target: 'panel', klass: 'content', z: 27, x: RECT.x, y: RECT.y, w: RECT.w, h: RECT.h, fs: FS, visible: false }) : 0;
         if (!this.ref) return false;
         cr.bind(this.ref, 'u_map', this.map); cr.bind(this.ref, 'u_txt', this.txt);
-        [['u_h', HN], ['u_a', 0], ['u_t', 1], ['u_on', 0]].forEach((x) => cr.uniform(this.ref, x[0], [x[1]]));
+        [['u_h', HN], ['u_w', W], ['u_a', 0], ['u_t', 1], ['u_on', 0]].forEach((x) => cr.uniform(this.ref, x[0], [x[1]]));
         cr.pixels(this.map, null, Buffer.alloc(GW * GH * 4, 255));
         this.h = HN;
         return true;
@@ -212,7 +206,7 @@ class NavPill {
     _set(name, v) { const was = this.anims[name]; this.anims[name] = null; if (was && was.id) { try { this.cr.stop(this.ref, was.id); } catch (e) { /* over */ } } this.cr.uniform(this.ref, name, [v]); }
     _glass() {
         const t = this.now();
-        if (t - this.glassAt < MAP_MS) return;
+        if (t - this.glassAt < GLASS_MS - 5) return;
         this.glassAt = t;
         let b = null;
         try { b = this.o.readGlass ? this.o.readGlass() : fs.readFileSync(GLASS); } catch (e) { /* not written yet */ }
@@ -254,10 +248,12 @@ class NavPill {
         const h = { normal: HN, near: HT, lanes: HL }[m.size];
         // (while the words change for another size, the newest wait their turn: an older model must not be drawn over them)
         if (!still && this.turning && h === this.h && m.size === this.size) { this.next = m; return; }
-        if (still || (h === this.h && m.size === this.size)) { this.size = m.size; if (still || h !== this.h) { this.h = h; this._set('u_h', h); } this._words(draw(m, this.o.fonts())); return; }
+        if (still || (h === this.h && m.size === this.size)) { this.size = m.size; if (still || h !== this.h) { this.h = h; this._set('u_h', h); this._set('u_w', widthOf(m.size)); } this._words(draw(m, this.o.fonts())); return; }
         // another size: the words go, the glass grows or shrinks, the new words come (whatever is newest by then)
-        const from = this.h; this.size = m.size; this.h = h;
+        const from = this.h, wide = widthOf(this.size); this.size = m.size; this.h = h;
+        // (as it grows it is narrower first, as it shrinks wider last: never over the tips of BMW's line)
         this._to('u_h', from, h, GROW_MS, 40);
+        if (widthOf(m.size) !== wide) this._to('u_w', wide, widthOf(m.size), h > from ? 130 : 150, h > from ? 0 : 40 + GROW_MS - 90);
         this._to('u_t', 1, 0, 90);
         this.next = m;
         if (this.turning) return;
@@ -282,11 +278,16 @@ class NavPill {
     /** while it is up: the glass follows the map, the words the newest numbers */
     _loop() {
         if (this.timer) return;
-        this.timer = this.later(() => { this.timer = null; if (!this.up) return; try { this.tick(); } catch (e) { this.o.note('nav pill: ' + e.message); } if (this.up) this._loop(); }, MAP_MS);
+        // (the glass with each picture of the map, about 20 a second: at 8 it trailed the map, Aref, Jan 1; the words and the rest 8 times a second)
+        this.timer = this.later(() => {
+            this.timer = null; if (!this.up) return;
+            try { if (this.now() - (this.tickAt || 0) >= MAP_MS) this.tick(); else this._glass(); } catch (e) { this.o.note('nav pill: ' + e.message); }
+            if (this.up) this._loop();
+        }, GLASS_MS);
     }
     tick() {
         if (this.busy) return;
-        this.busy = true;
+        this.busy = true; this.tickAt = this.now();
         try {
             const cr = this.o.cr(), on = !!this.o.on(), ok = on && this.tool();
             const able = ok && cr && cr.ready && cr.effect && cr.asset && cr.bind, r = able ? this.o.route() : null, pop = !!this.o.popup(), foreign = !!this.o.foreign(), map = !!this.o.mapShown();
@@ -308,4 +309,4 @@ function ownerId(dir) {
     for (let i = 0; i < 4; i++) { try { const n = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).name; if (/^[a-z0-9][a-z0-9._-]{0,63}$/.test(n)) return n; } catch (e) { /* not here */ } const up = path.dirname(d); if (up === d) break; d = up; }
     return 'aref_eta';
 }
-module.exports = { NavPill, ownerId, draw, lanes, metres, W, HM, HN, HT, HL, RECT, FS, PAD, GW, GH };
+module.exports = { NavPill, ownerId, draw, lanes, metres, widthOf, W, HM, HN, HT, HL, RECT, FS, PAD, GW, GH };
