@@ -1,0 +1,157 @@
+{
+  "id": "aref-stremio",
+  "kind": "tool",
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "title": "Stremio service",
+  "description": "For the app Stremio (unofficial): films and shows from your own Stremio account and add-ons on the head unit. Sign in by a link on your phone; what you began on the phone goes on in the car. The film is opened on the car itself, decoded on the GPU (H.264, H.265) into mgu-render's frame file, and played into SmartXbar's CarLife input. Its internet goes through mgu-uplink, as uid 13288 only; the player runs as nobody. Needs an add-on that gives direct links (a debrid service, or free sources): nothing is torrented. Built on Drivefin's service and tvh-player (GPL-3.0-or-later).",
+  "requires": {
+    "mgu-deploy": "0.7.0",
+    "mgu-uplink": "0.7.0"
+  },
+  "uninstallable": true,
+  "mguHmi": [
+    "ID7"
+  ],
+  "internet": true,
+  "uids": [
+    13288
+  ],
+  "files": [
+    {
+      "path": "service.js",
+      "from": "service.js",
+      "mode": "0644"
+    },
+    {
+      "path": "client.js",
+      "from": "client.js",
+      "mode": "0644"
+    },
+    {
+      "path": "stremio.js",
+      "from": "stremio.js",
+      "mode": "0644"
+    },
+    {
+      "path": "relay.js",
+      "from": "relay.js",
+      "mode": "0644"
+    },
+    {
+      "path": "session.js",
+      "from": "session.js",
+      "mode": "0644"
+    },
+    {
+      "path": "art.js",
+      "from": "art.js",
+      "mode": "0644"
+    },
+    {
+      "path": "jpeg_decoder.js",
+      "from": "jpeg_decoder.js",
+      "mode": "0644"
+    },
+    {
+      "path": "netx.js",
+      "from": "netx.js",
+      "mode": "0644"
+    },
+    {
+      "path": "webp.wasm",
+      "from": "webp.wasm",
+      "mode": "0644"
+    },
+    {
+      "path": "lodepng.wasm",
+      "from": "lodepng.wasm",
+      "mode": "0644"
+    },
+    {
+      "path": "player.js",
+      "from": "player.js",
+      "mode": "0644"
+    },
+    {
+      "path": "sockgroup.js",
+      "from": "sockgroup.js",
+      "mode": "0644"
+    },
+    {
+      "path": "check.js",
+      "from": "check.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cleanup.js",
+      "from": "cleanup.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cacert.pem",
+      "from": "cacert.pem",
+      "mode": "0644"
+    },
+    {
+      "path": "tvh-player",
+      "from": "tvh-player",
+      "mode": "0755"
+    },
+    {
+      "path": "FFMPEG-LICENSE",
+      "from": "FFMPEG-LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "LICENSE",
+      "from": "LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "LICENSE.jpeg-js",
+      "from": "LICENSE.jpeg-js",
+      "mode": "0644"
+    },
+    {
+      "path": "README.md",
+      "from": "README.md",
+      "mode": "0644"
+    }
+  ],
+  "check": [
+    "check.js"
+  ],
+  "deactivate": [
+    "node",
+    "cleanup.js"
+  ],
+  "crashNames": [
+    "tvh-player"
+  ],
+  "units": [
+    {
+      "name": "aref-stremio.socket",
+      "from": "systemd/aref-stremio.socket"
+    },
+    {
+      "name": "aref-stremio.service",
+      "from": "systemd/aref-stremio.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "aref-stremio.socket",
+      "target": "sockets.target"
+    }
+  ],
+  "recmgr": [
+    "aref-stremio"
+  ],
+  "restart": [
+    "aref-stremio.service"
+  ],
+  "versionFiles": [
+    "service.js"
+  ]
+}
