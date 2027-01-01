@@ -298,7 +298,8 @@ function drawBar(m, fonts, st) {
 
 // the backdrop's picture: 420 x 416 on the 525 x 520 box (Dec 16, Aref: the background looked blurry; at 300 x 300
 // the car's 600 px cover was stretched 1.75x), about 700 KB to the cluster a song (the map shares that budget)
-const BW = 416, BH = 416;           // (square: the cover's own shape; Dec 17)
+const BW = 352, BH = 352;           // (Dec 31: 416 till then. A skip sends one of these; the map takes nearly all the cluster's link can carry, so 28 % less comes sooner, and two are ~0.8 MB less of its memory)
+//           // (square: the cover's own shape; Dec 17)
 const FW = 208, FH = 206;           // the blurred fill under it (Music backdrop zoom > Blurred fill): soft, so small
 const FILL_BLUR = 10, FILL_DIM = 0.5;  // its blur (px of its 208) and dimming: soft and a little darker, so the sharp cover reads on it
 const MW = 300, MH = 300;                              // the shape's alpha is worked out at this size, then scaled up
