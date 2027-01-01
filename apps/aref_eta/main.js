@@ -39,7 +39,7 @@ const NOISY = /waypoints|DestinationInfo|travelled/;
 const ROUTE = /^(carplay\.waypoints|cpm\.)/;
 const WATCH = [
     { iface: 'de.bmw.infotainment.navigation.projectedmodeguiding.ProjectedModeGuiding', inst: 'Main_Instance', tag: 'carplay',
-        fields: ['waypoints', 'currentRoad', 'activeRouteChange'] },
+        fields: ['waypoints', 'currentRoad', 'activeRouteChange', 'currentLaneGuiding'] },
     { iface: 'de.bmw.infotainment.navigation.guiding.Guidance', inst: 'Main_Instance', tag: 'bmw',
         fields: ['finalDestinationInfo', 'nextDestinationInfo', 'allDestinationsInfo', 'guidanceState', 'guidingProvider', 'currentRoad', 'travelledDistance', 'travelledTime'] },
     { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', inst: 'CarPlayManagerInst1', tag: 'cpm',
@@ -347,25 +347,25 @@ mgu.run({
             const designTick = guard('design', () => { if (strip.design) strip.design.tick(ctx.settings.get('design') !== false && !strip.foreign()); });
             setInterval(designTick, 4000);
             onRoute = guard('strip', () => { const r = stripRoute();
+                if (strip.navGlass) { strip.navGlass.fresh = true; strip.navGlass.tick(); }      // (the pill first: the strip then knows whose place it is)
                 strip.pendingRoute = !!r;                              // a route: the status is polled even while stepped aside
                 if (!r && strip.idle && strip.idle()) return;          // idle: no route, nothing shown, no preview
                 strip.update(r, r ? R.arrivalText(r, Date.now()) : null, road());
             });
             setInterval(onRoute, 1000);
-            // Apple Maps' next turn and the arrival in one glass bar, the map running on down behind it (navglass.js); the strip stays when any of it is missing
+            // Apple Maps' directions and the arrival in one glass pill under the map (navpill.js); the plain strip stays when any of it is missing
             {
-                const NG = require('./navglass');
-                // (Jan 1, Aref's photo: the map stretched into a bowl to have map behind the bar: it no longer reached the top, BMW's model name showed through, the map
-                // lagged. Off for good in that form, whatever his setting says; its map layout is taken back, so the phone draws the old map at its next connection)
-                const GLASS = false;
-                if (!GLASS) setTimeout(guard('nav glass', () => require('./cluster_map_layouts').clear(NG.ownerId(), (e) => note2('nav glass: off, its map layout ' + (e ? 'not taken back: ' + e.message : 'taken back')))), 20000);
-                const ng = strip.navGlass = new NG.NavGlass({ cr: () => strip.cr, on: () => GLASS && strip.cfg.on && strip.style && strip.style.preset !== 'island',
-                    route: () => { const q = stripRoute(), p = q && strip.routeParts; return p ? { eta: p } : null; },
-                    mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), popup: () => Date.now() < (strip.hideUntil || 0), fonts: () => strip.fonts, owner: NG.ownerId(),
-                    register: (o, l, cb) => require('./cluster_map_layouts').register(o, l, cb), note: note2, covering: () => onRoute() });
-                setInterval(guard('nav glass', () => { ng.tick();
-                    if (!ng.hosting() && strip.mapReal && strip.mapReal !== strip.map.state && Date.now() - ng.at > 2500) strip.map = { state: strip.mapReal, at: Date.now() };      // (gone while it was on the panel: known now)
-                }), 500);
+                const NP_ = require('./navpill');
+                let kept = null, keptAt = 0;
+                const pill = strip.navGlass = new NP_.NavPill({ cr: () => strip.cr, on: () => ctx.settings.get('nav_pill') !== false && !!strip.cfg.on && !!strip.style && strip.style.preset !== 'island' && String(strip.style.every || 'stay') === 'stay',
+                    // (the route's numbers read twice a second at most, at once when the phone sends new ones: pill.fresh)
+                    route: () => { const t = Date.now(); if (pill.fresh || t - keptAt >= 500) { pill.fresh = false; keptAt = t; const q = stripRoute(); kept = q ? { eta: LOOK.parts(q, R.arrivalText(q, t), strip.style) || [] } : null; } return kept; },
+                    mapShown: () => strip.map.state === 'shown', foreign: () => strip.foreign(), popup: () => Date.now() < (strip.hideUntil || 0), fonts: () => strip.fonts, lanes: () => val('carplay.currentLaneGuiding'),
+                    changed: () => onRoute(), note: note2 });
+                setInterval(guard('nav pill', () => pill.tick()), 500);
+                if (typeof ctx.onShutdown === 'function') ctx.onShutdown(() => pill.own(false));
+                // (the stretched map of Jan 1 left its layout with the map tool: taken back once)
+                setTimeout(guard('nav pill', () => require('./cluster_map_layouts').clear(NP_.ownerId(), (e) => { if (e) note2('nav pill: old map layout not taken back: ' + e.message); })), 20000);
             }
             // another app's cluster coming or going: everything of ours follows at once, not on its next tick
             strip.onYield = () => { onRoute(); slotTick(); designTick(); };
@@ -373,7 +373,7 @@ mgu.run({
             const mapHud = new (require('./maphud').MapHud)(ctx, strip.cfg, () => strip.save(), note2);
             // the renderer's whole status every 0.7 s only while it can matter for the HUD map: the map is on the HUD, or the
             // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
-            strip.wantsStatus = () => !!(strip.navGlass && strip.navGlass.hosting()) || !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
+            strip.wantsStatus = () => !!(strip.navGlass && strip.navGlass.covers()) || !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
             let themeLink = null;                                   // Sport Themes' handover (eta/handover.js), made below
             strip.themeLinked = () => !!(themeLink && themeLink.active());
             if ((strip.cfg.themeModes || {}).COMFORT) { delete strip.cfg.themeModes.COMFORT; strip.save(); }       // (learned from Sport Themes' hidden copy, Dec 31: learned again if true)
