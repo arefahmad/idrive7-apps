@@ -44,6 +44,20 @@ const keepA = (a, mark) => { fs.writeFileSync(kept(a, SONG_A), JPG_A); if (mark)
 const carWrites = (a, name, buf) => fs.writeFileSync(a.d.car + name, buf);
 
 (async () => {
+    // 0. quick skips (Jan 1, Aref: the widget's cover 0.6-0.9 s after the title): the car's file is looked for at once, and the cluster gets it before our own decode
+    {
+        let asked = 0; const a = make({ onCarFile: (t) => { a.shown.push(t.title); if (t.title === SONG_B.title && !a.at) a.at = Date.now(); } }); a.request = () => { asked++; return Promise.reject(new Error('offline')); };
+        await drive(a, SONG_A, 60); await drive(a, { title: 'Passed', artist: 'X', album: 'Y' }, 60); carWrites(a, 'cover_1.jpg', JPG_A);      // (the picture of a song already left, just before the skip)
+        await wait(15); a.get(SONG_B); await drive(a, SONG_B, 60);
+        check(a.shown.indexOf(SONG_B.title) < 0, 'quick skip: a picture written just before it is not taken for the new song');
+        const w = Date.now(); carWrites(a, 'cover_2.jpg', JPG_B); await drive(a, SONG_B, 900);
+        check(a.at && a.at - w < 130 && isB(a.cache.get(keyOf(SONG_B))), 'quick skip: the cover is handed over as soon as the car has it', (a.at || 0) - w + ' ms after');
+        check(a.shown.filter((x) => x === SONG_B.title).length === 1, 'quick skip: handed over once');
+        const b = make(); let n = 0; b.request = () => { n++; return Promise.reject(new Error('offline')); }; fs.rmdirSync(b.d.car);
+        for (let i = 0; i < 5; i++) await drive(b, { title: 'S' + i, artist: 'X', album: 'Y' }, 120);
+        check(n <= 1 && asked === 0, 'quick skips: nothing searched on the internet but the first', n + asked); n = 0;
+        await drive(b, { title: 'S4', artist: 'X', album: 'Y' }, 500); check(n > 0, 'a song that stays: searched', n);
+    }
     // 1. A's cover is on disk (not known to be the car's); get() looks in the car's folder; skip to B; the car writes B's file
     {
         const a = make(); keepA(a);

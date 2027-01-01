@@ -354,7 +354,7 @@ class Artwork {
         if (!this.want.k) this.askedAt = now;
         if (this.want.k !== k) {
             // (the song began somewhere between the last time the one before was asked for and now)
-            this.want = { began: Math.max(this.askedAt || 0, now - 10000), k: k, cover: track.cover || null, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
+            this.want = { began: Math.max(this.askedAt || 0, now - 10000), k: k, cover: track.cover || null, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0), at: now };
             this._lateSettle();         // a late car picture waiting for its song to stay: it didn't
             // (Jan 1: our kept cover goes to the shared folder now, not once it is decoded here 0.3 s later: the widget on the cluster shows it from there)
             if (this.opts.trustReady && this.opts.shared) this.fastFile(track, () => {});
@@ -402,12 +402,14 @@ class Artwork {
         }
         if (e && !again && !(e.state === 'error' && now - e.at > RETRY_MS) && !(e.state === 'missing' && now - e.at > MISSING_MS)) return e;
         // one lookup at a time, for the song that has stayed current: fast skips start nothing
-        const settled = now - this.want.since >= SETTLE_MS || !!track.cover || (this.opts.dir && this._file(k) && require('fs').existsSync(this._file(k)));
+        // (Jan 1, Aref: the widget still lagged: at quick skips nothing was looked at for SETTLE_MS, not even the car's own file, and the cover came 0.6-0.9 s
+        // after the title. What waits for a song to stay is the internet only, in _load; the car's folder is looked at from the first moment, and _fromCar
+        // ends by itself once the song is skipped)
         // the song that stays current may start beside one older lookup still on its way (at most two)
         // (till Dec 22 a song whose picture the car hadn't named yet waited here 1.2 s, even with its cover on the disk,
         // decoded: the car's log, "I Was Never There": lyrics after 16 ms, the cover not looked for till 0.9 s. The car's
         // folder is watched in _fromCar anyway, by the name as soon as it comes)
-        if (!this.busy.has(k) && this.busy.size < 2 && settled) {
+        if (!this.busy.has(k) && this.busy.size < 2) {
             this.busy.add(k);
             // (always let go of the lookup: Dec 10, Aref: after a couple of skips ETA Bar showed no covers until the app
             // restarted. A song skipped past while shown natively loads to null; _put(null) threw, the .then that let go
@@ -641,6 +643,12 @@ class Artwork {
                 return v;
             } catch (e) { /* a half-written or unreadable copy: search */ }
         }
+        // (the internet: only for a song that stays; fast skips search nothing)
+        if (!ahead) {
+            const asked = Artwork.key(track);
+            while (this.want.k === asked && Date.now() - this.want.since < SETTLE_MS) await new Promise((ok) => setTimeout(ok, 50));
+            if (this.want.k !== asked) return null;
+        }
         const term = [LyricsLib.baseTitle(track.title), String(track.artist || '').split(/,|&/)[0]].join(' ');
         const q = querystring.stringify({ term: term, media: 'music', entity: 'song', limit: 10 });
         const r = await this.request('GET', 'itunes.apple.com', '/search?' + q, { Accept: 'application/json' });
@@ -721,7 +729,9 @@ class Artwork {
         // written after the song began and is named for no other; and a picture another artist's song shows is never taken)
         const fresh = (t) => t >= Math.min(wanted.since, wanted.began || Infinity) - CAR_SLACK_MS;
         const others = (f) => { const o = this.owner.get(f), al = norm(track.album || ''), ar = norm(String(track.artist || '').split(/,|&/)[0]); return !!(o && o.k !== asked && !(al && al === o.album && ar === o.artist)); };
-        const mine = (x) => !others(x.f) && (this.owner.has(x.f) ? fresh(x.t) : x.t >= Math.min(wanted.since, wanted.began || Infinity) - EARLY_MS);
+        // (in a quick skip's first SETTLE_MS a file the car has not named counts only when it was written after the skip: one from just before is the last song's)
+        const quick = () => wanted.at && wanted.since === wanted.at && Date.now() - wanted.at < SETTLE_MS;
+        const mine = (x) => !others(x.f) && (this.owner.has(x.f) ? fresh(x.t) : x.t >= (quick() ? wanted.at : Math.min(wanted.since, wanted.began || Infinity) - EARLY_MS));
         // checked every CAR_POLL_MS, 50 ms (was 300, then 100 till Dec 21: the cover showed up to that long after the car wrote it), still ~2.4 s in all
         for (let i = 0; i <= lastTry; i++) {
             if (!current()) return gone;
@@ -792,6 +802,14 @@ class Artwork {
                     // one picture 8 times in 4 s: the 'other song's picture' wait above went round its loop and decoded every time)
                     const jk = k0 + '|' + (hash || require('crypto').createHash('md5').update(buf).digest('hex')), J = this._judged || (this._judged = new Map());
                     let v = jk && J.get(jk);
+                    // surely this song's: written after it began (not so late that it may be the next one's), and bytes no other album has shown. The cluster
+                    // gets the file now, before our own decode of it (60-100 ms, more when the unit is busy)
+                    const H = this._hashes || (this._hashes = new Map()), h0 = hash && H.get(hash), whose = albumNow + '|' + artistNow;
+                    let handed = false;
+                    if (!v && hash && !viaShared && this.opts.onCarFile && !provisional && wanted.at && mt >= wanted.at && mt - wanted.at < LATE_MS && (!h0 || h0 === whose)) {
+                        handed = true;
+                        try { this.opts.onCarFile(track, file); } catch (e) { handed = false; }
+                    }
                     if (!v) { v = await this.fromJpegLater(buf); if (jk) { J.set(jk, v); while (J.size > JUDGED_MAX) J.delete(J.keys().next().value); } }
                     if (!current()) return gone;   // (skipped while it was decoded: nothing below is this song's)
                     const other = this._shownBy(v.look, k0, albumNow, artistNow);
@@ -804,6 +822,7 @@ class Artwork {
                     // (more than LATE_MS after it began) may be the next song's, its title not here yet: that waits LATE_WAIT_MS, and
                     // only if this song is still current then; if not, the picture leaves the cache again (_lateSettle)
                     const take = () => {
+                        if (hash) { H.delete(hash); H.set(hash, whose); while (H.size > 200) H.delete(H.keys().next().value); }
                         if (hash) this._carHash = { k: k0, h: hash, album: albumNow, artist: artistNow };
                         if (!viaShared) { this.lastCar = { k: k0, file: file, mtime: mt, album: albumNow, artist: artistNow, at: Date.now() }; if (!provisional) this._shareCopy(track, file); }
                         if (f && !provisional) this._save(f, buf, true);
@@ -817,7 +836,7 @@ class Artwork {
                         this._late = { k: asked, v: v, take: take, timer: setTimeout(() => this._lateSettle(), LATE_WAIT_MS) };
                     } else take();
                     // the app may show it natively (Cluster Render's jpeg op): the file is this song's
-                    if (this.opts.onCarFile) { try { this.opts.onCarFile(track, file); } catch (e) { /* ours below */ } }
+                    if (this.opts.onCarFile && !handed) { try { this.opts.onCarFile(track, file); } catch (e) { /* ours below */ } }
                     v.src = 'car'; v.carPath = track.cover; v.carMtime = st.mtime.getTime(); v.album = albumNow; v.artist = artistNow;
                     this.log.info('artwork: from the car in ' + (Date.now() - t0) + ' ms');
                     return v;
