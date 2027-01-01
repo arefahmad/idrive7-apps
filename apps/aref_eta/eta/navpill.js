@@ -26,7 +26,7 @@ const FS = '#version 100\nprecision highp float;varying vec2 v_uv;uniform sample
     + 'float m=clamp(0.5-d,0.0,1.0),y=clamp((q.y-top)/u_h,0.0,1.0);'
     + 'vec3 g=texture2D(u_map,vec2(clamp(q.x/' + W + '.0,0.0,1.0),0.06+0.88*y)).rgb;float l=dot(g,vec3(0.3333));g=(vec3(l)+(g-l)*1.3)*1.03;'
     + 'g=mix(g,vec3(0.085,0.10,0.135),0.24);g=mix(vec3(0.13,0.155,0.205),g,u_on);'
-    + 'g+=0.06*(1.0-y)*(1.0-y);float e=(d+1.3)/1.15;g+=exp(-e*e)*(0.46*pow(1.0-y,1.6)+0.11+0.20*pow(y,6.0));'
+    + 'g+=0.06*(1.0-y)*(1.0-y);float e=(d+1.3)/1.15;g+=exp(-e*e)*(0.27*pow(1.0-y,2.2)+0.035+0.085*pow(y,8.0));'
     + 'vec4 t=texture2D(u_txt,q/vec2(' + W + '.0,' + HM + '.0));float i=step(0.0,q.x)*step(q.x,' + W + '.0)*step(0.0,q.y)*step(q.y,' + HM + '.0);'
     + 'g=mix(clamp(g,0.0,1.0),t.rgb,t.a*u_t*i);'
     + 'float s=0.34*exp(-max(d,0.0)/5.5)*smoothstep(13.5,7.0,d),a=m+s*(1.0-m);gl_FragColor=vec4(g*(m/max(a,0.004)),a*u_a);}';
