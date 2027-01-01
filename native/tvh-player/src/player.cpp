@@ -1070,7 +1070,7 @@ int main() {
         fmt->max_analyze_duration = 5000000;
         AVDictionary *o = nullptr;
         av_dict_set(&o, "protocol_whitelist", "http,tcp", 0);   /* the service's 127.0.0.1 address, nothing else */
-        av_dict_set(&o, "rw_timeout", "20000000", 0);
+        av_dict_set(&o, "rw_timeout", "100000000", 0);
         rc = avformat_open_input(&fmt, g_url, nullptr, &o);
         av_dict_free(&o);
     } else {

@@ -169,22 +169,29 @@ mgu.run({
             /* ---------- the player over the whole screen (fullview.js) ---------- */
             // the controller there: press plays or pauses, a turn skips 10 s a click (sent once the knob rests),
             // pushed right 30 s on, left back to the page before
-            let turned = 0, turnTimer = null;
+            let turned = 0, turnTimer = null, knobAt = 0;
             const fv = createFullView({ RenderClient, Recorder: record.Recorder, appId: 'aref_stremio', log, W, off: 'MGU_EMU_CLOSED' in process.env,
                 onTouch: onDrag,
                 onCcu: guard('controller', (c) => {
                     S.overlayUntil = Date.now() + 6000;
+                    // a list is open: the knob moves it, a press takes the row under the pointer or closes it
+                    if (S.picker) {
+                        if (c.turn && ui2.scroll(c.turn * 70)) moved = true;
+                        if (c.press) { const t = P.shown && ui2.under(lastTargets, P.x, P.y); if (t) t.run(); else S.picker = null; }
+                        if (c.tilt === 'W') S.picker = null;
+                        return;
+                    }
                     if (c.press) S.pauseResume();
                     if (c.tilt === 'W') S.back();
                     else if (c.tilt === 'E') S.skip(30);
                     if (c.turn) {
                         turned += c.turn;
                         const p = S.pb();
-                        if (p && p.duration) S.seekTo = { pos: Math.max(0, Math.min(p.duration - 5, S.position() + c.turn * 10)), at: Date.now() };
+                        if (p && p.duration) S.seekTo = { pos: Math.max(0, Math.min(p.duration - 5, S.position() + c.turn * 10)), at: Date.now(), hold: true };
                         clearTimeout(turnTimer);
                         turnTimer = setTimeout(guard('turn', () => { turned = 0; if (S.seekTo) S.seek(S.seekTo.pos); }), 700);
                     }
-                }) });
+                }), onKnob: () => { knobAt = Date.now(); } });
             const fvWanted = () => S.page === 'player' && ui.isVisible('MAIN') && !ui.isVisible('SETTINGS') && (!ui.hasFocus || ui.hasFocus('MAIN'));
             // while the full view is up the page's own layer is hidden: mgu-render puts a layer on top when its connection
             // makes it, and the page's reconnects put it back over the picture, black, with the kit's header; hidden, it
@@ -215,13 +222,14 @@ mgu.run({
             (async () => {
                 if (!ctx.signals || !ctx.signals.proxy || !ctx.signals.on) return;
                 let last = null;
+                const from = Date.now();
                 try {
                     const vp = await ctx.signals.proxy('org.genivi.am.commandinterface.CommandControl', '1');
                     await ctx.signals.on(vp, 'volumeChanged', guard('volume', (v) => {
                         const n = Number(v && v.volume);
                         if (!isFinite(n) || (v.sinkID !== undefined && v.sinkID !== 1)) return;
                         // (only a real change: the first value, and the same one sent again at a pause, show nothing)
-                        if (last !== null && n !== last) { const t = Date.now(); S.vol = { n, max: VOL_MAX, at: S.vol && t < S.vol.until ? S.vol.at : t, until: t + VOL_HOLD_MS }; moved = true; }
+                        if (n !== last && (last !== null || Date.now() - from > 4000)) { const t = Date.now(); S.vol = { n, max: VOL_MAX, at: S.vol && t < S.vol.until ? S.vol.at : t, until: t + VOL_HOLD_MS }; moved = true; }
                         last = n;
                     }), log);
                 } catch (e) { log.info('volume: not available (' + (e && e.message || e) + ')'); }
@@ -247,10 +255,22 @@ mgu.run({
             const P = { x: W / 2, y: 300, shown: false, at: 0, down: false }, full = () => S.page === 'player' && fv.shown();
             let lastTargets = [], lastA = null, moved = false;
             const area = () => (full() ? { x0: 6, y0: 6, x1: W - 6, y1: fv.H - 6, k: fv.scale } : lastA ? { x0: lastA.x - 10, y0: lastA.y - 6, x1: lastA.right + 10, y1: lastA.bottom + 6, k: (ctx.display && ctx.display.place && ctx.display.place.scale) || 1.17 } : { x0: 0, y0: 0, x1: W, y1: H, k: 1.17 });
+            // the page and the full view have their own px: the pointer stays where it is on the glass
+            let wasFull = false;
+            function samePlace() {
+                const f = full(), pl = (ctx.display && ctx.display.place) || { x: 0, y: 0, ox: 70, oy: 51, scale: 1.17 };
+                if (f === wasFull) return;
+                wasFull = f;
+                const ox = (pl.x || 0) + (pl.ox || 0), oy = (pl.y || 0) + (pl.oy || 0);
+                if (f) { P.x = (ox + P.x * pl.scale) / fv.scale; P.y = (oy + P.y * pl.scale) / fv.scale; } else { P.x = (P.x * fv.scale - ox) / pl.scale; P.y = (P.y * fv.scale - oy) / pl.scale; }
+                const a = area(); P.x = Math.max(a.x0, Math.min(a.x1, P.x)); P.y = Math.max(a.y0, Math.min(a.y1, P.y));
+            }
+            { const g = ctx.display && ctx.display.gpu; if (g && typeof g.on === 'function') { let k0 = null; g.on('ccu', guard('knob', (c) => { const k = Number(c.frontRotaryEncoderOperation), pb = Number(c.frontRotaryEncoderPushButton); if ((k0 !== null && k !== k0) || pb === 1 || pb === 2) knobAt = Date.now(); k0 = k; })); } }
             const wake = () => { P.at = Date.now(); P.shown = true; moved = true; if (S.page === 'player' && Date.now() > S.overlayUntil - 2500) S.overlayUntil = Date.now() + 5000; };
             const pad = createPad({
                 move: guard('pad', (dx, dy) => { const a = area(); if (!P.shown && Date.now() - P.at > 60000) { P.x = (a.x0 + a.x1) / 2; P.y = (a.y0 + a.y1) / 2; } P.x = Math.max(a.x0, Math.min(a.x1, P.x + dx / a.k)); P.y = Math.max(a.y0, Math.min(a.y1, P.y + dy / a.k)); wake(); }),
                 tap: guard('pad', () => {
+                    if (Date.now() - knobAt < 450) return;          // (the finger that presses or turns the knob touches its top too)
                     if (!P.shown) { wake(); return; }               // (the first tap shows where it is)
                     wake(); P.down = true; setTimeout(() => { P.down = false; moved = true; }, 120);
                     const t = ui2.under(lastTargets, P.x, P.y), sb = ui2.scrub;
@@ -286,7 +306,7 @@ mgu.run({
                 const cv = ctx.canvas(W, H), A = FS.area(cv), fullH = H + (cv.extra || 0);
                 if (cv.chrome) G.frame(cv, ctx.theme(), ['Stremio'], 0, []);
                 lastA = A;
-                syncFull();
+                syncFull(); samePlace();
                 // under the full view the page draws nothing: its layer stays clear, so the full view shows whichever of
                 // the two the renderer puts in front
                 if (S.page === 'player' && fv.shown()) {

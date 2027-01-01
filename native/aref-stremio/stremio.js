@@ -405,15 +405,16 @@ function createStremio(o) {
     /** one play's book-keeper: at(pos, duration) (s) now and then, done(pos, duration) at its end; writes go one after another, a failed one is only logged */
     function progress(key) {
         const k = parse(key), ep = k.k === 'e';
-        let x = null, chain = Promise.resolve(), last = null, seen = false;
+        let x = null, readAt = 0, chain = Promise.resolve(), last = null, lastAt = 0, seen = false;
         const write = (pos, dur, over) => {
             chain = chain.then(async () => {
                 if (!acc || !(dur > 60) || !(pos >= 0)) return;
-                if (!x) x = await entry(key);
-                const s = x.state, vid = ep ? k.x : k.id, ms = Math.round(pos * 1000), step = last === null ? 0 : Math.max(0, Math.min(120000, ms - last));
+                // (read anew when it is a few minutes old: what the phone changed meanwhile stays)
+                if (!x || now() - readAt > 150000) { x = await entry(key); readAt = now(); }
+                const s = x.state, vid = ep ? k.x : k.id, ms = Math.round(pos * 1000), step = last === null ? 0 : Math.max(0, Math.min(ms - last, now() - lastAt + 1500));       // (a skip is no time watched)
                 if (s.video_id !== vid) { s.video_id = vid; s.overallTimeWatched = (num(s.overallTimeWatched) || 0) + (num(s.timeWatched) || 0); s.timeWatched = 0; s.flaggedWatched = 0; }
                 else s.timeWatched = (num(s.timeWatched) || 0) + step;
-                last = ms;
+                last = ms; lastAt = now();
                 s.duration = Math.round(dur * 1000); s.timeOffset = ms; s.lastWatched = iso();
                 if (!seen && s.timeWatched > s.duration * WATCHED) { seen = true; if (!s.flaggedWatched) { s.flaggedWatched = 1; s.timesWatched = (num(s.timesWatched) || 0) + 1; if (ep) await mark(x, k, true); } }
                 if (x.temp && !s.timesWatched) x.removed = true;

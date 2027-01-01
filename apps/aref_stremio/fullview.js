@@ -36,9 +36,10 @@ function createFullView(o) {
     if (o.off) return { H, scale, touch() {}, update() {}, shown: () => false, video() {}, draw: () => [] };
     const gpu = new o.RenderClient(o.appId, log, { native: true });
     const rec = new o.Recorder(o.W, H, { textScale: scale });
-    let ready = false, want = false, shown = false, targets = [], lastFrame = 0, down = null, lastCcu = null;
+    let ready = false, want = false, shown = false, targets = [], lastFrame = 0, lastWords = null, down = null, lastCcu = null;
 
     gpu.on('ready', () => {
+        lastWords = null;
         ready = !!(gpu.native && gpu.info && gpu.info.video);
         if (!ready) { log.warn('fullview: the renderer does not show video here'); return; }
         gpu.place({ x: 0, y: 0, w: SCREEN_W, h: SCREEN_H, scale, ox: 0, oy: 0 });
@@ -72,6 +73,7 @@ function createFullView(o) {
         const down = (x) => x === 1 || x === 2;
         const press = down(pb) && !down(L.pb);
         const tilt = TILT[df] && TILT[L.df] !== TILT[df] ? TILT[df] : null;
+        if (o.onKnob && (d || down(pb) || tilt)) o.onKnob();
         if (d || press || tilt) o.onCcu({ turn: d, press, tilt });
     });
     gpu.connect();
@@ -81,6 +83,7 @@ function createFullView(o) {
         shown = on;
         log.info('fullview: ' + (on ? 'shown' : 'hidden'));
         if (!ready) return;
+        lastWords = null;
         if (on) { gpu.claim([{ x: 0, y: 0, w: o.W, h: H }]); gpu.show(true); gpu.grab(true); lastCcu = null; }
         else { gpu.grab(false); gpu.claim([]); gpu.show(false); down = null; }
     }
@@ -101,6 +104,10 @@ function createFullView(o) {
             rec.fv = [];
             fn(rec, H);
             targets = rec.fv;
+            // the same picture as the last is not sent again (only now and then, so the renderer keeps the layer)
+            const w = rec.words();
+            if (lastWords && now - lastFrame < KEEPALIVE_MS && w.length === lastWords.length && w.every((x, i) => x === lastWords[i])) return targets;
+            lastWords = w.slice();
             gpu.frame(rec);
             lastFrame = now;
             return targets;

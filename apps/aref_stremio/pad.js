@@ -68,7 +68,7 @@ function createMode(signals, log) {
     }
     return {
         want(v) { v = !!v; if (v === on) return ready; on = v; if (!v) asked = 0; else if (++asked > 6) return ready; return ready.then(() => (on === v ? write(v) : undefined)); },
-        lost() { if (on && asked < 6 && Date.now() - at > 1500) { asked++; write(true); } },
+        lost() { if (on && Date.now() - at > 30000) asked = 0; if (on && asked < 6 && Date.now() - at > 1500) { asked++; write(true); } },
         on: () => on,
     };
 }

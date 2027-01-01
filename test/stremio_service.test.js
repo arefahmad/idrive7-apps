@@ -80,6 +80,7 @@ const S = require(path.join(N, 'stremio.js'));
     await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
 
     const { createService } = require(path.join(N, 'service.js')), bin = path.join(N, 'tvh-player'), stub = path.join(N, '..', 'tvh-player', 'build', 'stub');
+    if (!fs.existsSync(stub)) { console.log('(the player\'s stand-in libraries are not built here, native/tvh-player/build.sh: the rest is skipped)'); process.exit(bad ? 1 : 0); }
     const real = console.log; let printed = ''; console.log = (s) => { printed += s + '\n'; };
     const mkSvc = () => createService({ stateDir: path.join(D, 'state'), uid: null, leasePath: path.join(D, 'lease.json'), exit: false, pauseMs: 2500, videoPath: path.join(D, 'frames'),
         childEnv: { STR_SYSTEM_DNS: '1', STR_API: 'http://127.0.0.1:' + port + '/api/', STR_LINK: 'http://127.0.0.1:' + port + '/link/' },

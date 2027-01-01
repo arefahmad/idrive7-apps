@@ -23,7 +23,7 @@ const { createRelay } = require('./relay');
 const { cover } = require('./art');
 
 const send = (m) => { try { if (process.connected) process.send(m); } catch (e) { /* the parent is gone */ } };
-const log = (line) => send({ ev: 'log', line: String(line).replace(/https?:\/\/\S+/g, '(address)') });       // (an add-on's address can hold a key)
+const log = (line) => send({ ev: 'log', line: String(line).replace(/https?:\/\/\S+/g, '(address)').replace(/(no address for|altname[^.]*?) \S+/gi, '$1 (server)') });       // (an add-on's address can hold a key)
 
 const nx = createNet({ leasePath: process.env.STR_LEASE || undefined, systemDns: process.env.STR_SYSTEM_DNS === '1' });
 const sm = createStremio({ nx, log, api: process.env.STR_API || undefined, link: process.env.STR_LINK || undefined });
@@ -34,9 +34,9 @@ const sink = {
     stop(id) { send({ ev: 'player-stop', id }); },
 };
 // what the connection gave lately (kbit/s): kept by the parent, for the next film's choice of stream
-let speed = 0;
+let speed = 0, speedAt = Date.now() - 90000, speedTold = 0;
 const ps = createSession({ sm, relay, log, sink, speed: () => speed });
-setInterval(() => { const r = relay.state(), k = r && r.kbps; if (k > 0 && Math.abs(k - speed) > speed * 0.15) { speed = k; send({ ev: 'speed', kbps: k }); } }, 5000);
+setInterval(() => { const r = relay.state(), k = r && r.kbps; if (k > 0) { const told = speed; speed = k; if (Date.now() - speedAt > 120000 && Math.abs(k - (speedTold || told)) > k * 0.15) { speedAt = Date.now(); speedTold = k; send({ ev: 'speed', kbps: k }); } } }, 5000);
 const offline = (e) => (e && (e.code === 'EOFFLINE' || e.code === 'ENODNS') ? 'No internet: connect the head unit (MGU Store, Settings) and try again' : String(e && e.message || e));
 
 /* ---------- the account ---------- */

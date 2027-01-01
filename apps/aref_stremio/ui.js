@@ -263,7 +263,7 @@ function createUi(o) {
                 cv.text(fit(cv, it.title, 16, sz[0], B), x, y + sz[1] + 22, 16, C.text, B);
                 cv.text(it.year ? String(it.year) : '', x, y + sz[1] + 41, 14, C.grey, M);
                 // (only what is whole on screen takes a tap: a row cut by the bar above would reach over it)
-                if (y >= gy - 40 && y + sz[1] <= A.bottom + 60) btn(cv, 'li_' + it.key, x, Math.max(y, gy), sz[0], Math.min(sz[1] + 44, A.bottom - Math.max(y, gy)), () => S.open(it), 10);
+                if (y >= gy - 40 && y + sz[1] <= A.bottom + 60) btn(cv, 'li_' + it.key, x, Math.max(y, gy), sz[0], Math.min(y + sz[1] + 44, A.bottom) - Math.max(y, gy), () => S.open(it), 10);
             }
         }
         cv.noclip();
@@ -297,6 +297,7 @@ function createUi(o) {
             if (eps.loading) spinner(cv, lx + lw / 2, ly + 120); else message(cv, lx, ly + 140, lw, 'The episodes did not load', eps.error || '');
             return;
         }
+        if (!eps.items.length) return message(cv, lx, ly + 140, lw, 'No episodes here yet', '');
         scrollMax = Math.max(0, eps.items.length * rowH - gh); scrollOf = sh;
         sh.scroll = Math.max(0, Math.min(scrollMax, sh.scroll));
         if (scrollMax > 0) cv.scroll = true;
@@ -315,7 +316,7 @@ function createUi(o) {
             } else if (e.viewCount > 0) {
                 cv.line(lx + lw - 44, y + 31, lx + lw - 38, y + 38, 3, C.green); cv.line(lx + lw - 38, y + 38, lx + lw - 26, y + 23, 3, C.green);
             }
-            if (y >= ly - 20 && y + rowH - 8 <= A.bottom + 20) btn(cv, 'ep_' + e.key, lx, Math.max(y, ly), lw, rowH - 8, () => S.open(e), 14);
+            if (y >= ly - 20 && y + rowH - 8 <= A.bottom + 20) btn(cv, 'ep_' + e.key, lx, Math.max(y, ly), lw, Math.min(y + rowH - 8, A.bottom) - Math.max(y, ly), () => S.open(e), 14);
         });
         cv.noclip();
     }
@@ -326,8 +327,8 @@ function createUi(o) {
         if (!d) return;
         if (d.item && d.item.art) {
             // its picture behind the page, on the right, fading into the page
-            const id = S.art(d.item.art, [800, 450]), bw = Math.round(w * 0.72), bh = Math.round(bw * 9 / 16), bx = A.right + 40 - bw;
-            if (id != null) { cv.clip(bx, 0, bw, W); cv.image(id, bx, 0, bw, bh); cv.noclip(); cv.fillRect(bx, 0, bw, bh, A_(C.bg, 0.55)); cv.gradientRect(bx, bh * 0.35, bw, bh * 0.65 + 1, [[0, A_(C.bg, 0)], [1, C.bg]]); if (typeof cv.hgradientRect === 'function') cv.hgradientRect(bx - 1, 0, bw * 0.5, bh, [[0, C.bg], [1, A_(C.bg, 0)]]); else for (let i = 0; i < 24; i++) cv.fillRect(bx - 1 + i * bw * 0.02, 0, bw * 0.02 + 1, bh, A_(C.bg, 1 - i / 24)); }
+            const id = S.backdrop(d.item.art, 800, 450), bw = Math.round(w * 0.72), bh = Math.round(bw * 9 / 16), bx = A.right + 40 - bw;
+            if (id != null) { cv.clip(bx, 0, bw, W); cv.image(id, bx, 0, bw, bh); cv.noclip(); cv.fillRect(bx, 0, bw, bh, A_(C.bg, 0.55)); cv.gradientRect(bx, bh * 0.35, bw, bh * 0.65 + 1, [[0, A_(C.bg, 0)], [1, C.bg]]); for (let i = 0; i < 48; i++) { const a = Math.round(bx + i * bw * 0.0104), b = Math.round(bx + (i + 1) * bw * 0.0104), f = i / 48; cv.fillRect(i ? a : a - 2, 0, b - a + (i ? 0 : 2), Math.ceil(bh), A_(C.bg, 1 - f * f * (3 - 2 * f))); } }
         }
         back(cv, x0, A.y + 2);
         if (!d.item) {
@@ -443,7 +444,7 @@ function createUi(o) {
             cv.text(fit(cv, it.title, 21, lw - 40, B), lx + 20, y + 26, 21, C.text, B);
             const sub = it.type === 'episode' ? clean(it.grandparentTitle || '') + '   ' + epTag(it) : (it.type === 'show' ? 'Show' : 'Film') + (it.year ? '   ' + it.year : '');
             cv.text(fit(cv, sub, 15, lw - 40, M), lx + 20, y + 46, 15, C.grey, M);
-            if (y >= ly - 20 && y + rowH - 8 <= A.bottom + 20) btn(cv, 'sr_' + it.key, lx, Math.max(y, ly), lw, rowH - 8, () => S.open(it), 14);
+            if (y >= ly - 20 && y + rowH - 8 <= A.bottom + 20) btn(cv, 'sr_' + it.key, lx, Math.max(y, ly), lw, Math.min(y + rowH - 8, A.bottom) - Math.max(y, ly), () => S.open(it), 14);
         });
         cv.noclip();
         return null;
@@ -681,6 +682,8 @@ function createUi(o) {
         if (flash && t - flash.at < 700) { const fx = flash.side === 'l' ? W * 0.16 : W * 0.84; cv.circle(fx, mid, 54, A_(C.black, 0.5)); cv.text(flash.side === 'l' ? '-10 s' : '+10 s', fx, mid + 9, 25, C.text, center(B)); }
         if (!show) { sub_(); if (!it) back(cv, A.x, A.y); toggle(); return; }
 
+        // (the second tap of a double one comes as the controls appear under the finger: it is still the picture's)
+        if (taps && !taps.shown && now() - taps.at < 380) toggle();
         // the top: back, what plays, how
         cv.gradientRect(0, 0, W, 150, [[0, A_(C.black, 0.72)], [1, A_(C.black, 0)]]);
         back(cv, A.x, A.y);

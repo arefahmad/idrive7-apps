@@ -27,7 +27,8 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) StremioCar/1';
 function createRelay(o) {
     const nx = o.nx, log = o.log || (() => {}), giveUp = o.giveUpMs || GIVE_UP_MS, silent = o.silentMs || SILENT_MS, PZ = o.piece || PIECE, lanesMax = o.lanes || LANES, ahead = o.ahead || AHEAD;
     let server = null, port = 0, cur = null;
-    const safe = (e) => String((e && e.message) || 'the connection broke').replace(/https?:\/\/\S+/g, '(address)');
+    // (no address and no server's name: it can be the owner's own)
+    const safe = (e) => String((e && e.message) || 'the connection broke').replace(/https?:\/\/\S+/g, '(address)').replace(/\b(?:[a-z0-9_-]+\.)+[a-z]{2,}\b/gi, '(server)');
 
     /** the real server's answer from byte `from` (to `to`), its redirects followed; the address they end at is kept for the next pieces */
     async function upstream(f, from, to) {
@@ -47,7 +48,7 @@ function createRelay(o) {
     /* ---------- the pieces ---------- */
     const lastOf = (f) => Math.floor((f.size - 1) / PZ);
     const end = (f, i) => Math.min(f.size, (i + 1) * PZ) - 1;
-    const wanted = (f, i) => i === 0 || i === lastOf(f) || (f.at !== null && i >= f.at - 1 && i <= f.at + ahead);
+    const wanted = (f, i) => i === 0 || i === lastOf(f) || i === f.extra || (f.at !== null && i >= f.at - 1 && i <= f.at + ahead);
     function forget(f) {
         Object.keys(f.pieces).forEach((k) => { const i = Number(k); if (!wanted(f, i)) { const p = f.pieces[k]; delete f.pieces[k]; p.gone = true; if (p.r) { p.r.abort(); } } });
     }
@@ -55,6 +56,7 @@ function createRelay(o) {
     /** the speed while something is on its way: bytes over the seconds at least one lane was busy (the last ~20 s of them) */
     function count(f, n) {
         const t = Date.now(), m = f.meter;
+        if (f.busy < 2) return;
         if (m.at) { const dt = Math.min(2000, t - m.at); m.ms += dt; }
         m.at = t; m.bytes += n;
         if (m.ms > 20000) { m.ms /= 2; m.bytes /= 2; }
@@ -64,13 +66,17 @@ function createRelay(o) {
         if (f !== cur || f.dead || f.size === null) return;
         let busy = 0;
         Object.keys(f.pieces).forEach((k) => { if (f.pieces[k].busy) busy++; });
-        if (f.at === null) return;
-        for (let i = f.at; i <= Math.min(lastOf(f), f.at + ahead) && busy < f.lanes; i++) {
+        if (!busy && !Object.keys(f.pieces).some((k) => !f.pieces[k].done && f.pieces[k].tries > 0)) f.moved = Date.now();       // (nothing was on its way, a full memory or a pause: that was no silence)
+        const list = f.extra !== null ? [f.extra] : [];
+        if (f.at !== null) for (let i = f.at; i <= Math.min(lastOf(f), f.at + ahead); i++) list.push(i);
+        for (let n = 0; n < list.length && busy < f.lanes; n++) {
+            const i = list[n];
             let p = f.pieces[i];
             if (!p) p = f.pieces[i] = { i, parts: [], got: 0, done: false, busy: false, r: null, tries: 0, gone: false };
             if (!p.done && !p.busy) { busy++; fetch(f, p); }
         }
-        if (!busy) f.meter.at = 0;          // (nothing asked for: the clock of the speed stands)
+        f.busy = busy;
+        if (busy < 2) f.meter.at = 0;       // (the speed is what several lanes give together: with one, or none, its clock stands)
     }
     function fetch(f, p) {
         p.busy = true;
@@ -132,12 +138,15 @@ function createRelay(o) {
             const to = Math.min(f.size - 1, to0 === null ? f.size - 1 : to0);
             res.writeHead(206, { 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes', Connection: 'close', 'Content-Length': to - from + 1, 'Content-Range': 'bytes ' + from + '-' + to + '/' + f.size });
             let at = from;
-            const mine = f.reader = {};         // (the newest request is where the player reads)
+            // the newest request is where the player reads; one that begins at the file's very end only looks up its index: what was fetched for the film stays
+            const i0 = Math.floor(from / PZ), index = i0 > 1 && i0 >= lastOf(f) - 1, mine = {};
+            if (index) f.extra = i0; else { f.reader = mine; f.extra = null; }
             const go = () => {
                 while (!gone) {
                     if (f !== cur || f.dead) { res.destroy(); return; }
                     if (at > to) { res.end(); return; }
                     if (f.reader === mine) { const i = Math.floor(at / PZ); if (i !== f.at) { f.at = i; forget(f); } run(f); }
+                    else if (index && Math.floor(at / PZ) >= i0) { f.extra = Math.floor(at / PZ); run(f); }
                     else if (!f.pieces[Math.floor(at / PZ)]) { res.destroy(); return; }          // (an older request whose piece went)
                     let d = take(f, at);
                     if (!d) { f.waiters.push(go); return; }
@@ -197,7 +206,7 @@ function createRelay(o) {
             if (cur && cur.url === f.url && !cur.dead && !cur.whole) { cur.token = crypto.randomBytes(16).toString('hex'); cur.error = null; cur.moved = Date.now(); }
             else {
                 const old = cur;
-                cur = { url: f.url, headers: f.headers || null, token: crypto.randomBytes(16).toString('hex'), final: null, size: null, whole: null, used: false, head: null, pieces: {}, at: null, reader: null, waiters: [], lanes: lanesMax, bytes: 0, waiting: false, error: null, dead: false,
+                cur = { url: f.url, headers: f.headers || null, token: crypto.randomBytes(16).toString('hex'), final: null, size: null, whole: null, used: false, head: null, pieces: {}, at: null, extra: null, busy: 0, reader: null, waiters: [], lanes: lanesMax, bytes: 0, waiting: false, error: null, dead: false,
                     moved: Date.now(), meter: { at: 0, ms: 0, bytes: 0 }, kbps: old ? old.kbps : 0 };
                 put(old);
             }

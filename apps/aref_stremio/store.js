@@ -74,7 +74,7 @@ function createStore(o) {
             if (connected() && !was) loadHome(true);
             if (p && p.cues) syncCues(p);
             if (p && p.note && p.note.at > S.noteAt) { S.noteAt = p.note.at; say(p.note.text, 5000); }
-            if (S.seekTo !== null && p && (p.state === 'playing' || p.state === 'error' || p.state === 'idle') && Math.abs(p.pos - S.seekTo.pos) < 30) S.seekTo = null;
+            if (S.seekTo !== null && !S.seekTo.hold && p && (p.state === 'playing' || p.state === 'error' || p.state === 'idle') && Math.abs(p.pos - S.seekTo.pos) < 30) S.seekTo = null;
             if (S.seekTo !== null && now() - S.seekTo.at > 20000) S.seekTo = null;
             // the film ended: the next episode by itself after a count, when there is one and the owner wants it
             if (p && p.state === 'ended' && wasState && wasState !== 'ended') {
@@ -376,6 +376,20 @@ function createStore(o) {
         pumpArt();
         return null;
     }
+    /** a title's wide picture behind its page: one place for it, whichever title is open (each is 1.4 MB; the renderer's room for pictures is small) */
+    const BACK_ID = SLOT_ID0 - 1, back_ = { path: null, have: null };
+    function backdrop(path, w, h) {
+        if (!path) return null;
+        if (back_.path !== path) {
+            back_.path = path; back_.have = null;
+            ask({ cmd: 'art', path, w, h }, 40000).then((r) => {
+                if (back_.path !== path || !r || !r.img) return;
+                const rgba = Buffer.from(r.img, 'base64');
+                if (r.w === w && r.h === h && rgba.length === w * h * 4) { setImage(BACK_ID, w, h, rgba); back_.have = path; }
+            }).then(() => {}, () => { if (back_.path === path) back_.path = null; });
+        }
+        return back_.have === path ? BACK_ID : null;
+    }
     function pumpArt() {
         while (artBusy < 2 && artQueue.length) {
             const q = artQueue.pop();           // the newest first: what is on screen now
@@ -393,7 +407,7 @@ function createStore(o) {
                 slotUse[slot] = q.k;
                 setImage(SLOT_ID0 + slot, r.w, r.h, rgba);
                 arts[q.k] = { id: SLOT_ID0 + slot, at: now() };
-            }, () => { arts[q.k] = { none: true, until: now() + 30000 }; }).then(() => { artBusy--; pumpArt(); });
+            }).then(() => {}, () => { arts[q.k] = { none: true, until: now() + 30000 }; }).then(() => { artBusy--; pumpArt(); });
         }
         // what scrolled away before its turn is not worth making
         if (artQueue.length > 40) artQueue.splice(0, artQueue.length - 40).forEach((q) => { delete arts[q.k]; });
@@ -423,7 +437,7 @@ function createStore(o) {
         go, top, back, loadHome, openLibrary, libMore, reloadLibrary, setSort, toggleUnwatched, openShow, selectSeason, loadDetail, loadStreams, chooseStream, open, cueAt, keepIn, forgetPlace, subtitleLook, view, nextView, away,
         markWatched, chooseAudio, chooseSubtitles,
         play, pauseResume, position, seek, skip, stop, playNext, cancelNext,
-        runSearch, key, art, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
+        runSearch, key, art, backdrop, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
     });
 }
 
