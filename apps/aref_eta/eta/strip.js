@@ -156,6 +156,7 @@ class Strip {
             cr.on('target', (name, state, holder, reason) => {
                 if (name === 'map') {        // Waze on cluster's map (CarPlay's map on the cluster): the ETA comes and goes with it
                     this.mapReal = state;
+                    if (state !== 'shown' && this.navGlass && this.navGlass.hosting()) return;     // (on the panel, navglass.js: its own slot let go is no map gone)
                     if (state !== this.map.state) this.note('cluster: map ' + state + (holder ? ' by ' + holder : ''));
                     this.map = { state: state, at: Date.now() };
                     if (state === 'shown' && this.pending) this.update(this.pending.route, this.pending.arrival);
@@ -297,6 +298,7 @@ class Strip {
         text.split('\n').forEach((line) => {
             const m = /^layer \d+ \w+ of (\S+) on (\w+), \w+ z -?\d+: (\w+)/.exec(line);
             if (m && m[2] === 'panel' && m[1] === 'aref_eta') return;
+            if (m && /^waze-on-cluster/.test(m[1]) && this.navGlass && (this.navGlass.hosting() || Date.now() - this.navGlass.at < 4000)) return;      // (the map we host here, and its glass)
             if (m && m[2] === 'panel' && m[3] === 'shown') drawn = true;
             if (m && m[2] === 'panel' && m[3] !== 'hidden') apps[m[1].replace(/_\d+$/, '')] = true;
         });
@@ -321,6 +323,7 @@ class Strip {
 
     _onStatus(text) {
         this._foreignFrom(text);
+        if (this.navGlass) this.navGlass.status(text);
         // how many writes of each of our panel image layers have landed (by z: the music backdrop is z 21), so a new
         // picture shows only once it's on the cluster (Slot: no last song's backdrop for half a second)
         const lw = {}, lines = text.split('\n'), nth = {};
@@ -509,7 +512,8 @@ class Strip {
         // not over BMW's own strip: while the cluster map is off (BMW shows the odometer there at start) and for a few
         // seconds after a BMW Check Control message (hideFor)
         const mapOff = !preview && this.map.state && this.map.state !== 'shown';
-        const want = !!(this.cfg.on && p && (route || preview)) && !mapOff && Date.now() >= (this.hideUntil || 0) && !this.foreign() &&
+        this.routeParts = route ? p : null;
+        const want = !!(this.cfg.on && p && (route || preview)) && !mapOff && !(this.navGlass && this.navGlass.covers()) && Date.now() >= (this.hideUntil || 0) && !this.foreign() &&
             this.onSchedule(!!(route || preview), arrival);
         const key = p ? JSON.stringify(p) + this.styleKey : null;
         try {
