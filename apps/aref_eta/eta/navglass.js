@@ -18,8 +18,8 @@ const HOST = { x: 526, y: 136, w: 864, h: 584 };       // (no wider than what sh
 // the phone keeps the car's arrow where the normal map has it: the slot 1088 x 480 at 416,120, its safe area 8 x 368 at 534,72 there
 const LAYOUT = { name: 'glass', w: HOST.w, h: HOST.h, safe: { w: 8, h: 368, x: 416 + 534 - HOST.x, y: 120 + 72 - HOST.y } };
 const BAR = { x: 704, y: 630, w: 506, h: 72 }, SMALL_W = 300;
-const SOFT = 24, OPEN_MS = 420, ASIDE_MS = 220, PLACE_MS = 7000, GONE_MS = 1500, POLL_MS = 120, REST_MS = 600000, BACK_MS = 700;
-const TURN = '/dev/shm/waze-on-cluster/next_turn.json';
+const SOFT = 24, OPEN_MS = 420, ASIDE_MS = 220, PLACE_MS = 7000, GONE_MS = 1500, POLL_MS = 120, REST_MS = 120000, BACK_MS = 700;
+const TURN = '/dev/shm/waze-next-turn.json';
 
 /** The map's outline, 32 points: the sides run down into the bar in one curve, clear of BMW's speed limit sign and COMFORT. open 0: it ends above the bar. */
 function outline(open) {
@@ -141,6 +141,8 @@ class NavGlass {
             if (this.o.foreign()) { this.drop('another app\'s cluster'); return; }
         }
         const pop = !!this.o.popup();
+        // (the phone learns the map's layout only as it connects: registered as soon as the tool is there, route or not)
+        if (this.reg === 'none' && this.o.on() && (this.o.hasTool ? this.o.hasTool() : fs.existsSync(TURN))) this._register();
         if (this.phase === 'off') {
             if (!want || pop || this.o.foreign() || !this.o.mapShown() || now < this.restUntil || now - this.at < BACK_MS) return;
             if (lacks) { if (lacks !== this.told) { this.told = lacks; this.o.note('nav glass: not yet, missing ' + lacks); } return; }

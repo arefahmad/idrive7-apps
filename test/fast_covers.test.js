@@ -75,6 +75,23 @@ const logger = () => { const L = { lines: [], info(x) { L.lines.push(x); }, warn
         const f = fast.tick(SONG_A);
         check(slot.calls.length === 0 && !f.defer, 'older tool: no file handed over, no wait');
     }
+    // A. nothing known at the change; Car Lyrics shares its kept copy a moment later: handed over then, without waiting for the app's next tick
+    {
+        const a = make(), slot = fakeSlot(true), fast = new ART.FastStart(a, () => slot, logger());
+        fast.tick(SONG_A);
+        check(slot.calls.length === 0, 'late share: nothing at the change');
+        await wait(200); share(a, SONG_A, JPG_A); await wait(90);
+        check(slot.calls.length === 1 && fast.song.native, 'late share: handed over within 90 ms of the other app sharing it', slot.calls.join());
+        fast.tick(SONG_B); fast.tick({ title: 'Third', artist: 'X', album: 'Y' }); share(a, SONG_B, JPG_B); await wait(90);
+        check(slot.calls.length === 1, 'late share: a song skipped past is not handed over');
+    }
+    // Car Lyrics: the kept cover is shared as the song changes, before it is decoded
+    {
+        const a = make({ trustReady: true }); keep(a, SONG_A, JPG_A, '.car'); keep(a, SONG_B, JPG_B);
+        a.get(SONG_A); await wait(25);
+        check(exists(a._sharedFile(SONG_A, true)), 'kept cover shared within 25 ms of the change');
+        a.get(SONG_B); await wait(40); check(!exists(a._sharedFile(SONG_B, true)), 'an unmarked one is not');
+    }
     // A. a shared file of another song is not this song's
     {
         const a = make(), slot = fakeSlot(true), fast = new ART.FastStart(a, () => slot, logger());
