@@ -70,7 +70,9 @@ async function connect() {
         backoff = Math.min(60000, backoff * 2);
     }
 }
-function run(a) { account = { key: String(a.key), master: String(a.master || a.key) }; sm.use(account); st.state = 'connecting'; connect(); }
+function run(a) { account = { key: String(a.key), master: String(a.master || a.key) }; sm.use(account); st.state = 'connecting'; connect(); faces(account); }
+/** the profiles again (a name or a picture changed on the phone, or a sign-in from before the pictures were kept) */
+function faces(a) { sm.user(a.master).then((u) => { if (account === a) send({ ev: 'faces', face: u.face, profiles: u.profiles }); }, () => { /* as they were */ }); }
 
 /* ---------- signing in: a link and its code ---------- */
 let link = null;
@@ -96,7 +98,7 @@ async function linkStart() {
                 if (link !== mine) return;
                 link = null;
                 log('sign-in: done, profiles ' + u.profiles.length);
-                send({ ev: 'linked', key, user: u.name, profiles: u.profiles });
+                send({ ev: 'linked', key, user: u.name, face: u.face, profiles: u.profiles });
                 linkStatus(null);
             } catch (e) { if (link === mine) { link = null; linkStatus({ error: offline(e) }); } }
         };
@@ -110,7 +112,8 @@ function profile(m) {
 
 /* ---------- what the app asks ---------- */
 async function answer(m) {
-    if (!account || st.state !== 'connected') throw new Error(st.state === 'refused' ? 'sign in again' : st.error || 'not connected to Stremio yet');
+    // (a picture needs no account: the profiles' own show before one is opened)
+    if (m.what !== 'art' && (!account || st.state !== 'connected')) throw new Error(st.state === 'refused' ? 'sign in again' : st.error || 'not connected to Stremio yet');
     switch (m.what) {
     case 'home': return sm.home();
     case 'section': return sm.section(String(m.key), { sort: m.sort, unwatched: !!m.unwatched, start: m.start, size: m.size });

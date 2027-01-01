@@ -48,7 +48,7 @@ const S = require(path.join(N, 'stremio.js'));
         if (/^\/api\//.test(u.pathname)) {
             let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => {
                 b = JSON.parse(b); const m = u.pathname.slice(5);
-                if (m === 'getUser') return j({ result: { email: 'a@b.c', premiumPrefs: { userProfiles: { p1: { name: 'Aref' }, p2: { name: 'Laila' } } } } });
+                if (m === 'getUser') return j({ result: { email: 'a@b.c', premiumPrefs: { userProfiles: { p1: { name: 'Aref', avatar: 3 }, p2: { name: 'Laila', avatar: null, gravatar: 'https://gravatar.com/avatar/' + 'a1'.repeat(32) + '?s=80' } } } } });
                 if (m === 'premiumPrefs/authenticateProfile') return j({ result: { authKey: 'PROFILE-' + b.profileId } });
                 if (b.authKey !== 'PROFILE-p1' && b.authKey !== 'MASTER') return j({ error: { message: 'Session does not exist' } });
                 if (m === 'addonCollectionGet') return j({ result: { addons: [{ transportUrl: me + '/' + SECRET + '/manifest.json', manifest: { id: 'x.y', name: 'Test add-on', types: ['movie', 'series'], idPrefixes: ['tt'], resources: ['catalog', 'meta', 'stream', 'subtitles'], catalogs: [{ type: 'movie', id: 'top', name: 'Popular', extra: [{ name: 'search' }, { name: 'skip' }] }] } },
@@ -66,6 +66,7 @@ const S = require(path.join(N, 'stremio.js'));
         if (p.indexOf('/' + SECRET + '/stream/') === 0) return j({ streams: lightly ? [{ name: '[RD+] T\n1080p', title: 'Heavy.1080p.x264 5 GB', url: me + '/film.mkv?h' }, { name: '[RD+] T\n480p', title: 'Light.480p.x264 0.7 GB', url: me + '/film.mkv?l' }] : [{ infoHash: 'ff', name: 'torrent' }, { name: '[RD+] T\n1080p', title: 'Bad.1080p.x264 2 GB', url: me + '/gone.mkv' }, { name: '[RD+] T\n720p', title: 'Good.720p.x264 1 GB', url: me + '/hop?' + SECRET, behaviorHints: { filename: 'Good.720p.x264.mkv', bingeGroup: 'g1' } }] });
         if (p.indexOf('/' + SECRET + '/subtitles/') === 0) return j({ subtitles: [{ id: '1', lang: 'eng', url: me + '/sub.srt' }, { id: '2', lang: 'ara', url: me + '/sub.srt' }] });
         if (p === '/sub.srt') { a.writeHead(200); return a.end('1\n00:00:00,000 --> 00:01:20,000\nFrom the add-on\n'); }
+        if (p === '/face.png') { a.writeHead(200); return a.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')); }
         if (p === '/hop') { a.writeHead(302, { Location: '/film.mkv' }); return a.end(); }
         if (p === '/film.mkv') {
             const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''), s = m ? Number(m[1]) : 0, e = m && m[2] ? Number(m[2]) : bytes.length - 1;
@@ -97,6 +98,8 @@ const S = require(path.join(N, 'stremio.js'));
     entered = true;
     s = await until(async () => { const x = await cmd({ cmd: 'status' }); return x.signin.profiles && x; }, 8000);
     say(s && s.signin.profiles.map((p) => p.name).join() === 'Aref,Laila' && !s.account, 'sign-in: two profiles to choose from');
+    say(s && /avatars\/avatar-3\.png$/.test(s.signin.profiles[0].face) && /^https:\/\/gravatar\.com\/avatar\/(a1){32}\?/.test(s.signin.profiles[1].face), 'sign-in: each with its picture');
+    const early = await cmd({ cmd: 'art', path: 'http://127.0.0.1:' + port + '/face.png', w: 30, h: 30 }); say(early.w === 30 && Buffer.from(early.img, 'base64').length === 3600, 'sign-in: a picture is made before a profile is opened', early.why);
     await cmd({ cmd: 'profile', id: 'p1' });
     s = await until(async () => { const x = await cmd({ cmd: 'status' }); return x.account && x.client.state === 'connected' && x; }, 8000);
     say(s && s.account.user === 'Aref' && !/MASTER|PROFILE-/.test(JSON.stringify(s)), 'sign-in: the profile\'s, and no key in the status');

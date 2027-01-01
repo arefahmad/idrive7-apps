@@ -37,7 +37,10 @@ function byWasm(bytes, png) {
             const m = new Uint32Array(x.memory.buffer, meta, 2); w = m[0]; h = m[1];
             if (!out) throw new Error('not a readable WebP');
         }
-        return { w, h, d: Buffer.from(new Uint8Array(x.memory.buffer, out, w * h * 4)) };       // (a copy)
+        const d = Buffer.from(new Uint8Array(x.memory.buffer, out, w * h * 4));       // (a copy)
+        // see-through parts go over black, the page: their hidden colour must not show
+        for (let i = 3; i < d.length; i += 4) { const k = d[i]; if (k !== 255) { d[i - 3] = d[i - 3] * k / 255; d[i - 2] = d[i - 2] * k / 255; d[i - 1] = d[i - 1] * k / 255; } }
+        return { w, h, d };
     } finally { x.free(input); x.free(meta); if (out) x.free(out); }
 }
 /** a PNG's or WebP's size from its header: none over 6 megapixels is opened */

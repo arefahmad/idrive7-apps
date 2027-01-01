@@ -27,7 +27,7 @@ const crypto = require('crypto');
 const { fork } = require('child_process');
 const { createPlayer } = require('./player');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const IDLE_MS = 10 * 60 * 1000;
 const WATCH_MS = 90 * 1000;
 const PAUSE_MS = 12 * 1000;
@@ -73,7 +73,7 @@ function createService(opts) {
         fs.chmodSync(tmp, 0o600);
         fs.renameSync(tmp, file(n));
     }
-    // { master: the account's key, key: the chosen profile's (or the same), user, profiles: [{ id, name, locked }], profile: the chosen one's id }
+    // { master: the account's key, key: the chosen profile's (or the same), user, profiles: [{ id, name, locked, face }], profile: the chosen one's id }
     let account = readJson('account.json');
     if (account && !account.master) account = null;
     let prefs = readJson('prefs.json') || null;
@@ -88,7 +88,7 @@ function createService(opts) {
     const asks = {};
     function ask(what, extra, timeoutMs) {
         startChild();
-        if (!child || !ready()) return Promise.reject(new Error(account ? 'the Stremio client did not start' : 'not signed in'));
+        if (!child || !(what === 'art' ? account : ready())) return Promise.reject(new Error(account ? 'the Stremio client did not start' : 'not signed in'));
         return new Promise((res, rej) => {
             const id = crypto.randomBytes(6).toString('hex');
             const t = setTimeout(() => { if (asks[id]) { delete asks[id]; rej(new Error('the server did not answer in time')); } }, timeoutMs || 30000);
@@ -194,9 +194,16 @@ function createService(opts) {
             if (m.link && m.link.error) sign.error = String(m.link.error);
         } else if (m.ev === 'linked' && typeof m.key === 'string' && m.key) {
             const l = (m.profiles || []).slice(0, 12);
-            account = { master: m.key, key: l.length > 1 ? null : m.key, user: m.user || null, profiles: l, profile: null, at: now() };
+            account = { master: m.key, key: l.length > 1 ? null : m.key, user: m.user || null, face: m.face || null, profiles: l, profile: null, at: now() };
             saveAccount(); signReset();
             if (ready()) toChild(runMsg());
+        } else if (m.ev === 'faces') {
+            // (only what shows: their names and pictures; which profiles there are, and the keys, stay as signed in)
+            if (!account) return;
+            const was = JSON.stringify(account);
+            if (m.face) account.face = m.face;
+            (m.profiles || []).forEach((p) => (account.profiles || []).forEach((q) => { if (q.id === p.id) { q.name = p.name; q.face = p.face; } }));
+            if (JSON.stringify(account) !== was) saveAccount();
         } else if (m.ev === 'profile') {
             sign.busy = false;
             if (!account) return;
@@ -215,11 +222,12 @@ function createService(opts) {
     }
     const playing = () => !!(st.playback && PLAYING.indexOf(st.playback.state) >= 0);
     const signing = () => !!(sign.code || sign.asking || sign.busy);
+    const mine = () => (account.profiles || []).filter((p) => p.id === account.profile)[0] || {};
     function status() {
         const ps = player.state();
         return {
             version: VERSION, now: now(), uplink: uplink(), error: st.error,
-            account: ready() ? { user: ((account.profiles || []).filter((p) => p.id === account.profile)[0] || {}).name || account.user || null, several: (account.profiles || []).length > 1 } : null,
+            account: ready() ? { user: mine().name || account.user || null, face: mine().face || account.face || null, several: (account.profiles || []).length > 1 } : null,
             client: st.client,
             signin: { asking: sign.asking, code: sign.code, link: sign.link, busy: sign.busy, error: sign.error, profiles: account && !account.key ? account.profiles : null },
             playback: st.playback, prefs,

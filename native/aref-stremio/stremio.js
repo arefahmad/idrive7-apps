@@ -6,7 +6,7 @@
  *
  *   const sm = createStremio({ nx, log, now });
  *   sm.linkCreate() -> { code, link }        sm.linkRead(code) -> the account's key, or null while nobody entered it
- *   sm.user(key) -> { name, profiles: [{ id, name, locked }] }      sm.profileKey(key, id, pin) -> that profile's own key
+ *   sm.user(key) -> { name, face, profiles: [{ id, name, locked, face }] }      sm.profileKey(key, id, pin) -> that profile's own key
  *   sm.use({ key, master }) / sm.use(null)
  *   sm.sections() sm.home() sm.section(key, q) sm.children(key, of) sm.meta(key) sm.search(q)
  *   sm.streams(key, want) -> { list, skipped }   best first for the wanted quality; an entry's address stays in here (stream(key, id))
@@ -167,11 +167,17 @@ function createStremio(o) {
         const j = await json({ url: linkBase + 'read?type=Read&code=' + enc(code) }, 'Stremio');
         return j && j.result && j.result.authKey ? String(j.result.authKey) : null;
     }
+    /** a profile's picture, as Stremio's own apps find it: its Gravatar, or one of Stremio's twelve, by number */
+    function face(p) {
+        const g = /(?:^|\/avatar\/)([0-9a-f]{64})(?:[.?]|$)/.exec(String(p.gravatar || p.gravatar_hash || '')), n = p.avatar;
+        if (g) return 'https://gravatar.com/avatar/' + g[1] + '?s=256&r=g&d=404';
+        return n !== null && n !== '' && Number(n) >= 0 && Number(n) <= 11 && Number(n) % 1 === 0 ? 'https://www.stremio.com/images/avatars/avatar-' + Number(n) + '.png' : pic(n);
+    }
     async function user(key) {
         const u = await api('getUser', { type: 'GetUser', authKey: key }), pp = u.premiumPrefs || {}, ps = pp.userProfiles || u.userProfiles || {};
         const list = (Array.isArray(ps) ? ps.map((p, i) => [p.id || p._id || String(i), p]) : Object.keys(ps).map((id) => [id, ps[id]]))
-            .filter((x) => x[1] && typeof x[1] === 'object').map((x) => ({ id: String(x[0]), name: text(x[1].name || 'Profile', 40), locked: !!x[1].pin }));
-        return { name: text(u.fullname || (u.email ? String(u.email).split('@')[0] : '') || 'Stremio', 40), profiles: list };
+            .filter((x) => x[1] && typeof x[1] === 'object').map((x) => ({ id: String(x[0]), name: text(x[1].name || 'Profile', 40), locked: !!x[1].pin, face: face(x[1]) || pic(u.avatar) }));
+        return { name: text(u.fullname || (u.email ? String(u.email).split('@')[0] : '') || 'Stremio', 40), face: pic(u.avatar), profiles: list };
     }
     async function profileKey(key, id, pin) {
         const r = await api('premiumPrefs/authenticateProfile', { type: 'AuthenticateProfile', authKey: key, profileId: String(id), pin: pin || null });
