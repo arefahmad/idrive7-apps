@@ -355,7 +355,11 @@ mgu.run({
             // Apple Maps' next turn and the arrival in one glass bar, the map running on down behind it (navglass.js); the strip stays when any of it is missing
             {
                 const NG = require('./navglass');
-                const ng = strip.navGlass = new NG.NavGlass({ cr: () => strip.cr, on: () => ctx.settings.get('nav_glass') !== false && strip.cfg.on && strip.style && strip.style.preset !== 'island',
+                // (Jan 1, Aref's photo: the map stretched into a bowl to have map behind the bar: it no longer reached the top, BMW's model name showed through, the map
+                // lagged. Off for good in that form, whatever his setting says; its map layout is taken back, so the phone draws the old map at its next connection)
+                const GLASS = false;
+                if (!GLASS) setTimeout(guard('nav glass', () => require('./cluster_map_layouts').clear(NG.ownerId(), (e) => note2('nav glass: off, its map layout ' + (e ? 'not taken back: ' + e.message : 'taken back')))), 20000);
+                const ng = strip.navGlass = new NG.NavGlass({ cr: () => strip.cr, on: () => GLASS && strip.cfg.on && strip.style && strip.style.preset !== 'island',
                     route: () => { const q = stripRoute(), p = q && strip.routeParts; return p ? { eta: p } : null; },
                     mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), popup: () => Date.now() < (strip.hideUntil || 0), fonts: () => strip.fonts, owner: NG.ownerId(),
                     register: (o, l, cb) => require('./cluster_map_layouts').register(o, l, cb), note: note2, covering: () => onRoute() });
