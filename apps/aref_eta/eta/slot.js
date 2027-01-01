@@ -792,6 +792,10 @@ const FX_OVER = FX_HEAD + 'gl_FragColor=vec4(texture2D(u_art,v_uv).rgb,texture2D
 const FX_LIGHT = FX_HEAD + 'gl_FragColor=vec4(texture2D(u_art,v_uv).rgb*(texture2D(u_mask,v_uv).r*u_a),0.0);}';
 
 const FX_BLEND = false;
+// (Jan 1, Aref: the edge fades go away at a skip and come back: two covers up, each with its own fade, add up to a nearly solid edge.) Both are drawn by one
+// layer: w.x of the one and w.y of the other, always 1 together, so the edge's fade is the same through the whole change
+const MIX_FS = '#version 100\nprecision mediump float;varying vec2 v_uv;uniform sampler2D u_0;uniform sampler2D u_1;uniform vec2 u_w;void main(){'
+    + 'vec4 a=texture2D(u_0,v_uv),b=texture2D(u_1,v_uv);float p=a.a*u_w.x,q=b.a*u_w.y,o=p+q;gl_FragColor=vec4((a.rgb*p+b.rgb*q)/max(o,0.001),o);}';
 
 const flipEase = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };   // (Car Lyrics' easeInOut)
 const rampEase = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
@@ -976,8 +980,37 @@ class Slot {
         if (this.pairs[i]) return this.pairs[i];
         this._coverLayers();
         const b = this.bgRect(), x = this.boxRect(), r = this.coverRect(this.coverN);
-        const bg = this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH, sampling: 'bilinear', fps: 10, visible: false });
-        return (this.pairs[i] = { fill: null, bg: bg, cover: this._mkCover(i, r, this.coverN) });
+        const bg = this.mixed ? this._mixAsset() : this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH, sampling: 'bilinear', fps: 10, visible: false });
+        return (this.pairs[i] = { fill: null, bg: bg, as: !!this.mixed, cover: this._mkCover(i, r, this.coverN) });
+    }
+    _mixAsset() { return this.cr.asset({ target: 'panel', format: 'rgba8', w: BW, h: BH, sampling: 'bilinear' }); }
+    /** Both backdrops in one layer (MIX_FS), where the cluster tool can write a cover into a picture a layer draws with (jpeg 4); not with the blurred fill. */
+    _mixMode() {
+        const on = !!(this.cr.jpegAssets && this.cr.effect && this.cr.bind && this.bg && this.shape !== 'off' && !this._fxOn() && !geoFor(this.shape, this.look).fill);
+        if (on === !!this.mixed) return;
+        // (the pictures are of another kind: made again, nothing on display meanwhile; once, at the first cover)
+        this._reset(); this._still(); this.up = false;
+        const b = this.bgRect(), P = this.pairs[0], Q = this.pairs[1], drop = (x) => { if (x) { try { this.cr.drop(x); } catch (e) { /* gone */ } } };
+        if (this.mix) { drop(this.mix); this.mix = null; }
+        if (Q) { [Q.bg, Q.fill, Q.cover].forEach(drop); this.pairs[1] = null; }
+        drop(P.bg);
+        this.mixed = on; this.tp = 0; P.as = on;
+        P.bg = this.bg = on ? this._mixAsset() : this.cr.image({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, iw: BW, ih: BH, sampling: 'bilinear', fps: 10, visible: false });
+        if (!on) return;
+        this.mix = this.cr.effect({ target: 'panel', klass: 'content', z: 21, x: b.x, y: b.y, w: b.w, h: b.h, fs: MIX_FS, visible: false });
+        this.mixW = [0, 0]; this.mixV = [false, false]; this.mixB = [P.bg, P.bg]; this.mixUp = false;
+        [0, 1].forEach((i) => this.cr.bind(this.mix, 'u_' + i, P.bg));
+        this.cr.uniform(this.mix, 'u_w', [0, 0]);
+    }
+    /** The mix's side i samples picture ref (a picture still being written is never sampled: the tool wouldn't draw the layer at all). */
+    _mixBind(i, ref) { if (ref && this.mixB[i] !== ref) { this.mixB[i] = ref; this.cr.bind(this.mix, 'u_' + i, ref); } }
+    /** The share of each backdrop: set as one, so they always add up. */
+    _mixSet(w) {
+        w.forEach((x, i) => { if (x > 0 && this.pairs[i]) this._mixBind(i, this.pairs[i].bg); });
+        const was = this.mixW; this.mixW = w;
+        if (was[0] !== w[0] || was[1] !== w[1]) this.cr.uniform(this.mix, 'u_w', w);
+        // (a side out of sight samples the other's picture: its own may be written now)
+        [0, 1].forEach((i) => { if (!(w[i] > 0) && w[1 - i] > 0) this._mixBind(i, this.pairs[1 - i].bg); });
     }
     /** Music backdrop zoom > Blurred fill: the soft copy under a pair's sharp cover, made only when that zoom is on (each takes the cluster's memory). */
     _fill(P) {
@@ -990,6 +1023,7 @@ class Slot {
     trim() {
         const P = this.pairs[1], D = this.disp;
         if (!P || this.flip || this.wait || !D || D.face === 1) return false;
+        if (P.as && this.mix) [0, 1].forEach((i) => this._mixBind(i, this.pairs[0].bg));
         [P.bg, P.fill, P.cover].forEach((x) => { if (x) { try { this.cr.drop(x); } catch (e) { /* gone */ } } });
         this.pairs[1] = null; this.note('slot: the spare cover let go, the map needs the room');
         return true;
@@ -1062,6 +1096,7 @@ class Slot {
         const fx = this._fxOn() && !src.file;
         this._coverLayers();
         if (fx) this._fxLayers();
+        this._mixMode();
         // (Dec 30) the new pictures go to the face that is not on display (the other cover and backdrop), dark; what is on display stays up
         const D = this.disp, tp = D && D.face < 2 ? 1 - D.face : this.tp, P = tp ? this._pair(1) : this.pairs[0];
         this.tp = tp;
@@ -1069,7 +1104,7 @@ class Slot {
         const L = this.look, k = L.crop || 1, bd = this.shape !== 'off' && !!P.bg, geo = bd ? geoFor(this.shape, L) : null;
         if (geo && geo.fill && !P.fill) { this._fill(P); this.cr.set(P.fill, { visible: true, opacity: 0 }); }
         // (the cluster's status counts writes by z, and by the nth layer of that z: the two backdrops share z 21, see strip.js)
-        const need = bd ? [fx ? 'art' : '21#' + tp, Z_COVER[tp] + '#0'] : [Z_COVER[tp] + '#0'], W = this.writesNow || {}, from = {};
+        const need = bd ? [fx ? 'art' : P.as ? 'as#' + tp : '21#' + tp, Z_COVER[tp] + '#0'] : [Z_COVER[tp] + '#0'], W = this.writesNow || {}, from = {};
         need.forEach((z) => { from[z] = W[z] || 0; });
         if (src.file) {
             if (bd && !this._masks(geo)) return false;
@@ -1267,7 +1302,10 @@ class Slot {
         // the backdrop
         if (back) {
             const bk = (f) => (o) => this._backSet(this.pairs[f], { opacity: o });
-            if (real(from) && real(to) && from !== to) {
+            if (real(from) && real(to) && from !== to && this.pairs[to].as) {
+                this._backSet(this.pairs[to], { visible: true });
+                jobs.push({ f: (o) => this._mixSet(to ? [1 - o, o] : [o, 1 - o]), a: 0, b: 1 });
+            } else if (real(from) && real(to) && from !== to) {
                 if (to > from) { this._backSet(this.pairs[to], { visible: true, opacity: 0 }); jobs.push({ f: bk(to), a: 0, b: 1 }); }
                 else { this._backSet(this.pairs[to], { visible: true, opacity: 1 }); jobs.push({ f: bk(from), a: 1, b: 0 }); }
             } else if (real(to) && !real(from)) {
@@ -1485,10 +1523,11 @@ class Slot {
             const b = this.bgRect(), x = this.boxRect();
             this.pairs.forEach((P) => {
                 if (!P) return;
-                this.cr.set(P.bg, { x: b.x, y: b.y, w: b.w, h: b.h });
+                if (!P.as) this.cr.set(P.bg, { x: b.x, y: b.y, w: b.w, h: b.h });
                 if (P.fill) this.cr.set(P.fill, { x: x.x, y: x.y, w: x.w, h: x.h });
                 if (P.fill && (this._fxOn() || !geoFor(this.shape, this.look).fill)) this.cr.set(P.fill, { visible: false });
             });
+            if (this.mix) this.cr.set(this.mix, { x: b.x, y: b.y, w: b.w, h: b.h });
             if (this.wax) this.cr.set(this.wax, { x: x.x, y: x.y, w: x.w, h: x.h });
         } catch (e) { /* next */ }
     }
@@ -1499,7 +1538,7 @@ class Slot {
             if (o.opacity !== undefined) this.cr.uniform(x, 'u_a', [o.opacity]);
             if (o.visible !== undefined || !fx) this.cr.set(x, { visible: fx && !!o.visible });
         });
-        if (fx) { if (this.plain !== false) { this.plain = false; [this.bg, this.fill, this.wax].forEach((x) => { if (x) this.cr.set(x, { visible: false }); }); this.waxSent = null; } return; }
+        if (fx) { if (this.plain !== false) { this.plain = false; [this.mixed ? this.mix : this.bg, this.fill, this.wax].forEach((x) => { if (x) this.cr.set(x, { visible: false }); }); this.waxSent = null; } return; }
         this.plain = true;
         this._backSet(this.pairs[f || 0], o);
         this._coatSet(o);
@@ -1507,6 +1546,14 @@ class Slot {
     /** One pair's sharp backdrop and its fill (the fill only in the zoom modes that have one). */
     _backSet(P, o) {
         if (!P) return;
+        if (P.as) {
+            const i = P === this.pairs[1] ? 1 : 0;
+            if (o.opacity !== undefined) { const w = this.mixW.slice(); w[i] = o.opacity; this._mixSet(w); }
+            if (o.visible !== undefined) this.mixV[i] = !!o.visible;
+            const v = this.shape !== 'off' && (this.mixV[0] || this.mixV[1]);
+            if (v !== this.mixUp) { this.mixUp = v; this.cr.set(this.mix, { visible: v }); }
+            return;
+        }
         this.cr.set(P.bg, this.shape === 'off' ? { visible: false } : o);
         if (P.fill) { if (geoFor(this.shape, this.look).fill) this.cr.set(P.fill, o); else this.cr.set(P.fill, { visible: false }); }
     }

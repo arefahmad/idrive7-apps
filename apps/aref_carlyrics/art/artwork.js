@@ -356,6 +356,8 @@ class Artwork {
             // (the song began somewhere between the last time the one before was asked for and now)
             this.want = { began: Math.max(this.askedAt || 0, now - 10000), k: k, cover: track.cover || null, since: now - (now - this.want.since >= SKIP_MS ? SETTLE_MS : 0) };
             this._lateSettle();         // a late car picture waiting for its song to stay: it didn't
+            // (Jan 1: our kept cover goes to the shared folder now, not once it is decoded here 0.3 s later: the widget on the cluster shows it from there)
+            if (this.opts.trustReady && this.opts.shared) this.fastFile(track, () => {});
         }
         this.askedAt = now;
         if (track.cover) this.want.cover = track.cover;
@@ -1012,6 +1014,7 @@ class Artwork {
  *   fast.after(track, entry);             // after the slot was updated: the stages are logged
  */
 const IDLE_MS = 1500;       // a native cover up this long: the app's own decode may come (for the HUD card)
+const WATCH_MS = 30, WATCH_MAX_MS = 2500;
 const PENDING_MS = 300;     // a kept cover being copied to the shared folder (a few ms): the decode waits this long at most
 const RETRY_MS_FAST = 2000; // the widget not up yet (hidden, waiting): a known cover is handed over again each tick for this long
 class FastStart {
@@ -1082,6 +1085,21 @@ class FastStart {
                 this._hand(s, this.getSlot() || slot, file, how);
             })) s.pending = false;
         } catch (e) { s.pending = false; this.log.warn('skip: no fast cover: ' + e.message); }
+        if (!s.file) this._watch(s, track, now);
+    }
+
+    /**
+     * Nothing known to this app yet: the other one often finds its kept copy a moment later and shares it (Jan 1, Aref: the widget's cover came after Car
+     * Lyrics': kept there in 0.3 s, here only from the car's own file at 0.7-1.2 s). The shared folder looked at every WATCH_MS till then.
+     */
+    _watch(s, track, t0) {
+        const look = () => {
+            if (this.song !== s || s.native || s.failed || Date.now() - t0 > WATCH_MAX_MS) return;
+            const f = this.artwork._sharedCar(track), slot = this.getSlot();
+            if (f && slot && !s.file) { s.pending = false; s.file = f; s.how = 'the other app'; if (this._hand(s, slot, f, s.how)) return; }
+            const T = setTimeout(look, WATCH_MS); if (T.unref) T.unref();
+        };
+        const T = setTimeout(look, WATCH_MS); if (T.unref) T.unref();
     }
 
     /** The last song's line, when nothing was sent for it. */
