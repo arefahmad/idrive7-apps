@@ -352,13 +352,24 @@ mgu.run({
                 strip.update(r, r ? R.arrivalText(r, Date.now()) : null, road());
             });
             setInterval(onRoute, 1000);
+            // Apple Maps' next turn and the arrival in one glass bar, the map running on down behind it (navglass.js); the strip stays when any of it is missing
+            {
+                const NG = require('./navglass');
+                const ng = strip.navGlass = new NG.NavGlass({ cr: () => strip.cr, on: () => ctx.settings.get('nav_glass') !== false && strip.cfg.on && strip.style && strip.style.preset !== 'island',
+                    route: () => { const q = stripRoute(), p = q && strip.routeParts; return p ? { eta: p } : null; },
+                    mapShown: () => (strip.mapReal || strip.map.state) === 'shown', foreign: () => strip.foreign(), popup: () => Date.now() < (strip.hideUntil || 0), fonts: () => strip.fonts, owner: NG.ownerId(),
+                    register: (o, l, cb) => require('./cluster_map_layouts').register(o, l, cb), note: note2, covering: () => onRoute() });
+                setInterval(guard('nav glass', () => { ng.tick();
+                    if (!ng.hosting() && strip.mapReal && strip.mapReal !== strip.map.state && Date.now() - ng.at > 2500) strip.map = { state: strip.mapReal, at: Date.now() };      // (gone while it was on the panel: known now)
+                }), 500);
+            }
             // another app's cluster coming or going: everything of ours follows at once, not on its next tick
             strip.onYield = () => { onRoute(); slotTick(); designTick(); };
             // Maps on cluster to the HUD while another app's cluster theme is up, back after (maphud.js)
             const mapHud = new (require('./maphud').MapHud)(ctx, strip.cfg, () => strip.save(), note2);
             // the renderer's whole status every 0.7 s only while it can matter for the HUD map: the map is on the HUD, or the
             // drive mode isn't one learned to have no cluster theme (Dec 6: it was read all the time, Comfort included)
-            strip.wantsStatus = () => !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
+            strip.wantsStatus = () => !!(strip.navGlass && strip.navGlass.hosting()) || !!strip.cfg.mapHudPrev || (mapHud.enabled() && (strip.cfg.themeModes || {})[strip.mode] !== false);
             let themeLink = null;                                   // Sport Themes' handover (eta/handover.js), made below
             strip.themeLinked = () => !!(themeLink && themeLink.active());
             if ((strip.cfg.themeModes || {}).COMFORT) { delete strip.cfg.themeModes.COMFORT; strip.save(); }       // (learned from Sport Themes' hidden copy, Dec 31: learned again if true)
