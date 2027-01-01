@@ -540,6 +540,7 @@ class Strip {
                 // a BMW notice: out at once (the spring-out takes ~0.35 s, the notice's own animation about as long)
                 // (Dec 30) back from a BMW pop-up: a short fade, not the 0.56 s spring
                 if (want) { if (this.outBy === 'pop') this.fadeIn(); else this.springIn(); this.outBy = null; }
+                else if (this.navGlass && this.navGlass.covers()) { this.quickOut(); this.outBy = null; }      // (the pill is there now)
                 else if (Date.now() < (this.hideUntil || 0)) { this.quickOut(); this.outBy = Date.now() < (this.popUntil || 0) ? 'pop' : null; }
                 else { this.springOut(); this.outBy = null; }
                 this.note('cluster: ' + (want ? 'show ' + p.map((q) => q.v + (q.u ? ' ' + q.u : '')).join(' · ') : 'hide'));
@@ -686,7 +687,7 @@ class Strip {
     }
 
     /** On the cluster now (either preset). */
-    showing() { return !!(this.shown || (this.island && this.island.open) || this.isl.active); }
+    showing() { return !!(this.shown || (this.navGlass && this.navGlass.covers()) || (this.island && this.island.open) || this.isl.active); }
 
     /** Where the current preset sits: the bottom strip's place (cfg) or the island's (cfg.island). */
     spot() {
