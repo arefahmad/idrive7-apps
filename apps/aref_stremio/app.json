@@ -1,0 +1,195 @@
+{
+  "id": "aref_stremio",
+  "title": "Stremio",
+  "description": "Your Stremio account on the centre screen: continue watching from where your phone left it, your library, your add-ons' catalogs, search, and a full-screen player with subtitles. Sign in with a QR code. Plays direct links (a debrid service in your add-on, or free sources), H.264 and H.265, on the car itself. The picture shows while parked (a setting, with a disclaimer to accept, lets a passenger watch while driving). An unofficial app, not affiliated with Stremio. Needs the Stremio service and a GPU renderer from the Store.",
+  "version": "0.1.0",
+  "vendor": "aref",
+  "loggingId": "OARV",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "aref-stremio": "0.1.0"
+  },
+  "needs": [
+    "renderer"
+  ],
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs",
+      "_optional": "the speed: the picture only while parked"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s",
+      "_optional": "the selector position: the picture only in P"
+    },
+    "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
+      "_instances": "1",
+      "statusSearchSwitch1": "rs",
+      "_optional": "the steering wheel's skip: 30 s on, 10 s back"
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_instances": "1",
+      "_methods": [
+        "connect",
+        "disconnect",
+        "getListMainConnections"
+      ],
+      "_optional": "the sound on the car's speakers"
+    },
+    "org.genivi.am.routinginterface.RoutingControlObserver": {
+      "_instances": "1",
+      "_methods": [
+        "hookSourceAvailablityStatusChange"
+      ],
+      "_optional": "the sound on the car's speakers"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Stremio",
+      "fullscreen": true,
+      "buttons": [
+        [
+          "BTN_HOME",
+          "Home"
+        ],
+        [
+          "BTN_NOW",
+          "Now playing"
+        ],
+        [
+          "BTN_PLAYPAUSE",
+          "Play / Pause"
+        ],
+        [
+          "BTN_STOP",
+          "Stop"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "motion",
+      "label": "Video while driving (passengers only: shows a disclaimer to accept; the driver sees the centre screen)",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "quality",
+      "label": "Picture quality",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Automatic (up to 1080p, about 12 Mbit/s)"
+        ],
+        [
+          "best",
+          "Best there is (4K, a lot of data)"
+        ],
+        [
+          "1080",
+          "1080p, large files too"
+        ],
+        [
+          "720",
+          "720p (about 3 GB an hour at most)"
+        ],
+        [
+          "low",
+          "Save data (about 1 GB an hour)"
+        ]
+      ]
+    },
+    {
+      "key": "autoplay",
+      "label": "Play the next episode by itself",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "wheel",
+      "label": "Steering wheel skip: 30 s on, 10 s back",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "subs",
+      "label": "English subtitles on by themselves",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "gain",
+      "label": "Sound level",
+      "type": "choice",
+      "default": "6",
+      "options": [
+        [
+          "0",
+          "As it is"
+        ],
+        [
+          "6",
+          "+6 dB"
+        ],
+        [
+          "9",
+          "+9 dB (radio level)"
+        ],
+        [
+          "12",
+          "+12 dB"
+        ]
+      ]
+    },
+    {
+      "key": "even",
+      "label": "Even out loud and quiet (clearer voices on the road)",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "who",
+      "label": "Switch profile",
+      "type": "choice",
+      "default": "no",
+      "options": [
+        [
+          "no",
+          "This one"
+        ],
+        [
+          "yes",
+          "Choose now"
+        ]
+      ]
+    },
+    {
+      "key": "signout",
+      "label": "Sign out of Stremio on this car",
+      "type": "choice",
+      "default": "no",
+      "options": [
+        [
+          "no",
+          "Signed in"
+        ],
+        [
+          "yes",
+          "Sign out now"
+        ]
+      ]
+    }
+  ]
+}
