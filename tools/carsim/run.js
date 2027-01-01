@@ -99,6 +99,8 @@ async function skip(kind, s, o) {
         const e3 = PACK + '/covers300/' + s.hash + '.jpg'; if (fs.existsSync(e3)) { fs.copyFileSync(e3, E + '/covers/' + s.hash + '.jpg'); fs.writeFileSync(E + '/covers/' + s.hash + '.jpg.album', ''); }
     });
     cp.execSync('cp -rn ' + PACK + '/lyrics/. ' + L + '/lyrics/ 2>/dev/null || true');
+    // --nolyr 2,4: these songs have no lyrics (the big cover with the names beside it)
+    arg('nolyr', '').split(',').filter(Boolean).forEach((i) => fs.readdirSync(L + '/lyrics').forEach((f) => { const b = fs.readFileSync(L + '/lyrics/' + f, 'utf8'); if (b.indexOf(JSON.stringify(songs[i].title).slice(1, -1)) >= 0) fs.unlinkSync(L + '/lyrics/' + f); }));
     sig(CPM, 'CarPlayManagerInst1', 'projectedGuidanceActive', false);
     sig(HMS, 'HMI_CID', 'trackProgress', { progress: 0 });
     // other programs' load, on the cores the apps have (the car: 5-25 of load on 4 cores)

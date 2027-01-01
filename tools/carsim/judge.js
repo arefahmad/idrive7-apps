@@ -52,6 +52,12 @@ const gap = (a, b) => { let d = 0; for (let i = 0; i < 192; i++) d += Math.abs(a
         said = ''; fs.writeFileSync(S + '/c.sock.cmd', 'dump ' + file + '\n'); for (let i = 0; i < 400 && said.indexOf('dumped') < 0; i++) await wait(5);
         return true;
     }
+    // --shot 2 --from 300 --to 1300 --step 80: the centre screen as raw pictures (D/f-<ms>.rgba), to look at a change
+    if (process.argv.indexOf('--shot') > 0) {
+        const s = J.shots[arg('shot', 0)];
+        for (let t = arg('from', 200); t <= arg('to', 1400); t += STEP) await centreAt(s.from + t, D + '/f-' + String(t).padStart(5, '0') + '.rgba');
+        process.kill(-kid.pid, 'SIGTERM'); process.exit(0);
+    }
     const bad = [], rows = [];
     for (let i = 0; i < J.shots.length; i++) {
         const s = J.shots[i], until = Math.min(s.from + SPAN, (J.shots[i + 1] || { from: 1e18 }).from), seen = [];
