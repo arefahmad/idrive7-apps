@@ -141,7 +141,7 @@ function draw(m, fonts) {
 }
 
 /** "350 ft", "0.3 mi", "200 m" in metres, or null */
-function metres(s) { const m = /^([\d.,]+)\s*(ft|mi|yd|m|km)\b/i.exec(String(s || '').trim()); if (!m) return null; const n = Number(m[1].replace(',', '.')); return isFinite(n) ? n * { ft: 0.3048, mi: 1609.34, yd: 0.9144, m: 1, km: 1000 }[m[2].toLowerCase()] : null; }
+function metres(s) { const m = /^([\d.,]+)\s*(ft|mi|yd|m|km)\b/i.exec(String(s || '').trim()); if (!m) return null; const n = Number(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(m[1]) ? m[1].replace(/,/g, '') : m[1].replace(',', '.')); return isFinite(n) ? n * { ft: 0.3048, mi: 1609.34, yd: 0.9144, m: 1, km: 1000 }[m[2].toLowerCase()] : null; }
 
 class NavPill {
     /**
@@ -199,6 +199,8 @@ class NavPill {
         try { run.id = cr.animate ? cr.animate(this.ref, { property: 'uniform', name, interp: 'ease_in_out', keys: '0:' + from + (wait ? ' ' + wait + ':' + from : '') + ' ' + ((wait || 0) + ms) + ':' + v }) : 0; } catch (e) { run.id = 0; }
         this.later(() => { if (A[name] !== run || !this.ref) return; try { if (run.id) cr.stop(this.ref, run.id); cr.uniform(this.ref, name, [v]); } catch (e) { /* gone */ } }, (wait || 0) + ms + 60);
     }
+    /** uniform name to v at once: an animation of it is ended first (one left running holds its last value over anything set) */
+    _set(name, v) { const was = this.anims[name]; this.anims[name] = null; if (was && was.id) { try { this.cr.stop(this.ref, was.id); } catch (e) { /* over */ } } this.cr.uniform(this.ref, name, [v]); }
     _glass() {
         const t = this.now();
         if (t - this.glassAt < MAP_MS) return;
@@ -216,7 +218,7 @@ class NavPill {
         const v = this.o.lanes ? this.o.lanes() : null;
         if (v !== this.laneV) { this.laneV = v; this.laneAt = t; }
         // another turn than the lanes were for: they go, unless they came with it
-        if (key !== this.turnKey) { this.turnKey = key; this.near = false; if (t - this.laneAt > 2000) this.laneOld = this.laneV; }
+        if (key !== this.turnKey) { this.turnKey = key; this.near = false; if (t - this.laneAt > 1000) this.laneOld = this.laneV; }
         const m = tn ? metres(tn.distance) : null;
         this.near = m !== null && (this.near ? m <= NEAR_OUT_M : m <= NEAR_M);
         const L = tn && this.laneV !== this.laneOld ? lanes(this.laneV) : null;
@@ -239,20 +241,22 @@ class NavPill {
         if (key === this.key) return;
         this.key = key;
         const h = { normal: HN, near: HT, lanes: HL }[m.size];
-        if (still || (h === this.h && m.size === this.size)) { this.size = m.size; if (h !== this.h) { this.h = h; this.anims.u_h = null; this.cr.uniform(this.ref, 'u_h', [h]); } this._words(draw(m, this.o.fonts())); return; }
+        // (while the words change for another size, the newest wait their turn: an older model must not be drawn over them)
+        if (!still && this.turning && h === this.h && m.size === this.size) { this.next = m; return; }
+        if (still || (h === this.h && m.size === this.size)) { this.size = m.size; if (still || h !== this.h) { this.h = h; this._set('u_h', h); } this._words(draw(m, this.o.fonts())); return; }
         // another size: the words go, the glass grows or shrinks, the new words come (whatever is newest by then)
         const from = this.h; this.size = m.size; this.h = h;
         this._to('u_h', from, h, GROW_MS, 40);
         this._to('u_t', 1, 0, 90);
         this.next = m;
         if (this.turning) return;
-        this.turning = true;
-        this.later(() => { this.turning = false; if (!this.ref || !this.next) return; try { this._words(draw(this.next, this.o.fonts())); this.next = null; this._to('u_t', 0, 1, 170, 30); } catch (e) { this.o.note('nav pill: ' + e.message); } }, 130);
+        this.turning = true; const round = this.round;
+        this.later(() => { if (round !== this.round) return; this.turning = false; if (!this.ref || !this.next) return; try { this._words(draw(this.next, this.o.fonts())); this.next = null; this._to('u_t', 0, 1, 170, 30); } catch (e) { this.o.note('nav pill: ' + e.message); } }, 130);
     }
     _show(eta, quick) {
         if (!this._make()) return;
-        this.up = true; this.key = null; this.next = null; this.turning = false; this.anims.u_t = null;
-        this.cr.uniform(this.ref, 'u_t', [1]); this._paint(eta, true); this.glassAt = 0; this._glass();
+        this.up = true; this.key = null; this.next = null; this.turning = false; this.round = (this.round || 0) + 1;
+        this._set('u_t', 1); this._paint(eta, true); this.glassAt = 0; this._glass();
         this.cr.set(this.ref, { visible: true });
         this._to('u_a', 0, 1, quick ? IN_MS - 60 : IN_MS);
         this.o.note('nav pill: on' + (this.turn ? '' : ', no turn known')); if (this.o.changed) this.o.changed();
@@ -274,8 +278,11 @@ class NavPill {
         this.busy = true;
         try {
             const cr = this.o.cr(), on = !!this.o.on(), ok = on && this.tool();
-            this.own(ok);
             const able = ok && cr && cr.ready && cr.effect && cr.asset && cr.bind, r = able ? this.o.route() : null, pop = !!this.o.popup(), foreign = !!this.o.foreign(), map = !!this.o.mapShown();
+            // the map tool's own card stays away while the directions are ours; should the phone guide and no pill can come (no arrival numbers, no cluster tool) for 10 s, it is back
+            const stuck = ok && !this.up && (!able || !r) && !!this.readTurn();
+            if (!stuck) this.stuckAt = 0; else if (!this.stuckAt) this.stuckAt = this.now();
+            this.own(ok && !(stuck && this.now() - this.stuckAt > 10000));
             if (this.up && this.cr !== cr) { this.up = false; this.ref = null; }
             const why = !on ? 'switched off' : !ok ? 'Maps on cluster 0.21.13 or newer is missing' : !able ? 'the cluster tool is not there' : !r ? 'no route' : foreign ? 'another app\'s cluster' : pop ? 'a BMW pop-up' : !map ? 'the map is not shown' : '';
             if (this.up) { if (why) this._hide(why); else { this._paint(r.eta); this._glass(); } }
