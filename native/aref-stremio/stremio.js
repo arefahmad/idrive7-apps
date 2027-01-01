@@ -312,6 +312,8 @@ function createStremio(o) {
             if (i < 0) throw fail('this episode is not listed any more', 'ENOMETA');
             it = episode(m, k.type, l[i], lib, seen[i]);
         } else it = view(m, k.type, lib);
+        it.inLib = !!(lib && inLib(lib)); it.cast = (m.cast || []).map((a) => text(a, 30)).slice(0, 4);
+        if (!it.art) it.art = pic(m.background);
         it.genres = (m.genres || m.genre || []).map((g) => text(g, 24)).slice(0, 4);
         if (num(m.imdbRating)) it.rating = num(m.imdbRating);
         return it;
@@ -328,8 +330,10 @@ function createStremio(o) {
     const streamsOf = new Map(), subsOf = new Map();       // key -> { at, list }
     const trim = (map) => { while (map.size > 12) map.delete(map.keys().next().value); };
     const streamId = (k) => (k.k === 'e' ? k.x : k.id);
-    async function streams(key, want, group) {
-        const k = parse(key), w = WANT[want] || WANT.auto;
+    async function streams(key, want, group, speed) {
+        const k = parse(key), w = Object.assign({}, WANT[want] || WANT.auto);
+        // (automatic: what the car's connection gave lately, with room to spare)
+        if (!WANT[want] || want === 'auto') { if (speed > 0) w.kbps = Math.max(1500, Math.min(w.kbps, Math.round(speed * 0.6))); if (w.kbps < 3000) w.h = 720; }
         let e = streamsOf.get(key);
         if (!e || now() - e.at > 10 * 60000) {
             const l = (await addons()).filter((a) => takes(a, 'stream', k.type, streamId(k)));
@@ -433,13 +437,25 @@ function createStremio(o) {
         x._mtime = iso();
         await put(x);
     }
+    /** in the library for good, or out of it (its place and marks stay, as in Stremio) */
+    async function keepIn(key, on) {
+        const x = await entry(key);
+        x.removed = !on; x.temp = false; x._mtime = iso();
+        await put(x);
+    }
+    /** out of "continue watching": its place is forgotten */
+    async function forget(key) {
+        const x = await entry(key);
+        x.state.timeOffset = 0; if (x.temp) x.removed = true; x._mtime = iso();
+        await put(x);
+    }
     async function image(u) {
         if (!pic(u)) throw new Error('not a picture');
         const r = await nx.request({ url: u, headers: { 'User-Agent': UA, Accept: 'image/jpeg' }, timeoutMs: 15000, maxBytes: 4 * 1024 * 1024 });
         if (r.status !== 200 || !r.body.length) throw new Error('no picture there');
         return r.body;
     }
-    return { linkCreate, linkRead, user, profileKey, use, sections, home, section, search, children, meta, next, streams, streamView, stream, subtitles, subtitleCues, progress, setWatched, image, addons, langName,
+    return { linkCreate, linkRead, user, profileKey, use, sections, home, section, search, children, meta, next, streams, streamView, stream, subtitles, subtitleCues, progress, setWatched, keepIn, forget, image, addons, langName,
         refresh: () => { Object.keys(keep).forEach((k) => { if (!/^meta/.test(k)) delete keep[k]; }); streamsOf.clear(); } };
 }
 

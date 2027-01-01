@@ -1,0 +1,23 @@
+'use strict';
+// The Stremio service's relay (native/aref-stremio/relay.js) against a server that cuts, stalls, limits and is slow per connection: the bytes must be right.
+//   node test/stremio_relay.test.js
+const http = require('http'), crypto = require('crypto'), { createNet } = require('../native/aref-stremio/netx'), { createRelay } = require('../native/aref-stremio/relay');
+const SIZE = 9 * 1024 * 1024 + 12345, file = crypto.randomBytes(SIZE); let mode = {}, conns = 0, most = 0, reqs = 0;
+const s = http.createServer((q, a) => { reqs++; const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range), f = +m[1], t = m[2] ? Math.min(+m[2], SIZE - 1) : SIZE - 1; if (q.url === '/r') { a.writeHead(302, { Location: '/f' }); return a.end(); } if (mode.status) { a.writeHead(mode.status); return a.end(); } if (mode.max && conns >= mode.max) { a.writeHead(429); return a.end(); }
+    conns++; most = Math.max(most, conns); let z = 0; const un = () => { if (!z) { z = 1; conns--; } }; a.on('close', un); a.on('finish', un); a.writeHead(206, { 'Content-Range': 'bytes ' + f + '-' + t + '/' + SIZE, 'Content-Length': t - f + 1 });
+    let at = f; const n = reqs; const step = () => { if (a.destroyed || q.socket.destroyed) return; if (mode.drop && n % 3 === 0 && at - f > 200000) { q.socket.destroy(); return; } if (mode.hang && n % 5 === 0 && at - f > 100000) return; if (at > t) return a.end(); const e = Math.min(t + 1, at + 65536); a.write(file.slice(at, e)); at = e; setTimeout(step, mode.slow || 0); }; step(); });
+const get = (u, from, to) => new Promise((ok, no) => { const q = http.get(Object.assign(require('url').parse(u), { headers: { Range: 'bytes=' + from + '-' + (to === undefined ? '' : to) } }), (r) => { const b = []; r.on('data', (d) => b.push(d)); r.on('end', () => ok({ s: r.statusCode, b: Buffer.concat(b), h: r.headers })); r.on('aborted', () => no(new Error('aborted'))); }); q.on('error', no); });
+let bad = 0; const ok = (c, n, m) => { console.log((c ? 'ok   ' : 'FAIL ') + n + (m !== undefined ? ' (' + m + ')' : '')); if (!c) bad++; };
+s.listen(0, '127.0.0.1', async () => {
+    const base = 'http://127.0.0.1:' + s.address().port, mk = (x) => createRelay(Object.assign({ nx: createNet({ systemDns: true }), log() {}, piece: 1 << 20, silentMs: 900, giveUpMs: 4000, ahead: 4 }, x));
+    let r = mk(), u = (await r.open({ url: base + '/r' })).url, g = await get(u, 0); ok(g.s === 206 && g.b.equals(file), 'the whole file, byte for byte', reqs + ' requests, ' + most + ' at once');
+    g = await get(u, 5000000, 5000999); ok(g.b.equals(file.slice(5000000, 5001000)), 'a part in the middle'); g = await get(u, SIZE - 700); ok(g.b.equals(file.slice(SIZE - 700)), 'the end'); g = await get(u, 10, 500000); ok(g.b.equals(file.slice(10, 500001)), 'back to the start');
+    mode = { drop: 1 }; r.drop(); u = (await r.open({ url: base + '/f' })).url; g = await get(u, 777); ok(g.b.equals(file.slice(777)), 'every third connection cut: still whole');
+    mode = { hang: 1 }; r.drop(); u = (await r.open({ url: base + '/f' })).url; g = await get(u, 0); ok(g.b.equals(file), 'connections that fall silent: still whole');
+    mode = { max: 2 }; r.drop(); u = (await r.open({ url: base + '/f' })).url; g = await get(u, 0); ok(g.b.equals(file), 'a source that allows two connections');
+    mode = { slow: 12 }; const one = mk({ lanes: 1 }); let t = Date.now(); u = (await one.open({ url: base + '/f' })).url; await get(u, 0); const t1 = Date.now() - t; r.drop(); t = Date.now(); u = (await r.open({ url: base + '/f' })).url; await get(u, 0); const t4 = Date.now() - t; ok(t4 < t1 * 0.5, 'a source slow per connection: several at once', t1 + ' ms with one, ' + t4 + ' ms with four; measured ' + r.state().kbps + ' kbit/s');
+    ok(r.state().held < 8 << 20, 'what lies behind is let go', Math.round(r.state().held / 1048576) + ' MB held');
+    mode = { status: 404 }; r.drop(); u = (await r.open({ url: base + '/f' })).url; g = await get(u, 0); ok(g.s === 502 && /404/.test(r.state().error), 'a file that is gone is said at once', r.state().error);
+    mode = {}; r.drop(); u = (await r.open({ url: base + '/f' })).url; const q = http.get(Object.assign(require('url').parse(u), { headers: { Range: 'bytes=0-' } }), (x) => { x.once('data', () => q.abort()); }); q.on('error', () => {}); await new Promise((z) => setTimeout(z, 400)); g = await get(u, 6000000); ok(g.b.equals(file.slice(6000000)), 'a request left halfway, then a skip'); const a = reqs, u2 = (await r.open({ url: base + '/f' })).url; await get(u2, 0, 9999); ok(reqs === a, 'the same film again: its start is still in memory');
+    r.close(); one.close(); s.close(); console.log(bad ? bad + ' FAILED' : 'all ok'); process.exit(bad ? 1 : 0);
+});

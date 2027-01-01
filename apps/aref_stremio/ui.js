@@ -63,6 +63,7 @@ function createUi(o) {
     const center = (opt) => Object.assign({ align: 'center' }, opt);
     const right = (opt) => Object.assign({ align: 'right' }, opt);
     const ui = { scrub: null, C };
+    let taps = null, flash = null;
 
     /* ---------- text ---------- */
     const fits = {};
@@ -323,6 +324,11 @@ function createUi(o) {
     function drawDetail(cv, A, x0) {
         const d = S.detail, w = A.right - x0;
         if (!d) return;
+        if (d.item && d.item.art) {
+            // its picture behind the page, on the right, fading into the page
+            const id = S.art(d.item.art, [800, 450]), bw = Math.round(w * 0.72), bh = Math.round(bw * 9 / 16), bx = A.right + 40 - bw;
+            if (id != null) { cv.clip(bx, 0, bw, W); cv.image(id, bx, 0, bw, bh); cv.noclip(); cv.fillRect(bx, 0, bw, bh, A_(C.bg, 0.55)); cv.gradientRect(bx, bh * 0.35, bw, bh * 0.65 + 1, [[0, A_(C.bg, 0)], [1, C.bg]]); if (typeof cv.hgradientRect === 'function') cv.hgradientRect(bx - 1, 0, bw * 0.5, bh, [[0, C.bg], [1, A_(C.bg, 0)]]); else for (let i = 0; i < 24; i++) cv.fillRect(bx - 1 + i * bw * 0.02, 0, bw * 0.02 + 1, bh, A_(C.bg, 1 - i / 24)); }
+        }
         back(cv, x0, A.y + 2);
         if (!d.item) {
             if (d.loading) spinner(cv, x0 + w / 2, A.y + 200); else message(cv, x0, A.y + 220, w, 'This did not load', d.error || '');
@@ -360,7 +366,10 @@ function createUi(o) {
             bx += bw + 14;
         }
         const seen = it.viewCount > 0 && !resume;
-        pill(cv, 'd_seen', bx, y, pillW(cv, seen ? 'Mark unwatched' : 'Mark watched', 20), 58, seen ? 'Mark unwatched' : 'Mark watched', () => S.markWatched(it, !seen), { size: 20 });
+        bx = pill(cv, 'd_seen', bx, y, pillW(cv, seen ? 'Mark unwatched' : 'Mark watched', 20), 58, seen ? 'Mark unwatched' : 'Mark watched', () => S.markWatched(it, !seen), { size: 20 }) + 14;
+        const rows_ = [{ label: it.inLib ? 'Take out of my library' : 'Add to my library', run: () => { S.picker = null; S.keepIn(it); } }].concat(it.viewOffset > 0 ? [{ label: 'Take out of Continue watching', run: () => { S.picker = null; S.forgetPlace(it); } }] : [])
+            .concat(ep && it.grandparentKey ? [{ label: 'All episodes', run: () => { S.picker = null; S.openShow(it.grandparentKey, it.grandparentTitle, it.parentKey); } }] : []);
+        pill(cv, 'd_more', bx, y, 92, 58, 'More', () => { S.picker = { title: it.title, scroll: 0, rows: rows_ }; }, { size: 20 });
         // the stream it plays from: the best of what the add-ons offer, or another one
         y += 78;
         if (!d.streams) { spinner(cv, tx + 20, y + 22); cv.text('Looking for streams...', tx + 50, y + 29, 18, C.grey, M); }
@@ -538,6 +547,19 @@ function createUi(o) {
         btn(cv, 'pk_out', 0, 0, W, fullH, () => { S.picker = null; }, 0);     // a tap beside it closes it (drawn last: the rows are asked first)
     }
 
+    /** the car's volume while it is turned, as in Car Lyrics: a speaker, the level as a bar, its number (S.vol: { n, at, until }; the car's own bar does not show over this screen) */
+    ui.volume = function (cv, A) {
+        const v = S.vol, t = now();
+        if (!v || t > v.until + 250) return;
+        const k = Math.max(0, Math.min(1, (t - v.at) / 160, (v.until + 250 - t) / 250)), w = 400, h = 60, x = Math.round(A.x + (A.right - A.x - w) / 2), y = A.y + 14, c = (al) => A_('#ffffff', al * k);
+        cv.roundRect(x, y, w, h, h / 2, A_('#26262e', 0.94 * k));
+        cv.roundRect(x + 27, y + 24, 8, 12, 2, c(1)); cv.quad([[x + 33, y + 24], [x + 43, y + 16], [x + 43, y + 44], [x + 33, y + 36]], c(1));
+        if (v.n === 0) { cv.line(x + 50, y + 23, x + 62, y + 37, 3, c(1)); cv.line(x + 62, y + 23, x + 50, y + 37, 3, c(1)); }
+        const bx = x + 74, bw = w - 74 - 70, f = Math.max(0, Math.min(1, v.n / v.max));
+        cv.roundRect(bx, y + h / 2 - 4, bw, 8, 4, c(0.25));
+        if (f > 0) cv.roundRect(bx, y + h / 2 - 4, Math.max(8, bw * f), 8, 4, c(1));
+        cv.text(String(v.n), x + w - 26, y + 39, 24, c(1), right(B));
+    };
     function toast(cv, A) {
         const t = S.toast;
         if (!t || now() >= t.until) return;
@@ -564,9 +586,18 @@ function createUi(o) {
         }
         mute = false;
         if (S.picker) drawPicker(cv, A, fullH);
-        toast(cv, A);
+        toast(cv, A); ui.volume(cv, A);
     };
     /** the page's list moved by dy px (a finger, or the controller turned on it); false at its end */
+    /** the pointer of the touch surface at x, y: what it is on lit up, then the pointer itself (a white dot in a soft dark ring) */
+    ui.pointer = function (cv, P, targets) {
+        if (!P.shown) return;
+        const T = ui.under(targets, P.x, P.y);
+        if (T && !/^(p_pic|pk_out)/.test(T.key)) { cv.roundRect(T.x - 2, T.y - 2, T.w + 4, T.h + 4, Math.min(20, T.h / 2), A_('#ffffff', 0.13)); }
+        cv.circle(P.x, P.y, 15, A_(C.black, 0.35)); cv.circle(P.x, P.y, P.down ? 8 : 10.5, '#ffffff');
+    };
+    /** the target a click at x, y goes to: the first drawn there, as a finger's tap */
+    ui.under = (targets, x, y) => (targets || []).filter((t) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)[0] || null;
     ui.scroll = function (dy) {
         if (!scrollOf) return false;
         const was = scrollOf.scroll;
@@ -586,7 +617,7 @@ function createUi(o) {
         player(cv, A, fullH);
         mute = false;
         if (S.picker) { ui.scrub = null; drawPicker(cv, A, fullH); }
-        toast(cv, A);
+        toast(cv, A); ui.volume(cv, A);
     };
     function player(cv, A, fullH) {
         ui.scrub = null;
@@ -594,8 +625,11 @@ function createUi(o) {
         const p = S.pb() || { state: 'idle' }, it = p.item, t = now();
         const allowed = env.pictureAllowed(), pic = env.videoReady() && typeof cv.video === 'function';
         const live = it && (p.state === 'playing' || p.state === 'buffering' || p.state === 'paused' || p.state === 'loading');
-        const v = p.video, sh = S.fill && v && v.w && v.h ? Math.max(fullH, W * v.h / v.w) : fullH;       // (fill: as wide as the screen, what hangs over is cut)
-        if (live && pic && allowed) cv.video(env.VID, 0, Math.round((fullH - sh) / 2), W, Math.round(sh));
+        const v = p.video, ar = v && v.w && v.h ? v.w / v.h : 16 / 9, how_ = S.view(), sar = W / fullH;
+        // fit: whole; fill: as wide (or as high) as the screen, what hangs over is cut; zoom: a third closer still; auto: a film nearly as wide as the screen fills it
+        const fills = how_ === 'fill' || how_ === 'zoom' || (how_ === 'auto' && ar >= 2.1), z = how_ === 'zoom' ? 1.34 : 1;
+        const vw = (fills ? Math.max(W, fullH * ar) : W) * z, vh = (fills ? Math.max(fullH, W / ar) : fullH) * z;
+        if (live && pic && allowed) cv.video(env.VID, Math.round((W - vw) / 2), Math.round((fullH - vh) / 2), Math.round(vw), Math.round(vh));
         const mid = fullH / 2, title = it ? (it.type === 'episode' ? clean(it.grandparentTitle || '') + '   ' + epTag(it) + '   ' + clean(it.title) : clean(it.title)) : '';
 
         // what the picture cannot say
@@ -629,23 +663,29 @@ function createUi(o) {
             // the subtitle on now, over the controls' shade
             const line = live && allowed && (p.state === 'playing' || p.state === 'paused') ? S.cueAt(S.position()) : null;
             if (line) {
-                const up = t < S.overlayUntil || p.state === 'paused' ? 190 : 34, rows = [];
-                clean(line.replace(/\n/g, ' | ')).split(' | ').forEach((l) => wrap(cv, l, 32, W - 400, B, 2).forEach((x) => rows.push(x)));
+                const up = t < S.overlayUntil || p.state === 'paused' ? 190 : 34, rows = [], fs = { small: 26, large: 42 }[env.subsize && env.subsize()] || 32, lh = Math.round(fs * 1.31);
+                clean(line.replace(/\n/g, ' | ')).split(' | ').forEach((l) => wrap(cv, l, fs, W - 400, B, 2).forEach((x) => rows.push(x)));
                 rows.slice(0, 4).forEach((l, i, r) => {
-                    const y = fullH - up - (r.length - 1 - i) * 42, lw = cv.textWidth(l, 32, B) + 28;
-                    cv.roundRect((W - lw) / 2, y - 33, lw, 43, 8, A_(C.black, 0.6));
-                    cv.text(l, W / 2, y, 32, C.text, center(B));
+                    const y = fullH - up - (r.length - 1 - i) * lh, lw = cv.textWidth(l, fs, B) + 28;
+                    cv.roundRect((W - lw) / 2, y - fs - 1, lw, lh + 1, 8, A_(C.black, 0.6));
+                    cv.text(l, W / 2, y, fs, C.text, center(B));
                 });
             }
         };
-        const toggle = () => btn(cv, 'p_pic', 0, 0, W, fullH, () => { S.overlayUntil = t < S.overlayUntil ? 0 : t + 6000; }, 0);
+        // a tap shows or hides the controls; two quick ones on the left or right third skip 10 s back or on, in the middle pause
+        const toggle = () => ['l', 'm', 'r'].forEach((side, i) => btn(cv, 'p_pic' + side, [0, 0.3, 0.7][i] * W, 0, [0.3, 0.4, 0.3][i] * W, fullH, () => {
+            const was = taps; taps = { side, at: now() };
+            if (was && was.side === side && now() - was.at < 380) { taps = null; S.overlayUntil = was.shown ? S.overlayUntil : 0; if (side === 'm') S.pauseResume(); else { S.skip(side === 'l' ? -10 : 10); flash = { side, at: now() }; } return; }
+            taps.shown = now() < S.overlayUntil; S.overlayUntil = taps.shown ? 0 : now() + 6000;
+        }, 0));
+        if (flash && t - flash.at < 700) { const fx = flash.side === 'l' ? W * 0.16 : W * 0.84; cv.circle(fx, mid, 54, A_(C.black, 0.5)); cv.text(flash.side === 'l' ? '-10 s' : '+10 s', fx, mid + 9, 25, C.text, center(B)); }
         if (!show) { sub_(); if (!it) back(cv, A.x, A.y); toggle(); return; }
 
         // the top: back, what plays, how
         cv.gradientRect(0, 0, W, 150, [[0, A_(C.black, 0.72)], [1, A_(C.black, 0)]]);
         back(cv, A.x, A.y);
         cv.text(fit(cv, title, 24, A.right - A.x - 420, B), A.x + 70, A.y + 35, 24, C.text, B);
-        const how = p.subError ? p.subError : [p.how, p.ahead > 3 && p.state === 'playing' ? p.ahead + ' s ahead' : null].filter(Boolean).join('   ');
+        const how = p.subError ? p.subError : [p.how, p.speed ? Math.round(p.speed / 1000) + ' Mbit/s' : null, p.ahead > 3 && p.state === 'playing' ? p.ahead + ' s ahead' : null].filter(Boolean).join('   ');
         if (how) cv.text(how, A.right, A.y + 35, 16, C.grey, right(M));
 
         // the bottom: the bar, the times, the buttons
@@ -685,7 +725,7 @@ function createUi(o) {
             const has = p.tracks || [], a_ = A_('#ffffff', 0.16);
             let lx = A.x;
             if (has.filter((x) => x.type === 'audio' && x.ok).length > 1) lx = pill(cv, 'p_audio', lx, cy - 24, 104, 48, 'Sound', () => S.chooseAudio(), { fill: a_, size: 18 }) + 12;
-            if (p.video) { lx = pill(cv, 'p_subs', lx, cy - 24, 128, 48, 'Subtitles', () => S.chooseSubtitles(), { fill: p.subtitle ? C.accent : a_, size: 18 }) + 12; pill(cv, 'p_fill', lx, cy - 24, 86, 48, S.fill ? 'Fit' : 'Fill', () => { S.fill = !S.fill; }, { fill: a_, size: 18 }); }
+            if (p.video) { lx = pill(cv, 'p_subs', lx, cy - 24, 128, 48, 'Subtitles', () => S.chooseSubtitles(), { fill: p.subtitle ? C.accent : a_, size: 18 }) + 12; pill(cv, 'p_fill', lx, cy - 24, 92, 48, 'Zoom', () => S.nextView(), { fill: S.view() === 'fill' || S.view() === 'zoom' ? C.accent : a_, size: 18 }); }
             pill(cv, 'p_stop', A.right - 120, cy - 24, 120, 48, 'Stop', () => S.stop(), { fill: A_('#ffffff', 0.16), size: 18 });
         }
         toggle();

@@ -49,6 +49,7 @@
  * MGU_EVEN         1: the compressor on from the start
  * MGU_AUDIO_INDEX  (aref-stremio) the sound's stream number in the file ("tracks" lists them); else the best one that plays
  * MGU_SUB_INDEX    (aref-stremio) a text subtitle's stream number: its lines are told as "cue" events, the app draws them
+ * MGU_REBUFFER_MS  (aref-stremio) queued before it goes on after the stream ran dry (default: the prebuffer)
  * MGU_AHEAD_S, MGU_AHEAD_MB   (aref-stremio) a film is read this far ahead of the picture (default 6 s, 40 MiB)
  * MGU_SUB_DUMP     <path>: with MGU_VIDEO_OFF, the first pictures a subtitle is on are written as I420 (a grey picture
  *                  with the subtitle laid over), <path>-<n>.yuv, the picture's size: tests
@@ -917,6 +918,7 @@ void control_thread() {
     g_vq.wake(); g_aq.wake();
 }
 
+double g_re = 0;                        /* MGU_REBUFFER_MS: queued before it goes on after the stream ran dry (0: g_pre) */
 double g_ahead = kAhead;
 size_t g_maxbytes = kMaxBytes;
 /* ---------- the stream ---------- */
@@ -946,7 +948,7 @@ bool room() {
 void refill_check() {
     if (!g_clock.stalled()) return;
     const double span = g_has_video ? g_vq.span() : g_aq.span();
-    if (span >= g_pre || g_vq.eof()) g_clock.set_stalled(false);
+    if (span >= (g_re > 0 ? g_re : g_pre) || g_vq.eof()) g_clock.set_stalled(false);
 }
 
 const char *state() {
@@ -1043,6 +1045,7 @@ int main() {
         if (sscanf(sz, "%ux%u", &w, &h) == 2 && w >= 16 && h >= 16 && w <= 2048 && h <= 2048) g_maxw = w & ~1u, g_maxh = h & ~1u;
     }
     if (const char *pb = getenv("MGU_PREBUFFER_MS")) if (atoi(pb) >= 0 && atoi(pb) <= 10000) g_pre = atoi(pb) / 1000.0;
+    if (const char *rb = getenv("MGU_REBUFFER_MS")) if (atoi(rb) >= 200 && atoi(rb) <= 30000) g_re = atoi(rb) / 1000.0;
     if (const char *sb = getenv("MGU_SUBS")) if (!strcmp(sb, "0")) g_subs_on = false;
     if (const char *gd = getenv("MGU_GAIN_DB")) { const double db = atof(gd); g_gain_cdb = (int) lrint((db < 0 ? 0 : db > 15 ? 15 : db) * 100); }
     if (const char *ev = getenv("MGU_EVEN")) if (!strcmp(ev, "1")) g_even = true;

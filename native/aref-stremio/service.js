@@ -27,9 +27,10 @@ const crypto = require('crypto');
 const { fork } = require('child_process');
 const { createPlayer } = require('./player');
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const IDLE_MS = 10 * 60 * 1000;
 const WATCH_MS = 90 * 1000;
+const PAUSE_MS = 12 * 1000;
 const NET_UID = 13288;    // component.json "uids": the only uid of this tool mgu-uplink routes
 const LOG_LINES = 60;
 const PLAYING = ['loading', 'playing', 'buffering'];
@@ -50,6 +51,7 @@ function createService(opts) {
         playerArgs: undefined, playerCwd: undefined,
         videoPath: undefined,
         watchMs: WATCH_MS,
+        pauseMs: PAUSE_MS,
             }, opts || {});
     const now = o.now;
     const lines = [];
@@ -146,7 +148,7 @@ function createService(opts) {
 
     /* ---------- the client (internet uid) ---------- */
     let child = null, childStarts = 0;
-    const runMsg = () => ({ op: 'run', account: { key: account.key, master: account.master } });
+    const runMsg = () => ({ op: 'run', account: { key: account.key, master: account.master }, speed: (readJson('speed.json') || {}).kbps || 0 });
     function startChild() {
         if (child) return;
         childStarts++;
@@ -181,6 +183,7 @@ function createService(opts) {
         else if (m.ev === 'status') st.client = m.status;
         else if (m.ev === 'ready') log('client running as uid ' + m.uid);
         else if (m.ev === 'playback') st.playback = m.status;
+        else if (m.ev === 'speed') { try { writeJson('speed.json', { kbps: Number(m.kbps) || 0, at: now() }); } catch (e) { /* next time */ } }
         else if (m.ev === 'answer' && asks[m.id]) { asks[m.id](m); delete asks[m.id]; }
         else if (m.ev === 'player-start') player.start(m.id, m.env);
         else if (m.ev === 'player-ctl') player.ctl(m.id, m.line);
@@ -246,6 +249,7 @@ function createService(opts) {
             if (ready() && (account.profiles || []).length > 1) {
                 toChild({ op: 'signout' }); st.playback = null;
                 account.key = null; account.profile = null; saveAccount(); signReset();
+                try { fs.unlinkSync(file('home.json')); } catch (e) { /* none */ }
                 st.client = { state: 'signed-out' };
             }
         } else if (cmd === 'signout') {
@@ -253,12 +257,14 @@ function createService(opts) {
                 log('signing out (this car\'s sign-in is deleted here)');
                 toChild({ op: 'signout' });
                 account = null;
-                try { fs.unlinkSync(file('account.json')); } catch (e) { /* none */ }
+                ['account.json', 'home.json'].forEach((n) => { try { fs.unlinkSync(file(n)); } catch (e) { /* none */ } });
                 artForget(); st.playback = null; signReset();
                 st.client = { state: 'signed-out' };
             }
         } else if (cmd === 'home') {
-            return wrap(ask('home', {}, 40000), { sections: [], deck: [], recent: [] });
+            // (the last home page at once, where the app asks for it: the real one follows)
+            if (m.kept) return (ready() && readJson('home.json')) || { sections: [], deck: [], recent: [], none: true };
+            return wrap(ask('home', {}, 40000).then((v) => { try { writeJson('home.json', v); } catch (e) { /* only a shortcut */ } return v; }), { sections: [], deck: [], recent: [] });
         } else if (cmd === 'section') {
             const q = { key: String(m.key).slice(0, 400), sort: String(m.sort || 'added'), unwatched: m.unwatched === true, start: Math.max(0, Number(m.start) || 0), size: Math.max(1, Math.min(120, Number(m.size) || 60)) };
             return wrap(ask('section', q, 40000), { total: 0, start: q.start, items: [] });
@@ -268,6 +274,8 @@ function createService(opts) {
             return wrap(ask('meta', { key: String(m.key) }, 30000), { item: null });
         } else if (cmd === 'streams' && isKey(m.key)) {
             return wrap(ask('streams', { key: String(m.key), quality: String(m.quality || 'auto') }, 45000), { key: String(m.key), items: [] });
+        } else if ((cmd === 'keep' || cmd === 'forget') && isKey(m.key)) {
+            return wrap(ask(cmd, { key: String(m.key), on: m.on !== false }, 20000));
         } else if (cmd === 'cues') {
             return wrap(ask('cues', { gen: Number(m.gen) || 0, from: Number(m.from) || 0 }, 10000), { gen: 0, from: 0, list: [] });
         } else if (cmd === 'search') {
@@ -328,14 +336,15 @@ function createService(opts) {
         startChild();
         if (ready()) toChild(runMsg());
         idleTimer = setInterval(() => {
-            // a film nobody asks about (the app closed or crashed): stopped
+            // the app has not asked for a while (left, closed by the car, crashed): the film waits; later it is stopped
+            if (playing() && now() - lastReq > o.pauseMs) { log('the app is gone: the film pauses'); toChild({ op: 'pause' }); }
             if (st.playback && st.playback.state !== 'idle' && now() - lastReq > o.watchMs) {
                 log('the app has not asked for ' + Math.round(o.watchMs / 1000) + ' s: stopping the film');
                 toChild({ op: 'playback-stop' });
             }
             if (signing() && now() - lastReq > o.watchMs) { signReset(); toChild({ op: 'link-cancel' }); }
             if (!playing() && !signing() && now() - lastReq > IDLE_MS) { log('idle: ending'); stop(0); }
-        }, Math.min(30000, Math.max(1000, Math.round(o.watchMs / 3))));
+        }, Math.min(3000, Math.max(1000, Math.round(o.watchMs / 3))));
     }
     function stop(code) {
         if (stopping) return;

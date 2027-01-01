@@ -1,7 +1,7 @@
 {
   "id": "aref-stremio",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "GPL-3.0-or-later",
   "title": "Stremio service",
   "description": "For the app Stremio (unofficial): films and shows from your own Stremio account and add-ons on the head unit. Sign in by a link on your phone; what you began on the phone goes on in the car. The film is opened on the car itself, decoded on the GPU (H.264, H.265) into mgu-render's frame file, and played into SmartXbar's CarLife input. Its internet goes through mgu-uplink, as uid 13288 only; the player runs as nobody. Needs an add-on that gives direct links (a debrid service, or free sources): nothing is torrented. Built on Drivefin's service and tvh-player (GPL-3.0-or-later).",

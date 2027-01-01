@@ -33,7 +33,10 @@ const sink = {
     ctl(id, line) { send({ ev: 'player-ctl', id, line }); },
     stop(id) { send({ ev: 'player-stop', id }); },
 };
-const ps = createSession({ sm, relay, log, sink });
+// what the connection gave lately (kbit/s): kept by the parent, for the next film's choice of stream
+let speed = 0;
+const ps = createSession({ sm, relay, log, sink, speed: () => speed });
+setInterval(() => { const r = relay.state(), k = r && r.kbps; if (k > 0 && Math.abs(k - speed) > speed * 0.15) { speed = k; send({ ev: 'speed', kbps: k }); } }, 5000);
 const offline = (e) => (e && (e.code === 'EOFFLINE' || e.code === 'ENODNS') ? 'No internet: connect the head unit (MGU Store, Settings) and try again' : String(e && e.message || e));
 
 /* ---------- the account ---------- */
@@ -113,7 +116,9 @@ async function answer(m) {
     case 'section': return sm.section(String(m.key), { sort: m.sort, unwatched: !!m.unwatched, start: m.start, size: m.size });
     case 'children': return { key: String(m.key), items: await sm.children(m.key, m.of || null) };
     case 'meta': return { item: await sm.meta(m.key) };
-    case 'streams': { const r = await sm.streams(m.key, m.quality); return { key: m.key, items: r.list.slice(0, 40).map(sm.streamView) }; }
+    case 'keep': await sm.keepIn(m.key, !!m.on); return { key: String(m.key), on: !!m.on };
+    case 'forget': await sm.forget(m.key); return { key: String(m.key) };
+    case 'streams': { const r = await sm.streams(m.key, m.quality, null, speed); return { key: m.key, items: r.list.slice(0, 40).map(sm.streamView) }; }
     case 'search': return { q: String(m.q || ''), items: await sm.search(String(m.q || '')) };
     case 'cues': return ps.cues(m.gen, m.from);
     case 'art': {
@@ -128,7 +133,7 @@ async function answer(m) {
 process.on('message', (m) => {
     if (!m || typeof m.op !== 'string') return;
     switch (m.op) {
-    case 'run': run(m.account); break;
+    case 'run': if (m.speed > 0) speed = Number(m.speed); run(m.account); break;
     case 'link-start': linkStart(); break;
     case 'link-cancel': linkCancel(); break;
     case 'profile': profile(m); break;
