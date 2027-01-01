@@ -19,7 +19,31 @@
 const KB = require('./keyboard');
 
 const PLAYING = ['loading', 'playing', 'buffering'];
-const POSTER = { grid: [148, 222], detail: [208, 312], card: [112, 168] };
+// the pictures' sizes: as drawn (w, h, the corners' radius r), and in pixels (pw, ph: the page is drawn 1.165 times as large)
+const size_ = (w, h, r) => ({ w, h, r, pw: Math.round(w * 1.165), ph: Math.round(h * 1.165) });
+const POSTER = { grid: size_(146, 219, 12), detail: size_(260, 390, 16), wide: size_(304, 171, 14), still: size_(176, 99, 12), small: size_(52, 78, 7), face: size_(190, 190, 95), mini: size_(30, 30, 15) };
+/** round corners in a picture's own pixels: towards black, which is the page (whole pixels: every renderer shows them alike) */
+function roundOff(px, w, h, r) {
+    const n = Math.ceil(r);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const k = Math.max(0, Math.min(1, r + 0.5 - Math.hypot(r - x - 0.5, r - y - 0.5)));
+        if (k >= 1) continue;
+        [[x, y], [w - 1 - x, y], [x, h - 1 - y], [w - 1 - x, h - 1 - y]].forEach((q) => { const i = (q[1] * w + q[0]) * 4; for (let c = 0; c < 3; c++) px[i + c] = Math.round(px[i + c] * k); });
+    }
+}
+/** the wide picture's soft edges, the same way: dark to the left, under the words, and at its foot */
+function soften(px, w, h) {
+    const ease = (v) => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); }, fx = [];
+    for (let x = 0; x < w; x++) fx.push(0.9 * ease((x / w - 0.02) / 0.68));
+    for (let y = 0; y < h; y++) {
+        const fy = ease((1 - y / h) / 0.5);
+        for (let x = 0; x < w; x++) {
+            // (a grain of under one step: no bands in the dark part)
+            const k = fx[x] * fy, g = ((x * 7 + y * 13) % 16) / 16, i = (y * w + x) * 4;
+            px[i] = px[i] * k + g; px[i + 1] = px[i + 1] * k + g; px[i + 2] = px[i + 2] * k + g;
+        }
+    }
+}
 const SLOTS = 44, SLOT_ID0 = 200;     // mgu-render: 64 pictures per app at most, the kit's own among them
 const HOME_MS = 3 * 60000, LIST_MS = 5 * 60000;
 const PAGE_SIZE = 60;
@@ -368,7 +392,7 @@ function createStore(o) {
     /** the picture id of poster `path` at `size`, or null while it is being made (ask again next frame) */
     function art(path, size) {
         if (!path) return null;
-        const k = path + '|' + size[0];
+        const k = path + '|' + size.pw;
         const e = arts[k];
         if (e) { if (e.id != null) { e.at = now(); return e.id; } if (e.none && now() > e.until) delete arts[k]; return null; }
         arts[k] = { loading: true };
@@ -376,7 +400,13 @@ function createStore(o) {
         pumpArt();
         return null;
     }
-    /** a title's wide picture behind its page: one place for it, whichever title is open (each is 1.4 MB; the renderer's room for pictures is small) */
+    /** a wide picture for a title of "continue watching", whose library entry has only a poster: by its IMDb number, from where Stremio's own pictures come; else null */
+    function wide(it) {
+        if (it.art) return it.art;
+        const m = /~(tt\d+)(~|$)/.exec(it.key || '');
+        return m ? 'https://images.metahub.space/background/medium/' + m[1] + '/img' : null;
+    }
+    /** a title's wide picture behind its page: one place for it, whichever title is open (each is 2 MB; the renderer's room for pictures is small) */
     const BACK_ID = SLOT_ID0 - 1, back_ = { path: null, have: null };
     function backdrop(path, w, h) {
         if (!path) return null;
@@ -385,7 +415,7 @@ function createStore(o) {
             ask({ cmd: 'art', path, w, h }, 40000).then((r) => {
                 if (back_.path !== path || !r || !r.img) return;
                 const rgba = Buffer.from(r.img, 'base64');
-                if (r.w === w && r.h === h && rgba.length === w * h * 4) { setImage(BACK_ID, w, h, rgba); back_.have = path; }
+                if (r.w === w && r.h === h && rgba.length === w * h * 4) { soften(rgba, w, h); setImage(BACK_ID, w, h, rgba); back_.have = path; }
             }).then(() => {}, () => { if (back_.path === path) back_.path = null; });
         }
         return back_.have === path ? BACK_ID : null;
@@ -394,8 +424,8 @@ function createStore(o) {
         while (artBusy < 2 && artQueue.length) {
             const q = artQueue.pop();           // the newest first: what is on screen now
             artBusy++;
-            ask({ cmd: 'art', path: q.path, w: q.size[0], h: q.size[1] }, 40000).then((r) => {
-                if (!r || !r.img || r.w !== q.size[0] || r.h !== q.size[1]) { arts[q.k] = { none: true, until: now() + 120000 }; return; }
+            ask({ cmd: 'art', path: q.path, w: q.size.pw, h: q.size.ph }, 40000).then((r) => {
+                if (!r || !r.img || r.w !== q.size.pw || r.h !== q.size.ph) { arts[q.k] = { none: true, until: now() + 120000 }; return; }
                 const rgba = Buffer.from(r.img, 'base64');
                 if (rgba.length !== r.w * r.h * 4) { arts[q.k] = { none: true, until: now() + 120000 }; return; }
                 let slot = slotUse.length < SLOTS ? slotUse.length : -1;
@@ -405,6 +435,7 @@ function createStore(o) {
                     delete arts[slotUse[slot]];
                 }
                 slotUse[slot] = q.k;
+                roundOff(rgba, r.w, r.h, q.size.r * 1.165);
                 setImage(SLOT_ID0 + slot, r.w, r.h, rgba);
                 arts[q.k] = { id: SLOT_ID0 + slot, at: now() };
             }).then(() => {}, () => { arts[q.k] = { none: true, until: now() + 30000 }; }).then(() => { artBusy--; pumpArt(); });
@@ -437,7 +468,7 @@ function createStore(o) {
         go, top, back, loadHome, openLibrary, libMore, reloadLibrary, setSort, toggleUnwatched, openShow, selectSeason, loadDetail, loadStreams, chooseStream, open, cueAt, keepIn, forgetPlace, subtitleLook, view, nextView, away,
         markWatched, chooseAudio, chooseSubtitles,
         play, pauseResume, position, seek, skip, stop, playNext, cancelNext,
-        runSearch, key, art, backdrop, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
+        runSearch, key, art, wide, backdrop, signStep, profile, switchProfile, linkStart, linkCancel, signOut,
     });
 }
 

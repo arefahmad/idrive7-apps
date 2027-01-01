@@ -29,7 +29,7 @@ const { createCarAudio } = require('./caraudio');
 const { createFullView } = require('./fullview');
 const { createPad, createMode, MODE } = require('./pad');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const W = 1600, H = 520;
 const VID = 7, VIDEO_FILE = '/dev/shm/mgu-video-aref-stremio';
 const VOL_MAX = 60, VOL_HOLD_MS = 1800;        // (as in Car Lyrics)
