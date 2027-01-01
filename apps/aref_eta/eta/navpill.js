@@ -13,7 +13,7 @@ const path = require('path');
 const { Canvas } = require('./kit/canvas');
 const ICONS = require('./navicons');
 
-const W = 384, PAD = 14, FOOT = 692, CX = 960, HN = 66, HT = 92, HL = 126, HM = HL;          // (px of the cluster; the ends of BMW's line: x 764 and 1161)
+const W = 384, PAD = 14, FOOT = 696, CX = 960, HN = 82, HT = 106, HL = 146, HM = HL;          // (px of the cluster; the ends of BMW's line: x 764 and 1161)
 const RECT = { x: CX - W / 2 - PAD, y: FOOT - HM - PAD, w: W + 2 * PAD, h: HM + 2 * PAD };
 const TURN = '/dev/shm/waze-next-turn.json', GLASS = '/dev/shm/waze-map-glass.rgba', OWN = '/dev/shm/waze-own-turn', TOOL = '/var/opt/waze-on-cluster/current';
 const GW = 72, GH = 16, OWN_MS = 4000, MAP_MS = 125, GROW_MS = 260, IN_MS = 220, OUT_MS = 110, NEAR_M = 300, NEAR_OUT_M = 420;
@@ -21,7 +21,7 @@ const GW = 72, GH = 16, OWN_MS = 4000, MAP_MS = 125, GROW_MS = 260, IN_MS = 220,
 const FS = '#version 100\nprecision highp float;varying vec2 v_uv;uniform sampler2D u_map;uniform sampler2D u_txt;uniform float u_h;uniform float u_a;uniform float u_t;uniform float u_on;'
     + 'const vec2 S=vec2(' + RECT.w + '.0,' + RECT.h + '.0);'
     + 'void main(){vec2 q=v_uv*S-vec2(' + PAD + '.0);'                                   // px from the tallest pill's top left
-    + 'float top=' + HM + '.0-u_h;vec2 c=vec2(' + (W / 2) + '.0,top+u_h*0.5);float r=min(u_h*0.5,33.0);'
+    + 'float top=' + HM + '.0-u_h;vec2 c=vec2(' + (W / 2) + '.0,top+u_h*0.5);float r=min(u_h*0.5,41.0);'
     + 'vec2 b=abs(q-c)-(vec2(' + (W / 2) + '.0,u_h*0.5)-r);float d=length(max(b,0.0))+min(max(b.x,b.y),0.0)-r;'
     + 'float m=clamp(0.5-d,0.0,1.0),y=clamp((q.y-top)/u_h,0.0,1.0);'
     + 'vec3 g=texture2D(u_map,vec2(clamp(q.x/' + W + '.0,0.0,1.0),0.06+0.88*y)).rgb;float l=dot(g,vec3(0.3333));g=(vec3(l)+(g-l)*1.3)*1.03;'
@@ -93,22 +93,39 @@ function draw(m, fonts) {
     cv.clear([0, 0, 0, 0]);
     const t = m.turn, E = (m.eta || []).slice(0, 3), col = (p) => (p.c && COL[p.c]) || WHITE, f = HM;
     const min = E.filter((p) => p.k === 'min')[0], arr = E.filter((p) => p.k === 'arrival')[0] || E.filter((p) => p !== min)[0];
-    /** the arrival in short: the time over the minutes, in the traffic's colour */
+    /** the arrival in short: the time over the minutes, in the traffic's colour (as large as the turn's own words: Aref, Jan 1, "text is small") */
     const brief = (x, y) => {
-        if (arr) cv.text(arr.v, x, y, 26, arr === min ? col(arr) : WHITE, C(B));
-        if (min && min !== arr) cv.text(min.v + ' ' + (min.label || min.u || ''), x, y + 21, 17, col(min), C(M));
+        if (arr) cv.text(arr.v, x, y, 30, arr === min ? col(arr) : WHITE, C(B));
+        if (min && min !== arr) cv.text(min.v + ' ' + (min.label || min.u || ''), x, y + 26, 22, col(min), C(B));
     };
     const line = (x, y, h) => cv.roundRect(x, y, 1.5, h, 0.75, [255, 255, 255, 62]);
+    /** "Exit 39" as on the sign, a thin frame, from x on the line whose baseline is y; its width, or 0 when it does not fit before `end` */
+    const sign = (x, y, size, end) => {
+        if (!t || !t.exit) return 0;
+        const s = 'Exit ' + t.exit, w = cv.textWidth(s, size, B) + size * 0.8, h = Math.round(size * 1.5), top = Math.round(y - size * 1.1);
+        if (x + w > end) return 0;
+        cv.roundRect(x, top, w, h, 8, [255, 255, 255, 235]); cv.text(s, x + w / 2, y, size, [16, 40, 30, 255], C(B));
+        return w;
+    };
+    /** the road, the exit's number before it when it is not shown above */
+    const roadLine = (x, y, size, end, done) => {
+        const s = t.exit && !done ? 'Exit ' + t.exit : '', road = s && /^exit\b/i.test(t.road) ? '' : t.road;
+        if (s) { cv.text(s, x, y, size, WHITE, B); x += cv.textWidth(s, size, B) + size * 0.4; }
+        if (road && x + size * 2 < end) cv.text(fit(cv, road, size, end - x, M), x, y, size, WHITE, M);
+    };
+    // (close to an exit the arrival leaves its room to the exit's number)
+    const SIDE = 268, big = m.size === 'near' && t && t.exit, side = E.length && !big ? SIDE : W - 18, mid = (SIDE + W - 8) / 2;
     if (m.size === 'near' && t) {
-        const z = icon(cv, t, 20, f - 72) ? 80 : 24, side = E.length ? 262 : W - 16;
-        if (t.distance) cv.text(fit(cv, t.distance, 38, side - z - 8, B), z, f - 42, 38, WHITE, B);
-        if (t.road) cv.text(fit(cv, t.road, t.distance ? 22 : 26, side - z - 8, M), z, f - (t.distance ? 16 : 37), t.distance ? 22 : 26, WHITE, M);
-        if (E.length) { line(side, f - 72, 52); brief((side + W - 10) / 2, f - 46); }
+        const z = icon(cv, t, 20, f - 53 - ICONS.H / 2) ? 82 : 26;
+        if (t.distance) cv.text(fit(cv, t.distance, 46, side - z - 8, B), z, f - 50, 46, WHITE, B);
+        const done = t.distance ? sign(z + cv.textWidth(t.distance, 46, B) + 18, f - 55, 28, side) : 0;
+        if (t.road || t.exit) roadLine(z, f - (t.distance ? 20 : 43), t.distance ? 25 : 30, side - 8, done);
+        if (E.length && !big) { line(side, f - 83, 60); brief(mid, f - 56); }
         return cv;
     }
-    const low = m.size === 'lanes' ? 2 : 0;
+    const low = m.size === 'lanes' ? 3 : 0;
     if (m.size === 'lanes' && m.lanes) {
-        const L = m.lanes, n = L.length, cw = Math.min(70, (W - 36) / n), x0 = W / 2 - n * cw / 2, y = f - HL + 32;
+        const L = m.lanes, n = L.length, cw = Math.min(70, (W - 36) / n), x0 = W / 2 - n * cw / 2, y = f - HL + 34;
         L.forEach((l, i) => {
             const x = x0 + (i + 0.5) * cw, two = l.go.length + l.more.length > 1, dim = [255, 255, 255, 92];
             if (l.on) cv.roundRect(x - cw / 2 + 3, y - 23, cw - 6, 46, 13, [255, 255, 255, 44]);
@@ -117,26 +134,18 @@ function draw(m, fonts) {
             l.go.forEach((d) => arrow(cv, x, y, d, l.on ? WHITE : dim, sh(d)));
             if (!l.go.length && !l.more.length) stroke(cv, [[x, y + 12], [x, y - 12]], 4, dim);
         });
-        cv.roundRect(24, f - HL + 62, W - 48, 1, 0.5, [255, 255, 255, 50]);
+        cv.roundRect(24, f - HL + 65, W - 48, 1, 0.5, [255, 255, 255, 50]);
     }
     if (!t) {
-        const cw = (W - 60) / Math.max(1, E.length);
-        E.forEach((p, i) => { const x = 30 + cw * (i + 0.5); cv.text(p.v, x, f - 33, 27, col(p), C(B)); cv.text(p.label || p.u || '', x, f - 12, 16, SOFT, C(M)); });
+        const cw = (W - 44) / Math.max(1, E.length), sz = E.some((p) => cv.textWidth(p.v, 37, B) > cw - 8) ? 30 : 37;
+        E.forEach((p, i) => { const x = 22 + cw * (i + 0.5); cv.text(p.v, x, f - 39, sz, col(p), C(B)); cv.text(p.label || p.u || '', x, f - 15, 20, SOFT, C(M)); });
         return cv;
     }
-    const z = icon(cv, t, 16, f - 59 + low) ? 68 : 22, wide = m.size !== 'lanes', side = !E.length ? W - 14 : wide ? 182 : 262;
-    if (t.distance) cv.text(fit(cv, t.distance, 26, side - z - 6, B), z, f - (t.road ? 34 : 24) + low, 26, WHITE, B);
-    if (t.road) cv.text(fit(cv, t.road, t.distance ? 17 : 20, side - z - 6, M), z, f - (t.distance ? 13 : 26) + low, t.distance ? 17 : 20, WHITE, M);
-    if (E.length) {
-        line(side, f - 53 + low, 40);
-        if (!wide) brief((side + W - 10) / 2, f - 34 + low);
-        else {
-            // each as wide as its words, the room between them shared evenly
-            const sz = E.length > 2 && E.reduce((a, p) => a + p.v.length, 0) > 9 ? 24 : 26, ws = E.map((p) => Math.max(cv.textWidth(p.v, sz, B), cv.textWidth(p.label || p.u || '', 15, M))), x0 = side + 13, room = W - 22 - x0, gap = Math.max(4, (room - ws.reduce((a, b) => a + b, 0)) / Math.max(1, E.length - 1));
-            let x = E.length > 1 ? x0 : x0 + (room - ws[0]) / 2;
-            E.forEach((p, i) => { cv.text(p.v, x + ws[i] / 2, f - 34, sz, col(p), C(B)); cv.text(p.label || p.u || '', x + ws[i] / 2, f - 13, 15, SOFT, C(M)); x += ws[i] + gap; });
-        }
-    }
+    const z = icon(cv, t, 18, f - 41 - ICONS.H / 2 + low) ? 74 : 26;
+    if (t.distance) cv.text(fit(cv, t.distance, 34, side - z - 6, B), z, f - (t.road || t.exit ? 42 : 29) + low, 34, WHITE, B);
+    const done = t.distance ? sign(z + cv.textWidth(t.distance, 34, B) + 10, f - 45 + low, 19, side - 5) : 0;
+    if (t.road || t.exit) roadLine(z, f - (t.distance ? 16 : 32) + low, t.distance ? 22 : 27, side - 6, done);
+    if (E.length) { line(side, f - 66 + low, 50); brief(mid, f - 44 + low); }
     return cv;
 }
 
@@ -157,7 +166,7 @@ class NavPill {
     hosting() { return false; }
     status() { /* (nothing of the map is hosted here) */ }
     readTurn() {
-        try { const t = this.o.readTurn ? this.o.readTurn() : JSON.parse(fs.readFileSync(TURN, 'utf8')); return t && t.kind && t.kind !== 'none' ? { kind: String(t.kind), exit_deg: Number(t.exit_deg) || 0, distance: String(t.distance || '').trim(), road: String(t.road || '').trim() } : null; } catch (e) { return null; }
+        try { const t = this.o.readTurn ? this.o.readTurn() : JSON.parse(fs.readFileSync(TURN, 'utf8')); return t && t.kind && t.kind !== 'none' ? { kind: String(t.kind), exit_deg: Number(t.exit_deg) || 0, distance: String(t.distance || '').trim(), road: String(t.road || '').trim(), exit: /^\d{1,4}[A-Z]?([-\/][A-Z])?$/.test(t.exit) ? t.exit : '', text: String(t.text || '') } : null; } catch (e) { return null; }
     }
     tool() {
         if (this.o.tool) return this.o.tool();
@@ -214,7 +223,7 @@ class NavPill {
     }
     /** what the pill says now: { size, turn, lanes, eta } */
     model(eta) {
-        const t = this.now(), tn = this.readTurn(), key = tn ? tn.kind + '|' + tn.road : '';
+        const t = this.now(), tn = this.readTurn(), key = tn ? tn.kind + '|' + tn.road + '|' + (tn.exit || '') : '';
         const v = this.o.lanes ? this.o.lanes() : null;
         if (v !== this.laneV) { this.laneV = v; this.laneAt = t; }
         // another turn than the lanes were for: they go, unless they came with it
@@ -223,6 +232,8 @@ class NavPill {
         this.near = m !== null && (this.near ? m <= NEAR_OUT_M : m <= NEAR_M);
         const L = tn && this.laneV !== this.laneOld ? lanes(this.laneV) : null;
         this.turn = tn;
+        // (an exit whose number the phone's text does not have: its text in the log once, to read it right)
+        if (tn && /^exit_/.test(tn.kind) && key !== this.exitSaid) { this.exitSaid = key; this.o.note('nav pill: exit ' + (tn.exit || 'without a number: "' + tn.text.slice(0, 120) + '"')); }
         return { size: L ? 'lanes' : this.near ? 'near' : 'normal', turn: tn, lanes: L, eta: eta || [] };
     }
     _words(d) {
