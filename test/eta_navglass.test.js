@@ -24,7 +24,7 @@ function rig(o) {
     r.cr = Object.assign({ ready: true, hostLayers: true, hostWindow: true, hostLayout: true, hostCard: true, image: (x) => { r.vis[n] = false; r.img = x; return n++; }, pixels() {}, drop: (i) => delete r.vis[i], set: (i, x) => { if (x.visible !== undefined) r.vis[i] = x.visible; }, status() {},
         host: (i, x) => { r.host = x; r.hosts = (r.hosts || 0) + 1; }, unhost: () => { r.host = null; } }, o);
     r.g = new G.NavGlass({ cr: () => r.cr, on: () => true, route: () => r.route, mapShown: () => r.map, foreign: () => r.foreign, popup: () => r.pop, fonts: () => fonts, owner: 'aref_hub', register: (a, l, cb) => { r.regs++; cb(r.regErr ? new Error('old') : null); }, note: (x) => r.notes.push(x),
-        covering: (c) => { r.cover = c; }, now: () => r.t, later: (fn, ms) => r.q.push([r.t + ms, fn]), readTurn: () => r.turn });
+        covering: (c) => { r.cover = c; }, now: () => r.t, later: (fn, ms) => r.q.push([r.t + ms, fn]), readTurn: () => r.turn, hasTool: () => !r.old });
     r.run = (ms, live) => { for (const e = r.t + ms; r.t < e;) { r.t += 20; r.q.filter((x) => x[0] <= r.t).forEach((x) => { r.q.splice(r.q.indexOf(x), 1); x[1](); }); if (r.t % 500 === 0) r.g.tick();
         if (r.host && r.t % 260 === 0) r.g.status('layer 9 video of waze-on-cluster on panel, content z 0: ' + (live === false ? 'stalled' : 'shown') + '\n  ' + (live === false ? 0 : 40) + ' sent, 0\naref_eta hosts map from its layers on panel at 864x584+526+136 from 0x0+0+0, layout aref_hub/glass, turn card; live'); } };
     r.words = () => Object.keys(r.vis).some((k) => r.vis[k]); return r;
@@ -37,6 +37,6 @@ r.pop = true; r.run(300); assert(r.host && !r.host.window.opened && r.host.card_
 r.foreign = true; r.run(500); assert(!r.host && !r.words() && !r.cover, 'Sport\'s theme: all given back'); r.foreign = false; r.run(3000); assert(r.cover && r.words(), 'and back in Comfort');
 r.run(2500, false); assert(!r.host && !r.cover, 'the map stops: the normal one'); r = rig(); r.run(1500); r.route = null; r.run(500); assert(!r.host && !r.words() && !r.cover, 'no route: gone');
 r = rig(); r.run(9000, false); assert(!r.host && !r.cover && /no picture/.test(r.notes.join()), 'never a picture: the normal map'); h = r.hosts; r.run(60000, false); assert(r.hosts === h, 'and not tried again and again');
-r = rig({ hostLayout: false }); r.run(3000); assert(!r.host && !r.cover && r.regs === 0, 'an older cluster tool: nothing changes'); r = rig(); r.regErr = true; r.run(3000); assert(!r.host && !r.cover && r.regs === 1);
+r = rig({ hostLayout: false }); r.run(3000); assert(!r.host && !r.cover && r.regs === 0, 'an older cluster tool: nothing changes'); r = rig(); r.old = true; r.run(3000); assert(!r.host && !r.cover && /newer/.test(r.notes.join()), 'Maps on cluster not updated yet: nothing changes'); r = rig(); r.regErr = true; r.run(3000); assert(!r.host && !r.cover && r.regs === 1);
 r = rig(); r.run(1500); r.cr.ready = false; r.run(500); assert(!r.cover, 'the cluster tool gone: the strip\'s turn');
 console.log('eta_navglass: ok'); process.exit(0);

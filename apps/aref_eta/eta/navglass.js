@@ -70,7 +70,7 @@ class NavGlass {
     lacks() {
         const cr = this.o.cr();
         if (!cr || !cr.ready) return 'the cluster tool';
-        return [!cr.hostLayers && 'a host from layers', !cr.hostWindow && 'a host\'s window', !cr.hostLayout && 'map layouts', !cr.hostCard && cr.hostCard !== undefined && 'a card\'s place'].filter(Boolean).join(', ');
+        return [!cr.hostLayers && 'a host from layers', !cr.hostWindow && 'a host\'s window', !cr.hostLayout && 'map layouts', !cr.hostCard && cr.hostCard !== undefined && 'a card\'s place', !(this.o.hasTool ? this.o.hasTool() : fs.existsSync(TURN)) && 'Maps on cluster 0.21.12 or newer (its glass)'].filter(Boolean).join(', ');
     }
     hosting() { return this.phase !== 'off'; }
     /** The strip's place is this bar's now. */
