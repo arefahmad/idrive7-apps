@@ -102,10 +102,14 @@ function draw(m, fonts) {
     const line = (x, y, h) => cv.roundRect(x, y, 1.5, h, 0.75, [255, 255, 255, 62]);
     /** the road after the turn, an exit's number before it: "Exit 39  Mayfair Rd", the number in bold (Aref: no sign round it); a little smaller when that makes it fit */
     const roadLine = (x, y, size, end) => {
-        const n = t.exit ? 'Exit ' + t.exit : '', road = n && /^exit\b/i.test(t.road) ? '' : t.road, gap = 0.38;
-        if (n && road) for (const z of [size, size - 1, size - 2]) { size = z; if (cv.textWidth(n, z, B) + z * gap + cv.textWidth(road, z, M) <= end - x) break; }
+        const n = t.exit ? 'Exit ' + t.exit : '', road = n && /^exit\b/i.test(t.road) ? '' : t.road, gap = 0.38, wide = (q, z) => (n ? cv.textWidth(n, z, B) + z * gap : 0) + cv.textWidth(q, z, M);
+        // (the phone's two lines, "WIS-190 East" and "Capitol Dr", side by side when they fit; else the first, as on the sign)
+        const all = road.split('\n').filter(Boolean), brief = (q) => q.replace(/ (North|South|East|West)$/, (w) => w.slice(0, 2)), tries = (all.length > 1 ? [all.join('  '), all[0]] : [road]).concat(n && all.length ? [brief(all[0])] : []);
+        let say = tries[tries.length - 1], z0 = size - 2;
+        find: for (const q of tries) for (const z of [size, size - 1, size - 2]) if (wide(q, z) <= end - x) { say = q; z0 = z; break find; }
+        size = n || all.length > 1 ? z0 : size;
         if (n) { cv.text(n, x, y, size, WHITE, B); x += cv.textWidth(n, size, B) + size * gap; }
-        if (road && x + size * 2 < end) cv.text(fit(cv, road, size, end - x, M), x, y, size, n ? [255, 255, 255, 225] : WHITE, M);
+        if (say && x + size * 2 < end) cv.text(fit(cv, say, size, end - x, M), x, y, size, n ? [255, 255, 255, 225] : WHITE, M);
     };
     // (close to an exit the arrival leaves its room to the exit's number and road)
     // (drawn in the middle of W, as wide as the size is)
@@ -113,7 +117,7 @@ function draw(m, fonts) {
     const SIDE = R0 - 116, big = m.size === 'near' && t && t.exit, side = E.length && !big ? SIDE : R0 - 18, mid = (SIDE + R0 - 8) / 2;
     if (m.size === 'near' && t) {
         const z = L0 + (icon(cv, t, L0 + 20, f - 53 - ICONS.H / 2) ? 82 : 26);
-        if (t.distance) cv.text(fit(cv, t.distance, 46, side - z - 8, B), z, f - 50, 46, WHITE, B);
+        if (t.distance) cv.text(fit(cv, t.distance, 42, side - z - 8, B), z, f - 52, 42, WHITE, B);
         if (t.road || t.exit) roadLine(z, f - (t.distance ? 20 : 43), t.distance ? 25 : 30, side - 8);
         if (E.length && !big) { line(side, f - 83, 60); brief(mid, f - 56); }
         return cv;
@@ -148,7 +152,7 @@ function metres(s) { const m = /^([\d.,]+)\s*(ft|mi|yd|m|km)\b/i.exec(String(s |
 
 class NavPill {
     /**
-     * o: { cr() -> client, on() -> the setting and nothing in its way, route() -> { eta } or null, mapShown(), foreign(), popup(), fonts(), lanes() -> the car's value, changed(): the strip looks again,
+     * o: { cr() -> client, on() -> the setting and nothing in its way, route() -> { eta } or null, mapShown(), foreign(), popup(), fonts(), lanes() -> the car's value, exit(words, metres) -> an exit's number or null, changed(): the strip looks again,
      *      note(line), now, later, readTurn(), readGlass() -> Buffer or null, tool() -> true when Maps on cluster has the glass, own(on) }
      */
     constructor(o) {
@@ -160,7 +164,7 @@ class NavPill {
     hosting() { return false; }
     status() { /* (nothing of the map is hosted here) */ }
     readTurn() {
-        try { const t = this.o.readTurn ? this.o.readTurn() : JSON.parse(fs.readFileSync(TURN, 'utf8')); return t && t.kind && t.kind !== 'none' ? { kind: String(t.kind), exit_deg: Number(t.exit_deg) || 0, distance: String(t.distance || '').trim(), road: String(t.road || '').trim(), exit: /^\d{1,4}[A-Z]?([-\/][A-Z])?$/.test(t.exit) ? t.exit : '', text: String(t.text || '') } : null; } catch (e) { return null; }
+        try { const t = this.o.readTurn ? this.o.readTurn() : JSON.parse(fs.readFileSync(TURN, 'utf8')); return t && t.kind && t.kind !== 'none' ? { kind: String(t.kind), exit_deg: Number(t.exit_deg) || 0, distance: String(t.distance || '').trim(), road: String(t.road || '').trim().replace(/\s*\n\s*/g, '\n'), exit: /^\d{1,4}[A-Z]?([-\/][A-Z])?$/.test(t.exit) ? t.exit : '', text: String(t.text || '') } : null; } catch (e) { return null; }
     }
     tool() {
         if (this.o.tool) return this.o.tool();
@@ -223,12 +227,17 @@ class NavPill {
         // another turn than the lanes were for: they go, unless they came with it
         if (key !== this.turnKey) { this.turnKey = key; this.near = false; if (t - this.laneAt > 1000) this.laneOld = this.laneV; }
         const m = tn ? metres(tn.distance) : null;
+        // the exit's number, which the phone does not send: looked up once a second till it is sure, then kept for this turn
+        if (key !== this.exitKey) { this.exitKey = key; this.exitNo = null; this.exitAt = 0; }
+        if (tn && !tn.exit && /^(exit|keep)_/.test(tn.kind) && m !== null && this.o.exit) {
+            if (!this.exitNo && t - this.exitAt >= 1000) { this.exitAt = t; try { this.exitNo = this.o.exit(tn.text || tn.road, m) || null; } catch (e) { this.exitNo = null; } if (this.exitNo) this.o.note('nav pill: exit ' + this.exitNo + ' (looked up, ' + tn.distance + ' before it)'); }
+            if (this.exitNo) tn.exit = this.exitNo;
+        }
         this.near = m !== null && (this.near ? m <= NEAR_OUT_M : m <= NEAR_M);
         const L = tn && this.laneV !== this.laneOld ? lanes(this.laneV) : null;
         this.turn = tn;
-        // (an exit whose number the phone's text does not have: its text in the log once, to read it right)
-        if (tn && /^exit_/.test(tn.kind) && key !== this.exitSaid) { this.exitSaid = key; this.o.note('nav pill: exit ' + (tn.exit || 'without a number: "' + tn.text.slice(0, 120) + '"')); }
-        return { size: L ? 'lanes' : this.near ? 'near' : 'normal', turn: tn, lanes: L, eta: eta || [] };
+        // (Aref, Jan 1: a distance alone, no road with it, was too big: it keeps the low pill and its size)
+        return { size: L ? 'lanes' : this.near && tn.road ? 'near' : 'normal', turn: tn, lanes: L, eta: eta || [] };
     }
     _words(d) {
         const b = Buffer.from(d.d.buffer, d.d.byteOffset, d.d.length), was = this.px;

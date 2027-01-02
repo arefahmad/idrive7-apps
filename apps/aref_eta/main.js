@@ -46,6 +46,16 @@ const WATCH = [
         fields: ['projectedGuidanceActive', 'projectedGuidanceMetadataAvailable'] },
 ];
 
+/** The car's position (CurrentLocation, or what holds one) -> { lat, lon } or null (as Drive Replay reads it). */
+function positionOf(v, depth) {
+    if (!v || typeof v !== 'object' || depth > 4) return null;
+    if (typeof v.latitude !== 'number') { for (const k of Object.keys(v)) { const c = positionOf(v[k], (depth || 0) + 1); if (c) return c; } return null; }
+    let lat = v.latitude, lon = v.longitude;
+    if (v.coordinatesValid === false || v.coordinatesValid === 0 || typeof lon !== 'number' || !isFinite(lat) || !isFinite(lon)) return null;
+    if (Number.isInteger(lat) && Number.isInteger(lon) && Math.max(Math.abs(lat), Math.abs(lon)) > 1e6) { lat *= 1e-7; lon *= 1e-7; }
+    return Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0) ? null : { lat, lon };
+}
+
 mgu.run({
     async start(ctx) {
         const { ui, log } = ctx;
@@ -214,7 +224,7 @@ mgu.run({
             const textOf = (v) => { const e = v && v.elements; return Array.isArray(e) && e.length ? e.map((x) => x && x.text).filter(Boolean).join(' ') || null : null; };
             const road = () => navStreet || textOf(val('carplay.currentRoad'));
             // the second slot: oil / gear / g / clock / music where BMW's widgets are, while the strip holds the panel
-            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode'], { demo: false });
+            const car = new Car(ctx, ['rpm', 'temps', 'gear', 'accel', 'program', 'drivemode', 'speed'], { demo: false });
             const NP_IFACES = [   // (as Car Lyrics': only the fields the song, its time and play / pause come in)
                 { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', instances: ['CarPlayManagerInst1'] },
                 { iface: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', instances: ['CarPlayMedia', 'ExternalDeviceBtA', 'ExternalDeviceBtB'], only: true,
@@ -367,7 +377,15 @@ mgu.run({
             {
                 const NP_ = require('./navpill');
                 let kept = null, keptAt = 0;
-                const pill = strip.navGlass = new NP_.NavPill({ cr: () => strip.cr, on: () => ctx.settings.get('nav_pill') !== false && !!strip.cfg.on && !!strip.style && strip.style.preset !== 'island' && String(strip.style.every || 'stay') === 'stay',
+                // the exits' numbers (exits.js): the car's position stays here. Only on a highway: the road there has a route's number for a name, or the car is fast
+                const EX = new (require('./exits').Exits)(), at = { pos: null, when: 0 };
+                ctx.signals.watch('de.bmw.infotainment.navigation.positioning.Positioning', 'Main_Instance', { currentLocation: guard('position', (v) => { const p = positionOf(v); if (p) { at.pos = p; at.when = Date.now(); } }) }, log, { pollMs: 3000 }).then(
+                    (sub) => note2('exits: position ' + (sub.available ? 'available' : 'not available')), (e) => note2('exits: no position: ' + e.message));
+                const exitOf = (words, metres) => {
+                    const on = /^[A-Z]{1,4}[- ]\d/.test(String(road() || '')) || car.data().speed >= 80;
+                    return on && at.pos && Date.now() - at.when < 10000 ? EX.find(at.pos, metres, words) : null;
+                };
+                const pill = strip.navGlass = new NP_.NavPill({ exit: exitOf, cr: () => strip.cr, on: () => ctx.settings.get('nav_pill') !== false && !!strip.cfg.on && !!strip.style && strip.style.preset !== 'island' && String(strip.style.every || 'stay') === 'stay',
                     // (the route's numbers read twice a second at most, at once when the phone sends new ones: pill.fresh)
                     route: () => { const t = Date.now(); if (pill.fresh || t - keptAt >= 500) { pill.fresh = false; keptAt = t; const q = stripRoute(); kept = q ? { eta: LOOK.parts(q, R.arrivalText(q, t), strip.style) || [] } : null; } return kept; },
                     mapShown: () => strip.map.state === 'shown', foreign: () => strip.foreign(), popup: () => Date.now() < (strip.hideUntil || 0), fonts: () => strip.fonts, lanes: () => val('carplay.currentLaneGuiding'),
