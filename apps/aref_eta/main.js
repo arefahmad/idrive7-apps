@@ -265,16 +265,17 @@ mgu.run({
             const STATES = { PARKEN_BN_NIO: 1, PARKEN_BN_IO: 2, STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG: 3, WOHNEN: 5, PRUEFEN_ANALYSE_DIAGNOSE: 7, FAHRBEREITSCHAFT_HERSTELLEN: 8, FAHREN: 10, FAHRBEREITSCHAFT_BEENDEN: 12 };
             const onState = (v) => { const x = v && v.statusConditionVehicle, n = typeof x === 'number' ? x : STATES[x]; if (n >= 1 && n <= 12 && n !== carState) { carState = n; note2('car state ' + n); } };
             ctx.signals.watch('de.bmw.infrastructure.VehicleCondition', '1', { VehicleCondition: guard('car state', onState), vehicleConditionNoCrc: guard('car state', onState) }, log).catch((e) => note2('car state: ' + e.message));
-            // the steering wheel's song list, its sizes only (Aref, Jan 1: empty with a big playlist): BMW's list is a window of up to 32 songs of `totalLength`. Read, never changed.
-            let wheelWas = '';
-            const wheel = (v) => {
-                if (!v || typeof v !== 'object') return;
-                const n = Array.isArray(v.tracks) ? v.tracks.length : -1, ids = n > 0 ? new Set(v.tracks.map((t) => String(t && t.trackId))).size : 0, blank = n > 0 ? v.tracks.filter((t) => !t || !t.firstLine).length : 0;
-                const s = 'wheel list: ' + n + ' songs from ' + v.startIndex + ' of ' + v.totalLength + ', ids ' + ids + ', without a name ' + blank + ', entry ' + v.menuEntry + ', session ' + v.sessionId + ', ' + v.sink;
-                if (s !== wheelWas) { wheelWas = s; note2(s); }
-            };
-            ctx.signals.watch('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'HMI_CID', { tracks: guard('wheel list', wheel),
-                trackSelection: guard('wheel list', (v) => { if (v && typeof v === 'object') note2('wheel list: selected ' + v.selectedTrackId + ', entry ' + v.menuEntry + ', session ' + v.sessionId + ', ' + v.sink); }) }, log).catch((e) => note2('wheel list: ' + e.message));
+            // the steering wheel's song list (BMW's panel in slot 0x322; Aref, Jan 1: with a big playlist sometimes the whole list, sometimes nothing). What CarPlay
+            // told the car of its queue, to compare a time it works with one it doesn't: counts only, read, never changed. (HmiMediaState.tracks stayed empty: not its source)
+            const wheel = { total: '?', at: '?', shuffle: '?', list: '?', albums: '?' }; let wheelWas = '';
+            const wheelSay = () => { const q = 'wheel list: queue of ' + wheel.total + ', shuffle ' + wheel.shuffle + ', request ' + wheel.list + ', albums ' + wheel.albums; if (q !== wheelWas) { wheelWas = q; note2(q + ', at ' + wheel.at); } };
+            const short = (v) => { try { const t = JSON.stringify(v); return t.length > 160 ? t.slice(0, 160) + '... (' + t.length + ')' : t; } catch (e) { return '?'; } };
+            ctx.signals.watch('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', 'CarPlayMedia', {
+                currentItemPosition: guard('wheel list', (v) => { if (v && typeof v === 'object') { wheel.total = v.totalNumber; wheel.at = v.position; wheelSay(); } }),
+                shuffle: guard('wheel list', (v) => { wheel.shuffle = short(v); wheelSay(); }),
+                playlistNumAlbums: guard('wheel list', (v) => { wheel.albums = short(v); wheelSay(); }),
+                playlist: guard('wheel list', (v) => { const e = v && v.expressions; wheel.list = Array.isArray(e) ? e.length + ' parts ' + short(e.map((x) => [x && x.key, x && x.op])) : short(v); wheelSay(); }),
+            }, log).then((sub) => note2('wheel list: watched' + (sub.error ? ' (' + sub.error + ')' : '')), (e) => note2('wheel list: ' + e.message));
             const numbersOn = () => (carState === null ? null : carState >= 7);
             const gauge = () => {
                 const d = car.data(), rpm = d.rpm;
