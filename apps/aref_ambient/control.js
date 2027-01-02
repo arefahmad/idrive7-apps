@@ -136,6 +136,8 @@ class Control {
     /** The turn signals: 'left', 'right', 'both' (hazards) or null. */
     turn(side) {
         side = side || null;
+        // (the same "off" told again: the repaint on its way stays)
+        if (!side && !this._turn && !this._signalOn()) return;
         clearTimeout(this._turnOff);
         // both settings off: only remember the side (for when one is switched on); no overlay, no write, no repaint
         // (Jan 2027: the car's own turn-signal light still paints the upper lights with the glow off: they are repainted
@@ -167,7 +169,8 @@ class Control {
         // (upper lights only: the ones the car's effect was seen to recolour, half the writes of every light; not more
         // often than REPAINT_GAP_MS, a drive of many turns would be a steady stream of writes)
         const now = Date.now();
-        if (this._turnAt && now - this._turnAt < REPAINT_GAP_MS) return;
+        // (a second signal soon after the first: later, not never)
+        if (this._turnAt && now - this._turnAt < REPAINT_GAP_MS) { this._turnRepaint = setTimeout(() => { if (!this._turn) this._repaintAfterTurn(); }, REPAINT_GAP_MS - (now - this._turnAt) + 20); return; }
         this._turnAt = now;
         this.lights.refresh(upperOf);
         this._turnRepaint = setTimeout(() => { if (!this._turn && !this._away) this.lights.refresh(upperOf); }, TURN_REPAINT_AGAIN_MS);

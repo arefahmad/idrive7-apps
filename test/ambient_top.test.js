@@ -39,6 +39,14 @@ const lowerOk = (h) => LIGHTS.filter((l) => l.part === 'lower').every((l) => h.m
     // the app alone would leave it: the renewal is RENEW_MS away
     check(RENEW_MS >= 40000, 'still colours are renewed only every ' + RENEW_MS / 1000 + ' s (the gap the repaint closes)');
 
+    // 0. the "off" told twice, and a second signal soon after the first: neither leaves the top wrong
+    {
+        const h = cabin({ turnGlow: false, hazardRed: false }); await wait(600);
+        h.c.turn('left'); carPaints(h); h.c.turn(null); await wait(200); h.c.turn(null); await wait(1900);
+        check(!wrongTop(h).length, 'off told twice: still repainted'); await wait(1600);
+        h.c.turn('right'); carPaints(h); h.c.turn(null); await wait(9500);
+        check(!wrongTop(h).length, 'a second signal soon after: repainted too', wrongTop(h).join()); h.c.stop(); h.lights.stop && h.lights.stop();
+    }
     // 1. a turn signal, glow OFF (his settings): the car's turn light paints the top purple; it is orange again after the signal
     {
         const h = cabin({ turnGlow: false, hazardRed: false });
