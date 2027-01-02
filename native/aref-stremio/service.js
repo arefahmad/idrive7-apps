@@ -27,7 +27,7 @@ const crypto = require('crypto');
 const { fork } = require('child_process');
 const { createPlayer } = require('./player');
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const IDLE_MS = 10 * 60 * 1000;
 const WATCH_MS = 90 * 1000;
 const PAUSE_MS = 12 * 1000;

@@ -41,6 +41,7 @@ function createFullView(o) {
     gpu.on('ready', () => {
         lastWords = null;
         ready = !!(gpu.native && gpu.info && gpu.info.video);
+        if (o.onLayer) o.onLayer();
         if (!ready) { log.warn('fullview: the renderer does not show video here'); return; }
         gpu.place({ x: 0, y: 0, w: SCREEN_W, h: SCREEN_H, scale, ox: 0, oy: 0 });
         gpu.claimed = null;   // a new connection holds no claim yet (renderd.js skips one it thinks it sent)

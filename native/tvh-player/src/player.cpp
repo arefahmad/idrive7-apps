@@ -49,6 +49,7 @@
  * MGU_EVEN         1: the compressor on from the start
  * MGU_AUDIO_INDEX  (aref-stremio) the sound's stream number in the file ("tracks" lists them); else the best one that plays
  * MGU_SUB_INDEX    (aref-stremio) a text subtitle's stream number: its lines are told as "cue" events, the app draws them
+ * MGU_SUB_LANG     (aref-stremio) ... and those of this language (English and Arabic always)
  * MGU_REBUFFER_MS  (aref-stremio) queued before it goes on after the stream ran dry (default: the prebuffer)
  * MGU_AHEAD_S, MGU_AHEAD_MB   (aref-stremio) a film is read this far ahead of the picture (default 6 s, 40 MiB)
  * MGU_SUB_DUMP     <path>: with MGU_VIDEO_OFF, the first pictures a subtitle is on are written as I420 (a grey picture
@@ -1126,8 +1127,19 @@ int main() {
         || id == AV_CODEC_ID_DTS || id == AV_CODEC_ID_TRUEHD || id == AV_CODEC_ID_MLP || id == AV_CODEC_ID_FLAC || id == AV_CODEC_ID_OPUS || id == AV_CODEC_ID_VORBIS
         || id == AV_CODEC_ID_PCM_S16LE || id == AV_CODEC_ID_PCM_S24LE; };
     /* (aref-stremio) the file's tracks, for the app's lists, and the ones asked for */
-    AVStream *cs = nullptr;
+    std::vector<AVStream *> cs;      /* the text subtitles whose lines are told (all at once: turning them on needs no new start) */
     if (g_url) {
+        /* English, Arabic, those without a language, the one asked for and its language: 8 at most */
+        const char *si = getenv("MGU_SUB_INDEX"), *sl = getenv("MGU_SUB_LANG");
+        const int sk = si && *si ? atoi(si) : -1;
+        if (sk >= 0 && sk < (int) fmt->nb_streams && is_text_sub(fmt->streams[sk]->codecpar->codec_id)) cs.push_back(fmt->streams[sk]);
+        for (unsigned i = 0; i < fmt->nb_streams && cs.size() < 8; i++) {
+            AVStream *st = fmt->streams[i];
+            if ((int) i == sk || st->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE || !is_text_sub(st->codecpar->codec_id)) continue;
+            const AVDictionaryEntry *l = av_dict_get(st->metadata, "language", nullptr, 0);
+            const std::string la = l ? l->value : "";
+            if (la.empty() || la == "und" || la == "eng" || la == "en" || la == "ara" || la == "ar" || (sl && *sl && la == sl)) cs.push_back(st);
+        }
         std::string list;
         for (unsigned i = 0; i < fmt->nb_streams; i++) {
             const AVStream *st = fmt->streams[i];
@@ -1138,16 +1150,12 @@ int main() {
             list += std::string(list.empty() ? "" : ",") + "{\"i\":" + std::to_string(i) + ",\"type\":\"" + (ty == AVMEDIA_TYPE_AUDIO ? "audio" : "sub") + "\",\"codec\":\"" +
                 avcodec_get_name(st->codecpar->codec_id) + "\",\"lang\":\"" + js(l ? std::string(l->value).substr(0, 12) : "") + "\",\"title\":\"" + js(ti ? std::string(ti->value).substr(0, 60) : "") +
                 "\",\"ch\":" + std::to_string(st->codecpar->ch_layout.nb_channels) + ",\"ok\":" + ((ty == AVMEDIA_TYPE_AUDIO ? playable(st->codecpar->codec_id) : is_text_sub(st->codecpar->codec_id)) ? "true" : "false") +
-                ",\"def\":" + ((st->disposition & AV_DISPOSITION_DEFAULT) ? "true" : "false") + "}";
+                ",\"def\":" + ((st->disposition & AV_DISPOSITION_DEFAULT) ? "true" : "false") + (std::find(cs.begin(), cs.end(), st) != cs.end() ? ",\"told\":true" : "") + "}";
         }
         event_s("{\"ev\":\"tracks\",\"list\":[" + list + "]}");
         if (const char *a = getenv("MGU_AUDIO_INDEX")) {
             const int k = atoi(a);
             if (*a && k >= 0 && k < (int) fmt->nb_streams && fmt->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && playable(fmt->streams[k]->codecpar->codec_id)) as = fmt->streams[k];
-        }
-        if (const char *q = getenv("MGU_SUB_INDEX")) {
-            const int k = atoi(q);
-            if (*q && k >= 0 && k < (int) fmt->nb_streams && is_text_sub(fmt->streams[k]->codecpar->codec_id)) cs = fmt->streams[k];
         }
         /* what nobody plays is not read into memory */
         for (unsigned i = 0; i < fmt->nb_streams; i++) if (fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO || fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) fmt->streams[i]->discard = AVDISCARD_ALL;
@@ -1170,7 +1178,7 @@ int main() {
                 break;
             }
     }
-    if (g_url) { if (as) as->discard = AVDISCARD_DEFAULT; if (cs) cs->discard = AVDISCARD_DEFAULT; }
+    if (g_url) { if (as) as->discard = AVDISCARD_DEFAULT; for (AVStream *c : cs) c->discard = AVDISCARD_DEFAULT; }
     g_has_audio = as != nullptr;
     if (as) { g_apar = as->codecpar; g_atb = as->time_base; }
     /* the first DVB subtitle stream (the transcoder copies only the channel's first one) */
@@ -1244,10 +1252,10 @@ int main() {
                   avcodec_get_name(as->codecpar->codec_id), as->codecpar->sample_rate, as->codecpar->ch_layout.nb_channels);
             at = std::thread(audio_thread);
         }
-        if (cs && s == cs && pkt->size > 0 && pkt->pts != AV_NOPTS_VALUE) {   /* (aref-stremio) a line of text, told ahead of its time */
+        if (std::find(cs.begin(), cs.end(), s) != cs.end() && pkt->size > 0 && pkt->pts != AV_NOPTS_VALUE) {   /* (aref-stremio) a line of text, told ahead of its time */
             const std::string t = cue_text(s->codecpar->codec_id, pkt->data, pkt->size);
             const double a = pkt->pts * av_q2d(s->time_base), d = pkt->duration > 0 ? pkt->duration * av_q2d(s->time_base) : 4.0;
-            if (!t.empty()) event_s("{\"ev\":\"cue\",\"s\":" + std::to_string(a) + ",\"e\":" + std::to_string(a + d) + ",\"t\":\"" + js(t) + "\"}");
+            if (!t.empty()) event_s("{\"ev\":\"cue\",\"i\":" + std::to_string(pkt->stream_index) + ",\"s\":" + std::to_string(a) + ",\"e\":" + std::to_string(a + d) + ",\"t\":\"" + js(t) + "\"}");
         }
         if (!g_ss && !g_url && s->codecpar->codec_id == AV_CODEC_ID_DVB_SUBTITLE) open_subs(s);   /* a subtitle stream that came later */
         if (s == g_ss && g_subctx && pkt->size > 0) {

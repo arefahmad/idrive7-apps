@@ -29,6 +29,10 @@ const NIGHT = 0.5;
 // the turn glow: indicator amber (it was green, Dec 9), steady on that side while the signal is on
 const GLOW = [255, 110, 0], RED = [255, 0, 0];
 const TURN_HOLD_MS = 1300;      // the signal off this long before the glow goes (it may report each blink)
+const MODE_REPAINT_MS = 2500;         // after a driving mode change / coming back to the car: the car's own effect has run, ours again
+const AWAY_REPAINT_MS = 6000;
+const REPAINT_GAP_MS = 8000;          // at most one car-effect repaint this often (each is up to 11 writes at ~200 ms)
+const upperOf = (l) => l.part === 'upper';
 const TURN_REPAINT_AGAIN_MS = 1500;   // after the signal: our colour written over everything again, then once more this much later
 const steady = (rgb) => () => ({ rgb, bright: 100 });
 /* On one frame, dark the next (the light on at no brightness: black, not the car's own colour). */
@@ -96,7 +100,7 @@ class Control {
     stop() {
         clearInterval(this._poll); clearTimeout(this._carDoorTimer);
         // the app ends mid-signal: no timer left to repaint, and the glow and pulse taken off (the lights go back to the look)
-        clearTimeout(this._turnOff); clearTimeout(this._turnRepaint);
+        clearTimeout(this._turnOff); clearTimeout(this._turnRepaint); clearTimeout(this._laterT);
         this._turn = null; this._glow = ''; this._hazard = false;
         if (this.lights && this.lights.overlay) { this.lights.overlay('turn', null); this.lights.overlay('hazard', null); }
     }
@@ -112,9 +116,8 @@ class Control {
         const t = this.target();
         if (m === 'sport' && was && was !== 'sport' && this.settings.get('sportPulse')) {
             this._show(Object.assign(copy(t.look || this.look()), { kind: 'pulse', then: t.look }));
-            return;
-        }
-        this.apply();
+        } else this.apply();
+        this._repaintLater(MODE_REPAINT_MS);
     }
 
     /** The car locked and left (true), or someone back in (false). */
@@ -127,14 +130,24 @@ class Control {
         const t = this.target();
         if (!on && this.settings.get('welcome') && t.look) this._show(Object.assign(copy(t.look), { kind: 'welcome', then: t.look }));
         else this.apply();
+        if (!on) this._repaintLater(AWAY_REPAINT_MS);
     }
 
     /** The turn signals: 'left', 'right', 'both' (hazards) or null. */
     turn(side) {
         side = side || null;
+        // (the same "off" told again: the repaint on its way stays)
+        if (!side && !this._turn && !this._signalOn()) return;
         clearTimeout(this._turnOff);
         // both settings off: only remember the side (for when one is switched on); no overlay, no write, no repaint
-        if (!this._signalOn()) { this._turn = side; return; }
+        // (Jan 2027: the car's own turn-signal light still paints the upper lights with the glow off: they are repainted
+        // once the signal is over, whatever the settings say)
+        if (!this._signalOn()) {
+            const was = this._turn; this._turn = side;
+            if (side) clearTimeout(this._turnRepaint);
+            else if (was) this._turnOff = setTimeout(() => this._repaintAfterTurn(), TURN_HOLD_MS);
+            return;
+        }
         if (!side && this._turn) {
             this._turnOff = setTimeout(() => {
                 // (the glow was on: its lights are repainted once it ends)
@@ -153,8 +166,26 @@ class Control {
     _repaintAfterTurn() {
         clearTimeout(this._turnRepaint);
         if (this._away || !this.lights.refresh) return;
-        this.lights.refresh();
-        this._turnRepaint = setTimeout(() => { if (!this._turn && !this._away) this.lights.refresh(); }, TURN_REPAINT_AGAIN_MS);
+        // (upper lights only: the ones the car's effect was seen to recolour, half the writes of every light; not more
+        // often than REPAINT_GAP_MS, a drive of many turns would be a steady stream of writes)
+        const now = Date.now();
+        // (a second signal soon after the first: later, not never)
+        if (this._turnAt && now - this._turnAt < REPAINT_GAP_MS) { this._turnRepaint = setTimeout(() => { if (!this._turn) this._repaintAfterTurn(); }, REPAINT_GAP_MS - (now - this._turnAt) + 20); return; }
+        this._turnAt = now;
+        this.lights.refresh(upperOf);
+        this._turnRepaint = setTimeout(() => { if (!this._turn && !this._away) this.lights.refresh(upperOf); }, TURN_REPAINT_AGAIN_MS);
+    }
+
+    /**
+     * The car's own effects at a driving mode change and on coming back (its welcome light) paint the same LEDs as the
+     * turn effect does. Ours was written at the change, maybe before the car's effect ran: once more after ms, when it is over.
+     */
+    _repaintLater(ms) {
+        clearTimeout(this._laterT);
+        this._laterT = setTimeout(() => {
+            if (this._away || !this.lights.refresh || !this.target().look) return;
+            this.lights.refresh();
+        }, ms);
     }
 
     /**

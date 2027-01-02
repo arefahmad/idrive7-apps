@@ -19,7 +19,7 @@ function ask(m) {
 }
 class Gpu extends EventEmitter {
     constructor() { super(); this.ready = true; this.native = true; this.touch = true; this.info = { video: true, touch: true, controller: true }; this.visible = true; this.videos = []; this.frames = 0; this.waiting = false; }
-    connect() { setImmediate(() => this.emit('ready')); return this; } place() {} claim() {} grab() {} close() {} show(v) { this.visible = !!v; } video(id, f) { this.videos.push([id, f]); return true; } frame() { this.frames++; }
+    connect() { setImmediate(() => this.emit('ready')); return this; } place() {} claim() {} grab() {} close() {} show(v) { this.visible = !!v; } video(id, f) { this.videos.push([id, f]); return true; } frame() { this.frames++; } reconnect() { this.made = (this.made || 0) + 1; this.emit('close'); setImmediate(() => this.emit('ready')); return true; }
 }
 let impl = null; const full = [], load = Module._load, resolve = Module._resolveFilename;
 Module._resolveFilename = function (q, p) { const k = /^\.\/kit\/([\w-]+)$/.exec(q); return resolve.apply(this, k ? [path.join(KIT, k[1] + '.js')].concat([].slice.call(arguments, 1)) : arguments); };
@@ -40,16 +40,18 @@ fs.statSync = function (p) { if (p === VIDEO) { if (!film) throw Object.assign(n
     await frames(1800);
     const deck = cv0.targets.filter((t) => /^deck_/.test(t.key))[0]; ok(!!deck, 'starts and draws the home page'); ok(asked.some((m) => m.cmd === 'prefs' && m.subs === true), 'the settings go to the service');
     film = true; deck.run(); await frames(1500);
-    ok(full.length === 1 && full[0].frames > 3 && !gpu.visible && full[0].videos[0][1] === VIDEO, 'the player is over the whole screen, with the film\'s picture');
+    ok(full.length === 2 && full[0].frames > 3 && !gpu.visible && full[0].videos[0][1] === VIDEO, 'the player is over the whole screen, with the film\'s picture');
     const c = calls.filter((x) => x.m === 'connect')[0]; ok(c && c.a.sourceID === 287 && c.a.sinkID === 1024, 'the sound goes to the speakers');
     const w = watched['de.bmw.infotainment.controlelements.SteeringWheelPushButton'].statusSearchSwitch1; w({ operationPushButtonAudioAutomaticTuningSteeringWheel: 'X_SKIP_RECHTS' }); w({ operationPushButtonAudioAutomaticTuningSteeringWheel: 'KEINE_AKTION' }); await frames(200);
     const sk = asked.filter((m) => m.cmd === 'seek')[0]; ok(sk && sk.pos >= 929 && sk.pos <= 934, 'the steering wheel skips 30 s', sk && sk.pos);
     clicks.BTN_PLAYPAUSE(); await frames(1500); ok(mains.length === 0, 'paused: the speakers are given back'); clicks.BTN_PLAYPAUSE(); await frames(1500); ok(mains.length === 1, 'playing again: asked for again');
     // the touch surface: on while the app shows; the pointer over the film, a click on the play button
     ok(sets[0] === 'TOUCH_AKTIV', 'the touch surface is asked for'); const P = watched['de.bmw.infotainment.ControllerElements'].ZBETouchFrontSide, F = (x, y) => P({ statusSystemModeFrontSide: 3, touchCoordinatesX1FrontSide: x, touchCoordinatesY1FrontSide: y });
-    const before = full[0].frames; for (let i = 0; i < 12; i++) { F(200, 200 + i * 2); await loop(); await sleep(35); } F(0, 0); ok(full[0].frames - before >= 5, 'the pointer moves smoothly (a frame each move)', full[0].frames - before);
+    await frames(400); const pv = full[1], b0 = pv.frames, t0 = Date.now(); let first = null; for (let i = 0; i < 25; i++) { F(200, 200 + i * 3); F(200, 200 + i * 3); if (first === null && pv.frames > b0) first = i; await sleep(20); } const b1 = pv.frames; F(0, 0); ok(b1 - b0 >= 23 && first <= 1 && pv.visible, 'the pointer has its own layer: a frame each step, from the first', (b1 - b0) + ' frames in ' + (Date.now() - t0) + ' ms');
+    ok(pv.made >= 1, 'its layer is made over the others'); await sleep(300);
+    { const sent = full[0].frames; asked.length = 0; for (let i = 0; i < 20; i++) { F(200 + i * 3, 300); await sleep(10); } F(0, 0); ok(full[0].frames - sent <= 3, 'the film\'s page is not drawn again for it', full[0].frames - sent); }
     volume({ sinkID: 1, volume: 20 }); const S0 = full[0].frames; volume({ sinkID: 1, volume: 24 }); volume({ sinkID: 1024, volume: 3 }); await frames(400); ok(full[0].frames - S0 >= 5, 'the volume shows while it is turned');
-    asked.length = 0; vis = false; await frames(2300); ok(asked.some((m) => m.cmd === 'pause') && mains.length === 0 && sets[sets.length - 1] === 'TOUCH_NICHT_AKTIV', 'left the app: the film pauses, the speakers and the touch surface are given back', asked.map((m) => m.cmd).join() + ' ' + mains.length + ' ' + sets.join());
+    asked.length = 0; vis = false; await frames(2300); ok(asked.some((m) => m.cmd === 'pause') && mains.length === 0 && sets[sets.length - 1] === 'TOUCH_NICHT_AKTIV', 'left the app: the film pauses, the speakers and the touch surface are given back', asked.map((m) => m.cmd).join() + ' ' + mains.length + ' ' + sets.join()); ok(!pv.visible, '...and the pointer is gone'); await sleep(50);
     vis = true; await frames(900); ok(st.playback.state === 'paused' && sets[sets.length - 1] === 'TOUCH_AKTIV', 'back: it waits where it was'); clicks.BTN_PLAYPAUSE(); await frames(1300); ok(mains.length === 1, 'and goes on with a press');
     back(); await frames(700); ok(gpu.visible, 'back: the page is there again'); clicks.BTN_STOP(); await frames(1300); ok(mains.length === 0, 'stopped: the speakers are given back');
     ok(!err.filter((e) => e[0] === 'E').length, 'no errors', err.join(' | ').slice(0, 300));

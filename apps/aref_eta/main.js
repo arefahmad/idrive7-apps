@@ -157,7 +157,7 @@ mgu.run({
                 // why no ETA while CarPlay guides (once a minute): the flag, the route numbers and their age
                 if (!r && val('cpm.projectedGuidanceActive') === true && now - (stripRoute.told || 0) > 60000) {
                     stripRoute.told = now;
-                    note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', trip ' + (r0 ? r0.src : 'none') + ', ' + wpSummary(w && w.v));
+                    note2('route: CarPlay guiding, no ETA: metadata ' + val('cpm.projectedGuidanceMetadataAvailable') + ', waypoints ' + (w ? Math.round((now - w.at) / 1000) + ' s old' : 'none') + ', provider ' + JSON.stringify(val('bmw.guidingProvider')) + ', guidance ' + JSON.stringify(val('bmw.guidanceState')) + ', trip ' + (r0 ? r0.src : 'none') + ', ' + wpSummary(w && w.v));
                 }
                 // in Park the trip starts fresh: time parked isn't traffic (Dec 19, Aref's ETA went red: parked 6:12-6:14 with
                 // the route gone 108 s, under the 120 s that let go of it, and the next leg's 6:26 counted as 16 min slipped)

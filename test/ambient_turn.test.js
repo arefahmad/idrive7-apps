@@ -56,14 +56,16 @@ async function more() {
     s1.set('turnGlow', true);
     check(make().get('turnGlow') === true, 'migration: he can turn it on again, and it stays on');
 
-    // off (the default, and after the migration): a turn signal changes nothing at all
+    // off (the default, and after the migration): a turn signal shows nothing of ours (no glow, no overlay, nothing written
+    // while it runs); the car's own turn light still paints the upper lights, so they are written again once it is over
     {
         const h = cabin({});
         await wait(500);
         const before = snap(h.model), n = h.writes.length;
-        h.c.turn('left'); await wait(300); h.c.turn(null); await wait(200); h.c.turn('both'); await wait(300); h.c.turn('right'); await wait(200); h.c.turn(null);
-        await wait(2400);
-        check(h.writes.length === n && snap(h.model) === before && !(h.lights._overs && h.lights._overs.size), 'off: signals, hazards and taps write nothing and leave no overlay', (h.writes.length - n) + ' writes');
+        h.c.turn('left'); await wait(300); h.c.turn(null); await wait(200); h.c.turn('both'); await wait(300); h.c.turn('right'); await wait(200);
+        check(h.writes.length === n && snap(h.model) === before && !(h.lights._overs && h.lights._overs.size), 'off: while signals run nothing is written and no overlay is left', (h.writes.length - n) + ' writes');
+        h.c.turn(null); await wait(2800);
+        check(snap(h.model) === before && !(h.lights._overs && h.lights._overs.size), 'off: the colours are the look after the signal, no overlay');
         h.c.stop(); h.lights.stop();
     }
     // off, no scene (the car's own colour): still nothing, no give-back either

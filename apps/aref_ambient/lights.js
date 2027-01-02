@@ -37,7 +37,7 @@ const S = require('./scenes');
 
 const HOLD_S = 60, RENEW_MS = 40000, MOVE_HOLD_S = 5, MOVE_RENEW_MS = 3000;
 const MUSIC_LEAD_MS = 300;     // Music: a frame's colour is the one for when its writes land (~200 ms a write)
-const PAUSE_MS = 10000, FAILS = 4, RELEASE_TRIES = 3;
+const PAUSE_MS = 4000, FAILS = 4, RELEASE_TRIES = 3;
 const ALL = 0;                 // NAD 0: every light of the bus
 const AGAIN_MS = 700;          // a still colour's (or a give-back's) writes once more, this long after the last of them
 const HOLD_WAIT_MS = 3000;     // hold(): the longest it waits for a write (or read-back) of ours under way
@@ -510,9 +510,10 @@ class Lights extends EventEmitter {
      * Every light written again, as if it hadn't been (Dec 21, Aref: the upper lights went purple with the car's own
      * turn-signal light on, then mixed to peach): something else (the car's own turn effect) painted them, and a still
      * colour is only renewed every RENEW_MS, so ours came back up to 40 s later. Colour unchanged, as a renewal.
+     * only(light) -> true picks the lights to write again (the others are left alone: fewer writes); none: every light.
      */
-    refresh() {
-        this._last.forEach((had, l) => this._last.set(l, Object.assign({}, had, { at: -Infinity })));
+    refresh(only) {
+        this._last.forEach((had, l) => { if (!only || only(l)) this._last.set(l, Object.assign({}, had, { at: -Infinity })); });
         this._frame = null;
         this._kick();
     }
@@ -587,6 +588,7 @@ class Lights extends EventEmitter {
                 const wd = this.now() - wt0;
                 if (reply && wd > 20 && wd < 1500) this.writeMs = this.writeMs ? this.writeMs * 0.85 + wd * 0.15 : wd;
                 if (reply && reply[0] === 0x6e) {
+                    if (this._paused) { this._paused = false; this.log.info('lights: writing again after the pause'); }
                     this._fails = 0; this.writes++; this._times.push(this.now());
                     // (a bus given back: once more later; one not taken is not)
                     if (w.off && w.r.bus !== undefined && !w.r.again && this._gave.indexOf(w.r.bus) < 0) this._gave.push(w.r.bus);
@@ -602,7 +604,8 @@ class Lights extends EventEmitter {
                     if (w.off && (w.r.tries || 0) + 1 < RELEASE_TRIES) this._release.push(Object.assign({}, w.r, { tries: (w.r.tries || 0) + 1 }));
                     this.error = reply ? 'the body module refused (' + (reply[2] || 0).toString(16) + ')' : this.error || 'no answer from the body module';
                     if (++this._fails >= FAILS) {
-                        this.log.warn('lights: ' + this.error + ', pausing');
+                        this.log.warn('lights: ' + this.error + ', pausing ' + PAUSE_MS / 1000 + ' s, then every light again');
+                        this._paused = true;
                         this._fails = 0; this._pauseTill = this.now() + PAUSE_MS;
                         this._last.clear();
                         this.emit('change');

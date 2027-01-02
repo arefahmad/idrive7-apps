@@ -30,7 +30,7 @@ const WATCHED = 0.7, CREDITS = 0.9;             // stremio-core's: seen from her
 const KEY = /^(?:[ms](?:~[A-Za-z0-9%._!*'()-]{1,160}){2}|[ne](?:~[A-Za-z0-9%._!*'()-]{1,160}){3})$/;
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) StremioCar/1';
 /** the wanted quality: the largest picture, and about how much a second the road's connection should carry */
-const WANT = { auto: { h: 1080, kbps: 12000 }, best: { h: 2160, kbps: 60000 }, '1080': { h: 1080, kbps: 25000 }, '720': { h: 720, kbps: 6000 }, low: { h: 480, kbps: 2500 } };
+const WANT = { auto: { h: 1080, kbps: 8000 }, best: { h: 2160, kbps: 60000 }, '1080': { h: 1080, kbps: 25000 }, '720': { h: 720, kbps: 6000 }, low: { h: 480, kbps: 2500 } };
 
 const enc = encodeURIComponent, dec = decodeURIComponent;
 const mk = function (k) { return [k].concat(Array.prototype.slice.call(arguments, 1).map((x) => enc(String(x)))).join('~'); };
@@ -339,7 +339,7 @@ function createStremio(o) {
     async function streams(key, want, group, speed) {
         const k = parse(key), w = Object.assign({}, WANT[want] || WANT.auto);
         // (automatic: what the car's connection gave lately, with room to spare)
-        if (!WANT[want] || want === 'auto') { if (speed > 0) w.kbps = Math.max(1500, Math.min(w.kbps, Math.round(speed * 0.6))); if (w.kbps < 3000) w.h = 720; }
+        if (!WANT[want] || want === 'auto') { if (speed > 0) w.kbps = Math.max(1500, Math.min(w.kbps, Math.round(speed * 0.55))); if (w.kbps < 3000) w.h = 720; }
         let e = streamsOf.get(key);
         if (!e || now() - e.at > 10 * 60000) {
             const l = (await addons()).filter((a) => takes(a, 'stream', k.type, streamId(k)));
