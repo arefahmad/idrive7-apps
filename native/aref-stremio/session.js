@@ -44,6 +44,7 @@ function createSession(o) {
         const env = { MGU_INPUT_URL: r.url, MGU_START_S: String(c.pos), MGU_AHEAD_S: '90', MGU_AHEAD_MB: '80', MGU_REBUFFER_MS: '5000' };
         if (c.audioI !== null) env.MGU_AUDIO_INDEX = String(c.audioI);
         if (c.subI !== null) env.MGU_SUB_INDEX = String(c.subI);
+        if (c.subL || (sticky && sticky.sub)) env.MGU_SUB_LANG = String(c.subL || sticky.sub);
         sink.start(id, env);
         sink.ctl(id, 'gain ' + prefs.gain);
         if (prefs.even) sink.ctl(id, 'even on');
@@ -92,7 +93,7 @@ function createSession(o) {
     }
 
     /* ---------- subtitles ---------- */
-    function newCues(c) { if (c.subX) return; c.cues = []; c.cueGen = ++cueGen; }
+    function newCues(c) { c.told = {}; if (c.subX) return; c.cues = []; c.cueGen = ++cueGen; }
     async function external(c, id) {
         try {
             const list = await sm.subtitleCues(c.key, c.s, id);
@@ -114,9 +115,16 @@ function createSession(o) {
         const want = c.wantS !== undefined ? c.wantS : sticky && sticky.show === c.show && sticky.sub !== undefined ? sticky.sub : prefs.subs ? 'eng' : null;
         if (!want) return;
         const same = (l) => (TEXT_LANG.test(want) ? TEXT_LANG.test(l) : l === want), own = c.tracks.filter((t) => t.type === 'sub' && t.ok && same(t.lang) && !/forced|sign/i.test(t.title))[0];
-        if (own) { c.subAsked = true; c.subI = own.i; start(c, c.pos); return; }
+        if (own) { c.subAsked = true; own_(c, own); return; }
         const x = c.opened && c.subsX.filter((s) => same(s.lang))[0];
         if (x) { c.subAsked = true; c.subX = x.id; external(c, x.id); }
+    }
+    /** a text subtitle of the file itself: the player tells the lines of the usual languages from the start (told), so it is on at once (Aref, Jan 1: turning captions on made
+     *  the film start anew and buffer); any other one needs the player started again with it */
+    function own_(c, t) {
+        c.subI = t.i; c.subL = t.lang; c.subX = null; c.cueGen = ++cueGen;
+        if (t.told && c.pid) { c.cues = (c.told && c.told[t.i]) || (c.told[t.i] = []); return; }
+        c.cues = []; const p = st.state === 'paused'; start(c, c.pos); if (p) pause();
     }
     function subtitle(id) {
         const c = cur;
@@ -125,7 +133,7 @@ function createSession(o) {
         c.subAsked = true; c.subError = null;
         if (c.show) sticky = Object.assign({}, sticky && sticky.show === c.show ? sticky : { show: c.show }, { sub: t ? t.lang : x ? x.lang : null });
         c.subX = null; c.subI = t ? t.i : null; c.cues = []; c.cueGen = ++cueGen;
-        if (t) { const p = st.state === 'paused'; start(c, c.pos); if (p) pause(); } else if (x) { c.subX = x.id; external(c, x.id); }
+        if (t) own_(c, t); else if (x) { c.subX = x.id; external(c, x.id); }
         if (!t && had && c.pid) { /* the player goes on telling lines nobody asks for: dropped in onPlayer */ }
     }
     function audio(i) {
@@ -137,15 +145,15 @@ function createSession(o) {
     }
     /** the file's tracks are known: the language of the episode before, else English, where the file's first choice is another */
     function onTracks(c, list) {
-        c.tracks = list.map((t) => ({ i: t.i, type: t.type, codec: String(t.codec), lang: String(t.lang || ''), title: String(t.title || ''), ch: t.ch || 0, ok: !!t.ok, def: !!t.def }));
+        c.tracks = list.map((t) => ({ i: t.i, type: t.type, codec: String(t.codec), lang: String(t.lang || ''), title: String(t.title || ''), ch: t.ch || 0, ok: !!t.ok, def: !!t.def, told: !!t.told }));
         if (c.auto) return;
         c.auto = true;
         const a = c.tracks.filter((t) => t.type === 'audio' && t.ok && !/comment/i.test(t.title)), want = c.wantA ? c.wantA : sticky && sticky.show === c.show && sticky.audio ? sticky.audio : 'eng';
         const same = (l) => (TEXT_LANG.test(want) ? TEXT_LANG.test(l) : l === want), best = a.filter((t) => same(t.lang)).sort((x, y) => (y.def - x.def) || (y.ch - x.ch))[0] || a.filter((t) => t.def)[0] || a[0];
         if (best) c.audioI = best.i;
-        const subWas = c.subI; pickSubs(c);
+        const genWas = c.gen; pickSubs(c);
         // (told before the player opens its sound: another track than the one it takes itself is a quick new start)
-        if (c.subI === subWas && best && best.i !== (a.filter((t) => t.def)[0] || c.tracks.filter((t) => t.type === 'audio')[0] || {}).i) start(c, c.pos);
+        if (c.gen === genWas && best && best.i !== (a.filter((t) => t.def)[0] || c.tracks.filter((t) => t.type === 'audio')[0] || {}).i) start(c, c.pos);
     }
 
     /* ---------- what the app asks ---------- */
@@ -214,7 +222,11 @@ function createSession(o) {
         if (!c || id !== c.pid || !ev) return;
         if (ev.ev === 'open') { c.video = ev.video || null; c.sound = ev.audio || null; if (ev.duration > 60) c.duration = ev.duration; c.opened = true; pickSubs(c); }
         else if (ev.ev === 'tracks') onTracks(c, ev.list || []);
-        else if (ev.ev === 'cue') { if (c.subI !== null && !c.subX && c.cues.length < 6000) c.cues.push([ev.s, ev.e, String(ev.t)]); }
+        else if (ev.ev === 'cue') {
+            const i = ev.i !== undefined ? Number(ev.i) : c.subI; if (i === null) return;
+            const l = c.told[i] || (c.told[i] = c.subI === i && !c.subX ? c.cues : []); if (l.length < 6000) l.push([ev.s, ev.e, String(ev.t)]);
+            if (c.subI === i && !c.subX) c.cues = l;
+        }
         else if (ev.ev === 'tick') {
             c.ahead = ev.buffered || 0; c.dry = ev.state === 'buffering';
             if (typeof ev.pos === 'number' && ev.state !== 'starting') { c.pos = ev.pos; c.posAt = now(); }

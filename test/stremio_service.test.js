@@ -133,6 +133,7 @@ const S = require(path.join(N, 'stremio.js'));
     p = await until(async () => { const x = await pb(); return x.state === 'playing' && x.cues.n > 3 && x; }, 15000);
     const list = p ? (await cmd({ cmd: 'cues', gen: p.cues.gen, from: 0 })).list : [], on = list.filter((c) => Math.abs(c[0] - 30) < 0.05)[0];
     say(on && on[2] === 'Line 15' && Math.abs(on[1] - 31.5) < 0.05, 'the film\'s own subtitles, at their times', list.length + ' lines');
+    { const b = fs.readFileSync(path.join(N, 'tvh-player')), src = fs.readFileSync(path.join(N, '..', 'tvh-player', 'src', 'player.cpp'), 'utf8'), miss = (src.match(/getenv\("(MGU_[A-Z_]+)"\)/g) || []).map((x) => x.slice(8, -2)).filter((x) => b.indexOf(x) < 0); say(!miss.length, 'the player that ships is built from this source', miss.join()); }
     await cmd({ cmd: 'pause' }); await wait(1200); const a = (await pb()).pos; await wait(1200); const b = await pb();
     say(b.state === 'paused' && Math.abs(b.pos - a) < 0.3, 'pause holds');
     const last = puts[puts.length - 1];

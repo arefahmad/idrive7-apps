@@ -27,9 +27,10 @@ const { createUi } = require('./ui');
 const DG = require('./drivegate');
 const { createCarAudio } = require('./caraudio');
 const { createFullView } = require('./fullview');
+const { createPointerView } = require('./pointerview');
 const { createPad, createMode, MODE } = require('./pad');
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const W = 1600, H = 520;
 const VID = 7, VIDEO_FILE = '/dev/shm/mgu-video-aref-stremio';
 const VOL_MAX = 60, VOL_HOLD_MS = 1800;        // (as in Car Lyrics)
@@ -169,8 +170,8 @@ mgu.run({
             /* ---------- the player over the whole screen (fullview.js) ---------- */
             // the controller there: press plays or pauses, a turn skips 10 s a click (sent once the knob rests),
             // pushed right 30 s on, left back to the page before
-            let turned = 0, turnTimer = null, knobAt = 0;
-            const fv = createFullView({ RenderClient, Recorder: record.Recorder, appId: 'aref_stremio', log, W, off: 'MGU_EMU_CLOSED' in process.env,
+            let turned = 0, turnTimer = null, knobAt = 0, pv = null;
+            const fv = createFullView({ RenderClient, Recorder: record.Recorder, appId: 'aref_stremio', log, W, off: 'MGU_EMU_CLOSED' in process.env, onLayer: () => { if (pv) pv.top(); },
                 onTouch: onDrag,
                 onCcu: guard('controller', (c) => {
                     S.overlayUntil = Date.now() + 6000;
@@ -254,6 +255,19 @@ mgu.run({
             // P: the pointer on the page's (or the full view's) own px; it hides a while after the last move
             const P = { x: W / 2, y: 300, shown: false, at: 0, down: false }, full = () => S.page === 'player' && fv.shown();
             let lastTargets = [], lastA = null, moved = false;
+            // the pointer's own layer (pointerview.js), made after the page's and the full view's: over both
+            if (!('MGU_EMU_CLOSED' in process.env)) {
+                pv = createPointerView({ RenderClient, Recorder: record.Recorder, appId: 'aref_stremio', log });
+                const g0 = ctx.display && ctx.display.gpu; if (g0 && typeof g0.on === 'function') g0.on('ready', () => pv.top());
+            }
+            function showPointer() {
+                if (!pv || !pv.ready()) return false;
+                if (!P.shown || !here() || ui.isVisible('SETTINGS')) { pv.set(null); return true; }
+                const f = full(), pl = (ctx.display && ctx.display.place) || { x: 0, y: 0, ox: 70, oy: 51, scale: 1.17 }, k = f ? fv.scale : pl.scale, ox = f ? 0 : (pl.x || 0) + (pl.ox || 0), oy = f ? 0 : (pl.y || 0) + (pl.oy || 0);
+                const T = ui2.under(lastTargets, P.x, P.y), hot = T && !/^(p_pic|pk_out)/.test(T.key) ? { x: ox + (T.x - 2) * k, y: oy + (T.y - 2) * k, w: (T.w + 4) * k, h: (T.h + 4) * k, r: Math.min(20, T.h / 2) * k } : null;
+                pv.set({ x: ox + P.x * k, y: oy + P.y * k, down: P.down, hot });
+                return true;
+            }
             const area = () => (full() ? { x0: 6, y0: 6, x1: W - 6, y1: fv.H - 6, k: fv.scale } : lastA ? { x0: lastA.x - 10, y0: lastA.y - 6, x1: lastA.right + 10, y1: lastA.bottom + 6, k: (ctx.display && ctx.display.place && ctx.display.place.scale) || 1.17 } : { x0: 0, y0: 0, x1: W, y1: H, k: 1.17 });
             // the page and the full view have their own px: the pointer stays where it is on the glass
             let wasFull = false;
@@ -266,13 +280,18 @@ mgu.run({
                 const a = area(); P.x = Math.max(a.x0, Math.min(a.x1, P.x)); P.y = Math.max(a.y0, Math.min(a.y1, P.y));
             }
             { const g = ctx.display && ctx.display.gpu; if (g && typeof g.on === 'function') { let k0 = null; g.on('ccu', guard('knob', (c) => { const k = Number(c.frontRotaryEncoderOperation), pb = Number(c.frontRotaryEncoderPushButton); if ((k0 !== null && k !== k0) || pb === 1 || pb === 2) knobAt = Date.now(); k0 = k; })); } }
-            const wake = () => { P.at = Date.now(); P.shown = true; moved = true; if (S.page === 'player' && Date.now() > S.overlayUntil - 2500) S.overlayUntil = Date.now() + 5000; };
+            const wake = () => {
+                const t = Date.now(); P.at = t; P.shown = true;
+                // (the page is drawn for it only when its controls come up, or when it has to draw the pointer itself)
+                if (S.page === 'player' && t > S.overlayUntil - 2500) { if (t > S.overlayUntil) moved = true; S.overlayUntil = t + 5000; }
+                if (!showPointer()) moved = true;
+            };
             const pad = createPad({
                 move: guard('pad', (dx, dy) => { const a = area(); if (!P.shown && Date.now() - P.at > 60000) { P.x = (a.x0 + a.x1) / 2; P.y = (a.y0 + a.y1) / 2; } P.x = Math.max(a.x0, Math.min(a.x1, P.x + dx / a.k)); P.y = Math.max(a.y0, Math.min(a.y1, P.y + dy / a.k)); wake(); }),
                 tap: guard('pad', () => {
                     if (Date.now() - knobAt < 450) return;          // (the finger that presses or turns the knob touches its top too)
                     if (!P.shown) { wake(); return; }               // (the first tap shows where it is)
-                    wake(); P.down = true; setTimeout(() => { P.down = false; moved = true; }, 120);
+                    wake(); P.down = true; setTimeout(() => { P.down = false; if (!showPointer()) moved = true; }, 120);
                     const t = ui2.under(lastTargets, P.x, P.y), sb = ui2.scrub;
                     if (S.page === 'player' && !S.picker && sb && P.x >= sb.x && P.x < sb.x + sb.w && P.y >= sb.y && P.y < sb.y + sb.h) { S.seek(Math.max(0, Math.min(sb.dur - 5, (P.x - sb.x0) / sb.bw * sb.dur))); return; }
                     if (t) t.run();
@@ -285,7 +304,7 @@ mgu.run({
                 if (v && v.statusSystemModeFrontSide !== MODE) touch.lost();
                 pad.feed(v);
             }) }, log)).catch((e) => log.warn('touch surface: ' + (e && e.message || e)));
-            setInterval(guard('pad', () => { touch.want(padOn()); if (P.shown && Date.now() - P.at > 4500) { P.shown = false; moved = true; } }), 400);
+            setInterval(guard('pad', () => { touch.want(padOn()); if (P.shown && Date.now() - P.at > 4500) P.shown = false; if (!showPointer()) moved = moved || P.shown; }), 400);
 
             /* ---------- the kit: its bar buttons (where it cannot run the screen), back, scrolling ---------- */
             FS.setup(ctx);
@@ -294,12 +313,13 @@ mgu.run({
             ui.onClick('BTN_PLAYPAUSE', guard('playpause', () => S.pauseResume()));
             ui.onClick('BTN_STOP', guard('stop', () => S.stop()));
             if (typeof ctx.onBack === 'function') ctx.onBack(guard('back', () => S.back()));
-            if (typeof ctx.onScroll === 'function') ctx.onScroll(guard('scroll', (dy) => ui2.scroll(dy)));
+            // (drawn at once, each step: it waited for the next of 10 looks a second, and lists stuttered under the finger)
+            if (typeof ctx.onScroll === 'function') ctx.onScroll(guard('scroll', (dy) => { const r = ui2.scroll(dy); if (r) moved = true; return r; }));
 
             /* ---------- the frame ---------- */
-            // 30 looks a second while the pointer moves, else 10: a frame is drawn only when it is due
+            // up to 60 looks a second while a list moves, else 10: a frame is drawn only when it is due
             let drawn = 0;
-            ctx.loop('MAIN', 30, guard('draw', async () => {
+            ctx.loop('MAIN', 60, guard('draw', async () => {
                 const now_ = Date.now();
                 if (!moved && !(S.vol && now_ < S.vol.until + 300) && now_ - drawn < 95) return;
                 moved = false; drawn = now_;
@@ -310,11 +330,12 @@ mgu.run({
                 // under the full view the page draws nothing: its layer stays clear, so the full view shows whichever of
                 // the two the renderer puts in front
                 if (S.page === 'player' && fv.shown()) {
-                    lastTargets = fv.draw((rec, FH) => { ui2.drawPlayer(rec, { x: 96, y: 24, right: W - 40, bottom: FH - 20, w: W - 136, h: FH - 44, own: true }, FH); ui2.pointer(rec, P, rec.fv); });
+                    lastTargets = fv.draw((rec, FH) => { ui2.drawPlayer(rec, { x: 96, y: 24, right: W - 40, bottom: FH - 20, w: W - 136, h: FH - 44, own: true }, FH); if (!pv || !pv.ready()) ui2.pointer(rec, P, rec.fv); });
                 } else {
                     if (S.page === 'player') ui2.drawPlayer(cv, A, fullH); else ui2.draw(cv, A, fullH, consentHandlers);
-                    lastTargets = (cv.targets || []).slice(); ui2.pointer(cv, P, lastTargets);
+                    lastTargets = (cv.targets || []).slice(); if (!pv || !pv.ready()) ui2.pointer(cv, P, lastTargets);
                 }
+                showPointer();              // (what is under it may have moved: another page, a scrolled list)
                 await ui.image('MAIN_GFX', cv);
             }));
             log.info('started ' + VERSION + ', fonts ' + F_BOLD + '/' + F_MED + ', video while driving ' + (settings.get('motion') === true && consent.given() ? 'on (disclaimer accepted)' : 'off'));
