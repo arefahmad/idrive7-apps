@@ -37,3 +37,7 @@ progress, and the blurred cover behind it). Size, edges, blur and strength are i
 
 It reads the car's route, song and driving data, and draws on the cluster through the Cluster renderer. It sends nothing to
 any control unit.
+
+## Exit numbers
+
+The directions pill looks up the number of a motorway exit in `data/exits` (made by `tools/make_exits.py`). Data: (c) OpenStreetMap contributors, available under the Open Database License (ODbL), https://www.openstreetmap.org/copyright. The car's position is used on the car only.
